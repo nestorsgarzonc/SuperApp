@@ -14,8 +14,6 @@ package middleware
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -27,6 +25,7 @@ import (
 	"time"
 
 	apperrors "controldeaccesos/internal/platform/errors"
+	"controldeaccesos/internal/testutil"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -42,7 +41,7 @@ import (
 // Técnica: Valores límite.
 // Entrada: GenerateJWTWithExpiry(-1m); exp=now-2s; exp=now+60s
 // Debe hacer / esperado: token expired (función y 401 vía middleware, next 0 veces); +60 s válido
-func TestMW01_TokenHS256VencidoEsRechazado(t *testing.T) {
+func TestValidateJWT_MW01(t *testing.T) {
 	t.Setenv("JWT_SECRET", unitSecret)
 	t.Setenv("GATEWAY_SECRET", "")
 	user := uuid.NewString()
@@ -55,9 +54,20 @@ func TestMW01_TokenHS256VencidoEsRechazado(t *testing.T) {
 		token       string
 		expectedErr string // "" = válido
 	}{
-		{name: "MW-01a should reject the token as expired when it was generated 1 minute in the past", token: generated, expectedErr: "token expired"},
-		{name: "MW-01b should reject the token as expired when exp is 2 seconds in the past", token: forgeToken(hdr, hsClaims(user, time.Now().Add(-2*time.Second)), unitSecret), expectedErr: "token expired"},
-		{name: "MW-01c should accept the token when exp is 60 seconds in the future", token: forgeToken(hdr, hsClaims(user, time.Now().Add(60*time.Second)), unitSecret)},
+		{
+			name:        "MW-01a should reject the token as expired when it was generated 1 minute in the past",
+			token:       generated,
+			expectedErr: "token expired",
+		},
+		{
+			name:        "MW-01b should reject the token as expired when exp is 2 seconds in the past",
+			token:       testutil.ForgeHS256Token(hdr, hsClaims(user, time.Now().Add(-2*time.Second)), unitSecret),
+			expectedErr: "token expired",
+		},
+		{
+			name:  "MW-01c should accept the token when exp is 60 seconds in the future",
+			token: testutil.ForgeHS256Token(hdr, hsClaims(user, time.Now().Add(60*time.Second)), unitSecret),
+		},
 	}
 
 	for _, tc := range testCases {
@@ -89,7 +99,7 @@ func TestMW01_TokenHS256VencidoEsRechazado(t *testing.T) {
 // Entrada: payload con rol ADMIN y firma original; último carácter de firma cambiado; otra clave;
 // firma vacía
 // Debe hacer / esperado: invalid signature; control positivo del token íntegro
-func TestMW02_FirmaAlteradaEsRechazada(t *testing.T) {
+func TestValidateJWT_MW02(t *testing.T) {
 	t.Setenv("JWT_SECRET", unitSecret)
 	user := uuid.NewString()
 	good := validToken(t, user, "RESIDENT", "")
@@ -108,11 +118,30 @@ func TestMW02_FirmaAlteradaEsRechazada(t *testing.T) {
 		token       string
 		expectedErr string
 	}{
-		{name: "MW-02a should return invalid signature when the payload changed but the signature is the original", token: parts[0] + "." + enc(elevated) + "." + parts[2], expectedErr: "invalid signature"},
-		{name: "MW-02b should return invalid signature when the last signature character changed", token: parts[0] + "." + parts[1] + "." + parts[2][:len(parts[2])-1] + string(replacement), expectedErr: "invalid signature"},
-		{name: "MW-02c should return invalid signature when it was signed with another key", token: forgeToken(map[string]any{"alg": "HS256", "typ": "JWT"}, hsClaims(user, time.Now().Add(time.Hour)), "otra-clave"), expectedErr: "invalid signature"},
-		{name: "MW-02d should return invalid signature when the signature is empty", token: parts[0] + "." + parts[1] + ".", expectedErr: "invalid signature"},
-		{name: "should accept the intact token when nothing was tampered (positive control)", token: good},
+		{
+			name:        "MW-02a should return invalid signature when the payload changed but the signature is the original",
+			token:       parts[0] + "." + testutil.EncodeSegment(elevated) + "." + parts[2],
+			expectedErr: "invalid signature",
+		},
+		{
+			name:        "MW-02b should return invalid signature when the last signature character changed",
+			token:       parts[0] + "." + parts[1] + "." + parts[2][:len(parts[2])-1] + string(replacement),
+			expectedErr: "invalid signature",
+		},
+		{
+			name:        "MW-02c should return invalid signature when it was signed with another key",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "HS256", "typ": "JWT"}, hsClaims(user, time.Now().Add(time.Hour)), "otra-clave"),
+			expectedErr: "invalid signature",
+		},
+		{
+			name:        "MW-02d should return invalid signature when the signature is empty",
+			token:       parts[0] + "." + parts[1] + ".",
+			expectedErr: "invalid signature",
+		},
+		{
+			name:  "should accept the intact token when nothing was tampered (positive control)",
+			token: good,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -135,7 +164,7 @@ func TestMW02_FirmaAlteradaEsRechazada(t *testing.T) {
 // sin configurar
 // Debe hacer / esperado: unsupported JWT algorithm / unsupported JWT type; typ ausente aceptado;
 // RS256 sin configurar rechazado
-func TestMW03_AlgoritmoYTipoNoPermitidos(t *testing.T) {
+func TestValidateJWT_MW03(t *testing.T) {
 	t.Setenv("JWT_SECRET", unitSecret)
 	user := uuid.NewString()
 	claims := hsClaims(user, time.Now().Add(time.Hour))
@@ -146,13 +175,40 @@ func TestMW03_AlgoritmoYTipoNoPermitidos(t *testing.T) {
 		expectedErr string // "" = aceptado
 		anyError    bool   // el mensaje exacto no es parte del contrato
 	}{
-		{name: "MW-03a should reject with unsupported algorithm when alg is none without signature", token: enc(map[string]any{"alg": "none", "typ": "JWT"}) + "." + enc(claims) + ".", expectedErr: "unsupported JWT algorithm"},
-		{name: "MW-03b should reject with unsupported algorithm when alg is HS512 with a valid signature", token: forgeToken(map[string]any{"alg": "HS512", "typ": "JWT"}, claims, unitSecret), expectedErr: "unsupported JWT algorithm"},
-		{name: "MW-03c should reject with unsupported algorithm when alg is lowercase hs256", token: forgeToken(map[string]any{"alg": "hs256", "typ": "JWT"}, claims, unitSecret), expectedErr: "unsupported JWT algorithm"},
-		{name: "MW-03d should reject with unsupported algorithm when alg is missing", token: forgeToken(map[string]any{"typ": "JWT"}, claims, unitSecret), expectedErr: "unsupported JWT algorithm"},
-		{name: "MW-03e should reject with unsupported type when typ is JWS", token: forgeToken(map[string]any{"alg": "HS256", "typ": "JWS"}, claims, unitSecret), expectedErr: "unsupported JWT type"},
-		{name: "MW-03f should accept the token when typ is missing", token: forgeToken(map[string]any{"alg": "HS256"}, claims, unitSecret)},
-		{name: "MW-03g should reject the token when RS256 is not configured", token: forgeToken(map[string]any{"alg": "RS256", "typ": "JWT"}, claims, unitSecret), anyError: true},
+		{
+			name:        "MW-03a should reject with unsupported algorithm when alg is none without signature",
+			token:       testutil.EncodeSegment(map[string]any{"alg": "none", "typ": "JWT"}) + "." + testutil.EncodeSegment(claims) + ".",
+			expectedErr: "unsupported JWT algorithm",
+		},
+		{
+			name:        "MW-03b should reject with unsupported algorithm when alg is HS512 with a valid signature",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "HS512", "typ": "JWT"}, claims, unitSecret),
+			expectedErr: "unsupported JWT algorithm",
+		},
+		{
+			name:        "MW-03c should reject with unsupported algorithm when alg is lowercase hs256",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "hs256", "typ": "JWT"}, claims, unitSecret),
+			expectedErr: "unsupported JWT algorithm",
+		},
+		{
+			name:        "MW-03d should reject with unsupported algorithm when alg is missing",
+			token:       testutil.ForgeHS256Token(map[string]any{"typ": "JWT"}, claims, unitSecret),
+			expectedErr: "unsupported JWT algorithm",
+		},
+		{
+			name:        "MW-03e should reject with unsupported type when typ is JWS",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "HS256", "typ": "JWS"}, claims, unitSecret),
+			expectedErr: "unsupported JWT type",
+		},
+		{
+			name:  "MW-03f should accept the token when typ is missing",
+			token: testutil.ForgeHS256Token(map[string]any{"alg": "HS256"}, claims, unitSecret),
+		},
+		{
+			name:     "MW-03g should reject the token when RS256 is not configured",
+			token:    testutil.ForgeHS256Token(map[string]any{"alg": "RS256", "typ": "JWT"}, claims, unitSecret),
+			anyError: true,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -179,10 +235,10 @@ func TestMW03_AlgoritmoYTipoNoPermitidos(t *testing.T) {
 // Entrada: "", 1, 2, 4 partes; cabecera no base64 / no JSON; payload no base64 / no JSON
 // Debe hacer / esperado: invalid token format / failed to decode header / failed to parse header /
 // failed to decode payload / failed to parse claims
-func TestMW04_FormatoDeTokenInvalido(t *testing.T) {
+func TestValidateJWT_MW04(t *testing.T) {
 	t.Setenv("JWT_SECRET", unitSecret)
-	okHdr := enc(map[string]any{"alg": "HS256", "typ": "JWT"})
-	okPayload := enc(hsClaims(uuid.NewString(), time.Now().Add(time.Hour)))
+	okHdr := testutil.EncodeSegment(map[string]any{"alg": "HS256", "typ": "JWT"})
+	okPayload := testutil.EncodeSegment(hsClaims(uuid.NewString(), time.Now().Add(time.Hour)))
 	notJSON := base64.RawURLEncoding.EncodeToString([]byte("no-json"))
 
 	testCases := []struct {
@@ -190,14 +246,46 @@ func TestMW04_FormatoDeTokenInvalido(t *testing.T) {
 		token       string
 		expectedErr string // subcadena
 	}{
-		{name: "MW-04a should return invalid token format when the token is empty", token: "", expectedErr: "invalid token format"},
-		{name: "MW-04b should return invalid token format when the token has one part", token: "abc", expectedErr: "invalid token format"},
-		{name: "MW-04c should return invalid token format when the token has two parts", token: okHdr + "." + okPayload, expectedErr: "invalid token format"},
-		{name: "MW-04d should return invalid token format when the token has four parts", token: okHdr + "." + okPayload + ".x.y", expectedErr: "invalid token format"},
-		{name: "MW-04e should fail to decode the header when it is not base64", token: "***." + okPayload + ".sig", expectedErr: "failed to decode header"},
-		{name: "MW-04f should fail to parse the header when it is base64 but not json", token: notJSON + "." + okPayload + ".sig", expectedErr: "failed to parse header"},
-		{name: "MW-04g should fail to decode the payload when it is not base64", token: okHdr + ".***.sig", expectedErr: "failed to decode payload"},
-		{name: "MW-04h should fail to parse the claims when the payload is base64 but not json", token: okHdr + "." + notJSON + ".sig", expectedErr: "failed to parse claims"},
+		{
+			name:        "MW-04a should return invalid token format when the token is empty",
+			token:       "",
+			expectedErr: "invalid token format",
+		},
+		{
+			name:        "MW-04b should return invalid token format when the token has one part",
+			token:       "abc",
+			expectedErr: "invalid token format",
+		},
+		{
+			name:        "MW-04c should return invalid token format when the token has two parts",
+			token:       okHdr + "." + okPayload,
+			expectedErr: "invalid token format",
+		},
+		{
+			name:        "MW-04d should return invalid token format when the token has four parts",
+			token:       okHdr + "." + okPayload + ".x.y",
+			expectedErr: "invalid token format",
+		},
+		{
+			name:        "MW-04e should fail to decode the header when it is not base64",
+			token:       "***." + okPayload + ".sig",
+			expectedErr: "failed to decode header",
+		},
+		{
+			name:        "MW-04f should fail to parse the header when it is base64 but not json",
+			token:       notJSON + "." + okPayload + ".sig",
+			expectedErr: "failed to parse header",
+		},
+		{
+			name:        "MW-04g should fail to decode the payload when it is not base64",
+			token:       okHdr + ".***.sig",
+			expectedErr: "failed to decode payload",
+		},
+		{
+			name:        "MW-04h should fail to parse the claims when the payload is base64 but not json",
+			token:       okHdr + "." + notJSON + ".sig",
+			expectedErr: "failed to parse claims",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -214,13 +302,17 @@ func TestMW04_FormatoDeTokenInvalido(t *testing.T) {
 // Técnica: Adivinación de errores.
 // Entrada: token forjado con clave "" ; GenerateJWT
 // Debe hacer / esperado: JWT_SECRET not configured en validar y generar; 401 en middleware
-func TestMW05_SinJWTSecretNoSeEmiteNiSeAcepta(t *testing.T) {
+func TestValidateJWT_MW05(t *testing.T) {
 	testCases := []struct {
 		name        string
 		secret      string
 		expectedErr string
 	}{
-		{name: "should neither validate, generate nor authenticate when JWT_SECRET is empty", secret: "", expectedErr: "JWT_SECRET not configured"},
+		{
+			name:        "should neither validate, generate nor authenticate when JWT_SECRET is empty",
+			secret:      "",
+			expectedErr: "JWT_SECRET not configured",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -228,7 +320,7 @@ func TestMW05_SinJWTSecretNoSeEmiteNiSeAcepta(t *testing.T) {
 			t.Setenv("JWT_SECRET", tc.secret)
 			user := uuid.NewString()
 			// Token firmado con la clave vacía: el atacante supone que "sin secreto" valida cualquier cosa.
-			forged := forgeToken(map[string]any{"alg": "HS256", "typ": "JWT"}, hsClaims(user, time.Now().Add(time.Hour)), "")
+			forged := testutil.ForgeHS256Token(map[string]any{"alg": "HS256", "typ": "JWT"}, hsClaims(user, time.Now().Add(time.Hour)), "")
 			next := &spyNext{}
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer "+forged)
@@ -250,7 +342,7 @@ func TestMW05_SinJWTSecretNoSeEmiteNiSeAcepta(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Entrada: ausente, Token x, Bearer, Bearer a b, bearer x, Bearer basura, válido
 // Debe hacer / esperado: 401 con mensaje exacto; válido → 200 y ctx con user/complex/role/email
-func TestMW06_CabeceraAuthorization(t *testing.T) {
+func TestAuthMiddleware_MW06(t *testing.T) {
 	t.Setenv("JWT_SECRET", unitSecret)
 	t.Setenv("GATEWAY_SECRET", "")
 	user, cx := uuid.NewString(), uuid.NewString()
@@ -263,13 +355,52 @@ func TestMW06_CabeceraAuthorization(t *testing.T) {
 		expectedStatus int
 		expectedMsg    string
 	}{
-		{name: "MW-06a should return 401 when the header is missing", expectedStatus: 401, expectedMsg: "Missing authorization header"},
-		{name: "MW-06b should return 401 when the scheme is Token", header: "Token " + good, setHeader: true, expectedStatus: 401, expectedMsg: "Invalid authorization header format"},
-		{name: "MW-06c should return 401 when Bearer has no token", header: "Bearer", setHeader: true, expectedStatus: 401, expectedMsg: "Invalid authorization header format"},
-		{name: "MW-06d should return 401 when Bearer has two tokens", header: "Bearer a b", setHeader: true, expectedStatus: 401, expectedMsg: "Invalid authorization header format"},
-		{name: "MW-06e should return 401 when the scheme is lowercase", header: "bearer " + good, setHeader: true, expectedStatus: 401, expectedMsg: "Invalid authorization header format"},
-		{name: "MW-06f should return 401 when Bearer carries a garbage token", header: "Bearer basura", setHeader: true, expectedStatus: 401, expectedMsg: "Invalid token:"},
-		{name: "MW-06g should return 200 and load the identity when the Bearer token is valid", header: "Bearer " + good, setHeader: true, expectedStatus: 200},
+		{
+			name:           "MW-06a should return 401 when the header is missing",
+			expectedStatus: 401,
+			expectedMsg:    "Missing authorization header",
+		},
+		{
+			name:           "MW-06b should return 401 when the scheme is Token",
+			header:         "Token " + good,
+			setHeader:      true,
+			expectedStatus: 401,
+			expectedMsg:    "Invalid authorization header format",
+		},
+		{
+			name:           "MW-06c should return 401 when Bearer has no token",
+			header:         "Bearer",
+			setHeader:      true,
+			expectedStatus: 401,
+			expectedMsg:    "Invalid authorization header format",
+		},
+		{
+			name:           "MW-06d should return 401 when Bearer has two tokens",
+			header:         "Bearer a b",
+			setHeader:      true,
+			expectedStatus: 401,
+			expectedMsg:    "Invalid authorization header format",
+		},
+		{
+			name:           "MW-06e should return 401 when the scheme is lowercase",
+			header:         "bearer " + good,
+			setHeader:      true,
+			expectedStatus: 401,
+			expectedMsg:    "Invalid authorization header format",
+		},
+		{
+			name:           "MW-06f should return 401 when Bearer carries a garbage token",
+			header:         "Bearer basura",
+			setHeader:      true,
+			expectedStatus: 401,
+			expectedMsg:    "Invalid token:",
+		},
+		{
+			name:           "MW-06g should return 200 and load the identity when the Bearer token is valid",
+			header:         "Bearer " + good,
+			setHeader:      true,
+			expectedStatus: 200,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -308,7 +439,7 @@ func TestMW06_CabeceraAuthorization(t *testing.T) {
 // "; sin rol; secreto errado + JWT válido; secreto ok + JWT válido
 // Debe hacer / esperado: 401 con mensaje; rol normalizado GUARD; sin rol no hay clave en ctx;
 // secreto errado no cae al JWT; gateway gana al JWT
-func TestMW07_IdentidadDelGateway(t *testing.T) {
+func TestAuthMiddleware_MW07(t *testing.T) {
 	t.Setenv("GATEWAY_SECRET", "gw-unit-secret")
 	t.Setenv("JWT_SECRET", unitSecret)
 	user, cx := uuid.NewString(), uuid.NewString()
@@ -324,14 +455,57 @@ func TestMW07_IdentidadDelGateway(t *testing.T) {
 		expectedComplex string
 		expectedRole    string
 	}{
-		{name: "MW-07a should return 401 when the gateway secret is wrong", headers: map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user}, expectedStatus: 401, expectedMsg: notGateway},
-		{name: "MW-07b should return 401 when the secret has the right prefix but is longer", headers: map[string]string{"X-Gateway-Secret": "gw-unit-secret-x", "X-User-ID": user}, expectedStatus: 401, expectedMsg: notGateway},
-		{name: "MW-07c should return 401 when the secret is right but X-User-ID is missing", headers: map[string]string{"X-Gateway-Secret": "gw-unit-secret"}, expectedStatus: 401, expectedMsg: "authentication required"},
-		{name: "MW-07d should return 401 when X-Complex-ID is invalid", headers: map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": "no-uuid"}, expectedStatus: 401, expectedMsg: "invalid complex ID format"},
-		{name: "MW-07e should normalize the role to GUARD when it has spaces and lowercase", headers: map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": cx, "X-Complex-Role": "  guard "}, expectedStatus: 200, expectedUser: user, expectedComplex: cx, expectedRole: "GUARD"},
-		{name: "MW-07f should not set a role in the context when no role is sent", headers: map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": cx}, expectedStatus: 200, expectedUser: user, expectedComplex: cx},
-		{name: "MW-07g should return 401 and not fall back to a valid JWT when the gateway secret is wrong", headers: map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user, "Authorization": "Bearer " + validJWT}, expectedStatus: 401, expectedMsg: notGateway},
-		{name: "MW-07h should prefer the gateway identity when a valid JWT is also sent", headers: map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "Authorization": "Bearer " + validJWT}, expectedStatus: 200, expectedUser: user},
+		{
+			name:           "MW-07a should return 401 when the gateway secret is wrong",
+			headers:        map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user},
+			expectedStatus: 401,
+			expectedMsg:    notGateway,
+		},
+		{
+			name:           "MW-07b should return 401 when the secret has the right prefix but is longer",
+			headers:        map[string]string{"X-Gateway-Secret": "gw-unit-secret-x", "X-User-ID": user},
+			expectedStatus: 401,
+			expectedMsg:    notGateway,
+		},
+		{
+			name:           "MW-07c should return 401 when the secret is right but X-User-ID is missing",
+			headers:        map[string]string{"X-Gateway-Secret": "gw-unit-secret"},
+			expectedStatus: 401,
+			expectedMsg:    "authentication required",
+		},
+		{
+			name:           "MW-07d should return 401 when X-Complex-ID is invalid",
+			headers:        map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": "no-uuid"},
+			expectedStatus: 401,
+			expectedMsg:    "invalid complex ID format",
+		},
+		{
+			name:            "MW-07e should normalize the role to GUARD when it has spaces and lowercase",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": cx, "X-Complex-Role": "  guard "},
+			expectedStatus:  200,
+			expectedUser:    user,
+			expectedComplex: cx,
+			expectedRole:    "GUARD",
+		},
+		{
+			name:            "MW-07f should not set a role in the context when no role is sent",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": cx},
+			expectedStatus:  200,
+			expectedUser:    user,
+			expectedComplex: cx,
+		},
+		{
+			name:           "MW-07g should return 401 and not fall back to a valid JWT when the gateway secret is wrong",
+			headers:        map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user, "Authorization": "Bearer " + validJWT},
+			expectedStatus: 401,
+			expectedMsg:    notGateway,
+		},
+		{
+			name:           "MW-07h should prefer the gateway identity when a valid JWT is also sent",
+			headers:        map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "Authorization": "Bearer " + validJWT},
+			expectedStatus: 200,
+			expectedUser:   user,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -368,7 +542,7 @@ func TestMW07_IdentidadDelGateway(t *testing.T) {
 // con ok=true); no pertenece; pertenece
 // Debe hacer / esperado: 401/401/400/400/500/500/403/200; checker 0 llamadas en los 4 primeros; el
 // checker recibe user y complex parseados; ctx con ComplexIDKey
-func TestMW08_RequireComplexAccess(t *testing.T) {
+func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 	user, cx := uuid.New(), uuid.New()
 	boom := errors.New("db down")
 
@@ -381,14 +555,71 @@ func TestMW08_RequireComplexAccess(t *testing.T) {
 		expectedMsg    string
 		expectedCalls  int
 	}{
-		{name: "MW-08a should return 401 when there is no user", complexHeader: cx.String(), checker: &stubComplexChecker{ok: true}, expectedStatus: 401, expectedMsg: "authentication required"},
-		{name: "MW-08b should return 401 when the user is not a uuid", ctxUser: "admin", complexHeader: cx.String(), checker: &stubComplexChecker{ok: true}, expectedStatus: 401, expectedMsg: "invalid user ID"},
-		{name: "MW-08c should return 400 when there is no complex", ctxUser: user.String(), checker: &stubComplexChecker{ok: true}, expectedStatus: 400, expectedMsg: "complex ID is required"},
-		{name: "MW-08d should return 400 when the complex is invalid", ctxUser: user.String(), complexHeader: "xyz", checker: &stubComplexChecker{ok: true}, expectedStatus: 400, expectedMsg: "invalid complex ID format"},
-		{name: "MW-08e should return 500 when the checker fails", ctxUser: user.String(), complexHeader: cx.String(), checker: &stubComplexChecker{err: boom}, expectedStatus: 500, expectedMsg: "failed to verify complex access", expectedCalls: 1},
-		{name: "MW-08f should still return 500 when the checker fails even with ok=true", ctxUser: user.String(), complexHeader: cx.String(), checker: &stubComplexChecker{ok: true, err: boom}, expectedStatus: 500, expectedMsg: "failed to verify complex access", expectedCalls: 1},
-		{name: "MW-08g should return 403 when the user does not belong to the complex", ctxUser: user.String(), complexHeader: cx.String(), checker: &stubComplexChecker{ok: false}, expectedStatus: 403, expectedMsg: "you do not have access to this complex", expectedCalls: 1},
-		{name: "MW-08h should run the handler when the user belongs to the complex", ctxUser: user.String(), complexHeader: cx.String(), checker: &stubComplexChecker{ok: true}, expectedStatus: 200, expectedCalls: 1},
+		{
+			name:           "MW-08a should return 401 when there is no user",
+			complexHeader:  cx.String(),
+			checker:        &stubComplexChecker{ok: true},
+			expectedStatus: 401,
+			expectedMsg:    "authentication required",
+		},
+		{
+			name:           "MW-08b should return 401 when the user is not a uuid",
+			ctxUser:        "admin",
+			complexHeader:  cx.String(),
+			checker:        &stubComplexChecker{ok: true},
+			expectedStatus: 401,
+			expectedMsg:    "invalid user ID",
+		},
+		{
+			name:           "MW-08c should return 400 when there is no complex",
+			ctxUser:        user.String(),
+			checker:        &stubComplexChecker{ok: true},
+			expectedStatus: 400,
+			expectedMsg:    "complex ID is required",
+		},
+		{
+			name:           "MW-08d should return 400 when the complex is invalid",
+			ctxUser:        user.String(),
+			complexHeader:  "xyz",
+			checker:        &stubComplexChecker{ok: true},
+			expectedStatus: 400,
+			expectedMsg:    "invalid complex ID format",
+		},
+		{
+			name:           "MW-08e should return 500 when the checker fails",
+			ctxUser:        user.String(),
+			complexHeader:  cx.String(),
+			checker:        &stubComplexChecker{err: boom},
+			expectedStatus: 500,
+			expectedMsg:    "failed to verify complex access",
+			expectedCalls:  1,
+		},
+		{
+			name:           "MW-08f should still return 500 when the checker fails even with ok=true",
+			ctxUser:        user.String(),
+			complexHeader:  cx.String(),
+			checker:        &stubComplexChecker{ok: true, err: boom},
+			expectedStatus: 500,
+			expectedMsg:    "failed to verify complex access",
+			expectedCalls:  1,
+		},
+		{
+			name:           "MW-08g should return 403 when the user does not belong to the complex",
+			ctxUser:        user.String(),
+			complexHeader:  cx.String(),
+			checker:        &stubComplexChecker{ok: false},
+			expectedStatus: 403,
+			expectedMsg:    "you do not have access to this complex",
+			expectedCalls:  1,
+		},
+		{
+			name:           "MW-08h should run the handler when the user belongs to the complex",
+			ctxUser:        user.String(),
+			complexHeader:  cx.String(),
+			checker:        &stubComplexChecker{ok: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -423,7 +654,7 @@ func TestMW08_RequireComplexAccess(t *testing.T) {
 // Debe hacer / esperado: Gana la primera no vacía (el checker recibe ese UUID); primera inválida →
 // 400 aunque haya posterior válida; posteriores inválidas ignoradas si la primera es válida;
 // ninguna → complex ID is required
-func TestMW08b_PrecedenciaDeExtractComplexID(t *testing.T) {
+func TestRequireComplexAccessMiddleware_MW08b(t *testing.T) {
 	user := uuid.New().String()
 	ids := make([]string, 6)
 	for i := range ids {
@@ -439,17 +670,61 @@ func TestMW08b_PrecedenciaDeExtractComplexID(t *testing.T) {
 		expectedComplex string // "" => 400
 		expectedMsg     string
 	}{
-		{name: "MW-08b-1 should pick the complexId url param when every source is present", in: sources{ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]}, expectedComplex: ids[0]},
-		{name: "MW-08b-2 should pick complex_id when there is no complexId param", in: sources{"", ids[1], ids[2], ids[3], ids[4], ids[5]}, expectedComplex: ids[1]},
-		{name: "MW-08b-3 should pick the claim when there are no url params", in: sources{"", "", ids[2], ids[3], ids[4], ids[5]}, expectedComplex: ids[2]},
-		{name: "MW-08b-4 should pick the header when there is no claim", in: sources{"", "", "", ids[3], ids[4], ids[5]}, expectedComplex: ids[3]},
-		{name: "MW-08b-5 should pick the complex_id query when there is no header", in: sources{"", "", "", "", ids[4], ids[5]}, expectedComplex: ids[4]},
-		{name: "MW-08b-6 should pick the complexId query when it is the only source", in: sources{"", "", "", "", "", ids[5]}, expectedComplex: ids[5]},
-		{name: "MW-08b-7 should return 400 when the url param is invalid even if the claim is valid", in: sources{"basura", "", ids[2], "", "", ""}, expectedMsg: "invalid complex ID format"},
-		{name: "MW-08b-8 should return 400 when the claim is invalid even if the header is valid", in: sources{"", "", "basura", ids[3], "", ""}, expectedMsg: "invalid complex ID format"},
-		{name: "MW-08b-9 should return 400 when the header is invalid even if the query is valid", in: sources{"", "", "", "basura", ids[4], ""}, expectedMsg: "invalid complex ID format"},
-		{name: "MW-08b-10 should ignore later invalid candidates when an earlier one is valid", in: sources{"", "", ids[2], "basura", "basura", "basura"}, expectedComplex: ids[2]},
-		{name: "MW-08b-11 should return 400 when there is no source at all", in: sources{}, expectedMsg: "complex ID is required"},
+		{
+			name:            "MW-08b-1 should pick the complexId url param when every source is present",
+			in:              sources{ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]},
+			expectedComplex: ids[0],
+		},
+		{
+			name:            "MW-08b-2 should pick complex_id when there is no complexId param",
+			in:              sources{"", ids[1], ids[2], ids[3], ids[4], ids[5]},
+			expectedComplex: ids[1],
+		},
+		{
+			name:            "MW-08b-3 should pick the claim when there are no url params",
+			in:              sources{"", "", ids[2], ids[3], ids[4], ids[5]},
+			expectedComplex: ids[2],
+		},
+		{
+			name:            "MW-08b-4 should pick the header when there is no claim",
+			in:              sources{"", "", "", ids[3], ids[4], ids[5]},
+			expectedComplex: ids[3],
+		},
+		{
+			name:            "MW-08b-5 should pick the complex_id query when there is no header",
+			in:              sources{"", "", "", "", ids[4], ids[5]},
+			expectedComplex: ids[4],
+		},
+		{
+			name:            "MW-08b-6 should pick the complexId query when it is the only source",
+			in:              sources{"", "", "", "", "", ids[5]},
+			expectedComplex: ids[5],
+		},
+		{
+			name:        "MW-08b-7 should return 400 when the url param is invalid even if the claim is valid",
+			in:          sources{"basura", "", ids[2], "", "", ""},
+			expectedMsg: "invalid complex ID format",
+		},
+		{
+			name:        "MW-08b-8 should return 400 when the claim is invalid even if the header is valid",
+			in:          sources{"", "", "basura", ids[3], "", ""},
+			expectedMsg: "invalid complex ID format",
+		},
+		{
+			name:        "MW-08b-9 should return 400 when the header is invalid even if the query is valid",
+			in:          sources{"", "", "", "basura", ids[4], ""},
+			expectedMsg: "invalid complex ID format",
+		},
+		{
+			name:            "MW-08b-10 should ignore later invalid candidates when an earlier one is valid",
+			in:              sources{"", "", ids[2], "basura", "basura", "basura"},
+			expectedComplex: ids[2],
+		},
+		{
+			name:        "MW-08b-11 should return 400 when there is no source at all",
+			in:          sources{},
+			expectedMsg: "complex ID is required",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -475,7 +750,7 @@ func TestMW08b_PrecedenciaDeExtractComplexID(t *testing.T) {
 			if tc.in.urlComplex_id != "" {
 				params = append(params, "complex_id", tc.in.urlComplex_id)
 			}
-			req = withURLParams(req, params...)
+			req = testutil.WithURLParams(req, params...)
 
 			rec := serve(RequireComplexAccessMiddleware(checker)(next), req)
 
@@ -501,7 +776,7 @@ func TestMW08b_PrecedenciaDeExtractComplexID(t *testing.T) {
 // Técnica: Tabla de decisión.
 // Entrada: análogo a MW-08 + las 4 fuentes de unidad y precedencia
 // Debe hacer / esperado: 401/401/400/400/500/403/200; mapeo de cada fuente
-func TestMW09_RequireUnitAccess(t *testing.T) {
+func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 	user, unit, other := uuid.New(), uuid.New(), uuid.New()
 	boom := errors.New("db down")
 
@@ -518,18 +793,111 @@ func TestMW09_RequireUnitAccess(t *testing.T) {
 		expectedCalls  int
 		expectedUnit   uuid.UUID
 	}{
-		{name: "MW-09a should return 401 when there is no user", urlUnitId: unit.String(), checker: &stubUnitChecker{ok: true}, expectedStatus: 401, expectedMsg: "authentication required"},
-		{name: "MW-09b should return 401 when the user is not a uuid", ctxUser: "admin", urlUnitId: unit.String(), checker: &stubUnitChecker{ok: true}, expectedStatus: 401, expectedMsg: "authentication required"},
-		{name: "MW-09c should return 400 when there is no unit", ctxUser: user.String(), checker: &stubUnitChecker{ok: true}, expectedStatus: 400, expectedMsg: "unit ID is required"},
-		{name: "MW-09d should return 400 when the unit is invalid", ctxUser: user.String(), urlUnitId: "xyz", checker: &stubUnitChecker{ok: true}, expectedStatus: 400, expectedMsg: "invalid unit ID format"},
-		{name: "MW-09e should return 500 when the checker fails", ctxUser: user.String(), urlUnitId: unit.String(), checker: &stubUnitChecker{err: boom}, expectedStatus: 500, expectedMsg: "failed to verify unit access", expectedCalls: 1, expectedUnit: unit},
-		{name: "MW-09f should return 403 when the user does not belong to the unit", ctxUser: user.String(), urlUnitId: unit.String(), checker: &stubUnitChecker{ok: false}, expectedStatus: 403, expectedMsg: "you do not have access to this unit", expectedCalls: 1, expectedUnit: unit},
-		{name: "MW-09g should run the handler when the unitId url param belongs to the user", ctxUser: user.String(), urlUnitId: unit.String(), checker: &stubUnitChecker{ok: true}, expectedStatus: 200, expectedCalls: 1, expectedUnit: unit},
-		{name: "MW-09h should read the unit_id url param when it is the only source", ctxUser: user.String(), urlUnit_id: unit.String(), checker: &stubUnitChecker{ok: true}, expectedStatus: 200, expectedCalls: 1, expectedUnit: unit},
-		{name: "MW-09i should read the unit_id query when it is the only source", ctxUser: user.String(), qUnit_id: unit.String(), checker: &stubUnitChecker{ok: true}, expectedStatus: 200, expectedCalls: 1, expectedUnit: unit},
-		{name: "MW-09j should read the unitId query when it is the only source", ctxUser: user.String(), qUnitId: unit.String(), checker: &stubUnitChecker{ok: true}, expectedStatus: 200, expectedCalls: 1, expectedUnit: unit},
-		{name: "MW-09k should prefer the url param over the query when both are present", ctxUser: user.String(), urlUnitId: unit.String(), qUnit_id: other.String(), checker: &stubUnitChecker{ok: true}, expectedStatus: 200, expectedCalls: 1, expectedUnit: unit},
-		{name: "MW-09l should return 400 when the first candidate is invalid even if the query is valid", ctxUser: user.String(), urlUnitId: "basura", qUnit_id: unit.String(), checker: &stubUnitChecker{ok: true}, expectedStatus: 400, expectedMsg: "invalid unit ID format"},
+		{
+			name:           "MW-09a should return 401 when there is no user",
+			urlUnitId:      unit.String(),
+			checker:        &stubUnitChecker{ok: true},
+			expectedStatus: 401,
+			expectedMsg:    "authentication required",
+		},
+		{
+			name:           "MW-09b should return 401 when the user is not a uuid",
+			ctxUser:        "admin",
+			urlUnitId:      unit.String(),
+			checker:        &stubUnitChecker{ok: true},
+			expectedStatus: 401,
+			expectedMsg:    "authentication required",
+		},
+		{
+			name:           "MW-09c should return 400 when there is no unit",
+			ctxUser:        user.String(),
+			checker:        &stubUnitChecker{ok: true},
+			expectedStatus: 400,
+			expectedMsg:    "unit ID is required",
+		},
+		{
+			name:           "MW-09d should return 400 when the unit is invalid",
+			ctxUser:        user.String(),
+			urlUnitId:      "xyz",
+			checker:        &stubUnitChecker{ok: true},
+			expectedStatus: 400,
+			expectedMsg:    "invalid unit ID format",
+		},
+		{
+			name:           "MW-09e should return 500 when the checker fails",
+			ctxUser:        user.String(),
+			urlUnitId:      unit.String(),
+			checker:        &stubUnitChecker{err: boom},
+			expectedStatus: 500,
+			expectedMsg:    "failed to verify unit access",
+			expectedCalls:  1,
+			expectedUnit:   unit,
+		},
+		{
+			name:           "MW-09f should return 403 when the user does not belong to the unit",
+			ctxUser:        user.String(),
+			urlUnitId:      unit.String(),
+			checker:        &stubUnitChecker{ok: false},
+			expectedStatus: 403,
+			expectedMsg:    "you do not have access to this unit",
+			expectedCalls:  1,
+			expectedUnit:   unit,
+		},
+		{
+			name:           "MW-09g should run the handler when the unitId url param belongs to the user",
+			ctxUser:        user.String(),
+			urlUnitId:      unit.String(),
+			checker:        &stubUnitChecker{ok: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+			expectedUnit:   unit,
+		},
+		{
+			name:           "MW-09h should read the unit_id url param when it is the only source",
+			ctxUser:        user.String(),
+			urlUnit_id:     unit.String(),
+			checker:        &stubUnitChecker{ok: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+			expectedUnit:   unit,
+		},
+		{
+			name:           "MW-09i should read the unit_id query when it is the only source",
+			ctxUser:        user.String(),
+			qUnit_id:       unit.String(),
+			checker:        &stubUnitChecker{ok: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+			expectedUnit:   unit,
+		},
+		{
+			name:           "MW-09j should read the unitId query when it is the only source",
+			ctxUser:        user.String(),
+			qUnitId:        unit.String(),
+			checker:        &stubUnitChecker{ok: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+			expectedUnit:   unit,
+		},
+		{
+			name:           "MW-09k should prefer the url param over the query when both are present",
+			ctxUser:        user.String(),
+			urlUnitId:      unit.String(),
+			qUnit_id:       other.String(),
+			checker:        &stubUnitChecker{ok: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+			expectedUnit:   unit,
+		},
+		{
+			name:           "MW-09l should return 400 when the first candidate is invalid even if the query is valid",
+			ctxUser:        user.String(),
+			urlUnitId:      "basura",
+			qUnit_id:       unit.String(),
+			checker:        &stubUnitChecker{ok: true},
+			expectedStatus: 400,
+			expectedMsg:    "invalid unit ID format",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -550,7 +918,7 @@ func TestMW09_RequireUnitAccess(t *testing.T) {
 			if tc.urlUnit_id != "" {
 				params = append(params, "unit_id", tc.urlUnit_id)
 			}
-			req = withURLParams(req, params...)
+			req = testutil.WithURLParams(req, params...)
 
 			rec := serve(RequireUnitAccessMiddleware(tc.checker)(next), req)
 
@@ -578,19 +946,49 @@ func TestMW09_RequireUnitAccess(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Entrada: rol en lista (1.º/2.º), fuera, sin rol, lista vacía, guard vs GUARD
 // Debe hacer / esperado: 200 / 403 con mensaje; next 0 veces en 403
-func TestMW10_RequireRole(t *testing.T) {
+func TestRequireRoleMiddleware_MW10(t *testing.T) {
 	testCases := []struct {
 		name           string
 		role           string
 		allowed        []string
 		expectedStatus int
 	}{
-		{name: "MW-10a should run the handler when the role is in the list", role: "GUARD", allowed: []string{"GUARD", "ADMIN"}, expectedStatus: 200},
-		{name: "MW-10b should run the handler when the role is the second of the list", role: "ADMIN", allowed: []string{"GUARD", "ADMIN"}, expectedStatus: 200},
-		{name: "MW-10c should return 403 when the role is not in the list", role: "RESIDENT", allowed: []string{"GUARD", "ADMIN"}, expectedStatus: 403},
-		{name: "MW-10d should return 403 when there is no role in the context", role: "", allowed: []string{"GUARD", "ADMIN"}, expectedStatus: 403},
-		{name: "MW-10e should return 403 when the allowed list is empty", role: "ADMIN", allowed: nil, expectedStatus: 403},
-		{name: "MW-10f should return 403 when the role differs only by case", role: "guard", allowed: []string{"GUARD"}, expectedStatus: 403},
+		{
+			name:           "MW-10a should run the handler when the role is in the list",
+			role:           "GUARD",
+			allowed:        []string{"GUARD", "ADMIN"},
+			expectedStatus: 200,
+		},
+		{
+			name:           "MW-10b should run the handler when the role is the second of the list",
+			role:           "ADMIN",
+			allowed:        []string{"GUARD", "ADMIN"},
+			expectedStatus: 200,
+		},
+		{
+			name:           "MW-10c should return 403 when the role is not in the list",
+			role:           "RESIDENT",
+			allowed:        []string{"GUARD", "ADMIN"},
+			expectedStatus: 403,
+		},
+		{
+			name:           "MW-10d should return 403 when there is no role in the context",
+			role:           "",
+			allowed:        []string{"GUARD", "ADMIN"},
+			expectedStatus: 403,
+		},
+		{
+			name:           "MW-10e should return 403 when the allowed list is empty",
+			role:           "ADMIN",
+			allowed:        nil,
+			expectedStatus: 403,
+		},
+		{
+			name:           "MW-10f should return 403 when the role differs only by case",
+			role:           "guard",
+			allowed:        []string{"GUARD"},
+			expectedStatus: 403,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -620,7 +1018,7 @@ func TestMW10_RequireRole(t *testing.T) {
 // Entrada: sin cabecera, basura, vencido, firma alterada, esquema Token, válido
 // Debe hacer / esperado: siempre 200 y next 1 vez; usuario en ctx solo con token válido; sin
 // identidad parcial en los demás
-func TestMW11_OptionalAuth(t *testing.T) {
+func TestOptionalAuthMiddleware_MW11(t *testing.T) {
 	t.Setenv("JWT_SECRET", unitSecret)
 	t.Setenv("GATEWAY_SECRET", "")
 	user, cx := uuid.NewString(), uuid.NewString()
@@ -637,12 +1035,37 @@ func TestMW11_OptionalAuth(t *testing.T) {
 		setHeader    bool
 		expectedUser string
 	}{
-		{name: "MW-11a should continue without identity when there is no header", header: "", setHeader: false},
-		{name: "MW-11b should continue without identity when the token is garbage", header: "Bearer basura", setHeader: true},
-		{name: "MW-11c should continue without identity when the token is expired", header: "Bearer " + expired, setHeader: true},
-		{name: "MW-11d should continue without identity when the signature was tampered", header: "Bearer " + tampered, setHeader: true},
-		{name: "MW-11e should continue without identity when the scheme is not Bearer", header: "Token " + good, setHeader: true},
-		{name: "MW-11f should load the identity when the token is valid", header: "Bearer " + good, setHeader: true, expectedUser: user},
+		{
+			name:      "MW-11a should continue without identity when there is no header",
+			header:    "",
+			setHeader: false,
+		},
+		{
+			name:      "MW-11b should continue without identity when the token is garbage",
+			header:    "Bearer basura",
+			setHeader: true,
+		},
+		{
+			name:      "MW-11c should continue without identity when the token is expired",
+			header:    "Bearer " + expired,
+			setHeader: true,
+		},
+		{
+			name:      "MW-11d should continue without identity when the signature was tampered",
+			header:    "Bearer " + tampered,
+			setHeader: true,
+		},
+		{
+			name:      "MW-11e should continue without identity when the scheme is not Bearer",
+			header:    "Token " + good,
+			setHeader: true,
+		},
+		{
+			name:         "MW-11f should load the identity when the token is valid",
+			header:       "Bearer " + good,
+			setHeader:    true,
+			expectedUser: user,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -679,7 +1102,7 @@ func TestMW11_OptionalAuth(t *testing.T) {
 // (router chi real)
 // Debe hacer / esperado: todo salvo development exacto exige token (401); development: pasa sin
 // token, token inválido sin usuario, válido con usuario
-func TestMW12_ApplyEnvironmentAuth(t *testing.T) {
+func TestApplyEnvironmentAuth_MW12(t *testing.T) {
 	t.Setenv("JWT_SECRET", unitSecret)
 	t.Setenv("GATEWAY_SECRET", "")
 	user := uuid.NewString()
@@ -693,14 +1116,55 @@ func TestMW12_ApplyEnvironmentAuth(t *testing.T) {
 		expectedUser   string
 		expectedCalled bool
 	}{
-		{name: "MW-12a should require a token when ENV is empty", env: "", expectedStatus: 401},
-		{name: "MW-12b should require a token when ENV is production", env: "production", expectedStatus: 401},
-		{name: "MW-12c should load the user when ENV is production and the token is valid", env: "production", token: good, expectedStatus: 200, expectedUser: user, expectedCalled: true},
-		{name: "MW-12d should require a token when ENV is an unknown value like staging", env: "staging", expectedStatus: 401},
-		{name: "MW-12e should require a token when ENV is Development with a capital (fail-closed)", env: "Development", expectedStatus: 401},
-		{name: "MW-12f should let the request pass when ENV is development and there is no token", env: "development", expectedStatus: 200, expectedCalled: true},
-		{name: "MW-12g should pass without a user when ENV is development and the token is invalid", env: "development", token: "basura", expectedStatus: 200, expectedCalled: true},
-		{name: "MW-12h should load the user when ENV is development and the token is valid", env: "development", token: good, expectedStatus: 200, expectedUser: user, expectedCalled: true},
+		{
+			name:           "MW-12a should require a token when ENV is empty",
+			env:            "",
+			expectedStatus: 401,
+		},
+		{
+			name:           "MW-12b should require a token when ENV is production",
+			env:            "production",
+			expectedStatus: 401,
+		},
+		{
+			name:           "MW-12c should load the user when ENV is production and the token is valid",
+			env:            "production",
+			token:          good,
+			expectedStatus: 200,
+			expectedUser:   user,
+			expectedCalled: true,
+		},
+		{
+			name:           "MW-12d should require a token when ENV is an unknown value like staging",
+			env:            "staging",
+			expectedStatus: 401,
+		},
+		{
+			name:           "MW-12e should require a token when ENV is Development with a capital (fail-closed)",
+			env:            "Development",
+			expectedStatus: 401,
+		},
+		{
+			name:           "MW-12f should let the request pass when ENV is development and there is no token",
+			env:            "development",
+			expectedStatus: 200,
+			expectedCalled: true,
+		},
+		{
+			name:           "MW-12g should pass without a user when ENV is development and the token is invalid",
+			env:            "development",
+			token:          "basura",
+			expectedStatus: 200,
+			expectedCalled: true,
+		},
+		{
+			name:           "MW-12h should load the user when ENV is development and the token is valid",
+			env:            "development",
+			token:          good,
+			expectedStatus: 200,
+			expectedUser:   user,
+			expectedCalled: true,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -735,7 +1199,7 @@ func TestMW12_ApplyEnvironmentAuth(t *testing.T) {
 // Entrada: claims del token, iat/exp ≈ 24 h (±2 s), ctx vacío, valores no UUID, valor no string
 // bajo la clave
 // Debe hacer / esperado: claims coherentes; getters devuelven "" / error
-func TestMW13_GeneracionDeJWTYGettersDeContexto(t *testing.T) {
+func TestGenerateJWT_MW13(t *testing.T) {
 	t.Setenv("JWT_SECRET", unitSecret)
 	user, cx := uuid.NewString(), uuid.NewString()
 	empty := context.Background()
@@ -829,7 +1293,7 @@ func TestMW13_GeneracionDeJWTYGettersDeContexto(t *testing.T) {
 // Entrada: sin usuario, usuario no UUID, complejo no UUID, no staff, staff
 // Debe hacer / esperado: 401/401/400/403 (mensaje you are not GUARD of this complex)/200; el
 // checker recibe el rol del claim
-func TestMW14_RequireStaffRamasRestantes(t *testing.T) {
+func TestRequireStaffMiddleware_MW14(t *testing.T) {
 	user, cx := uuid.NewString(), uuid.NewString()
 
 	testCases := []struct {
@@ -839,11 +1303,38 @@ func TestMW14_RequireStaffRamasRestantes(t *testing.T) {
 		expectedStatus int
 		expectedCalls  int
 	}{
-		{name: "MW-14a should return 401 when there is no user", ctx: ctxWithUser("", cx, "GUARD"), checker: &stubStaffChecker{ok: true}, expectedStatus: 401},
-		{name: "MW-14b should return 401 when the user is not a uuid", ctx: ctxWithUser("x", cx, "GUARD"), checker: &stubStaffChecker{ok: true}, expectedStatus: 401},
-		{name: "MW-14c should return 400 when the complex in the context is not a uuid", ctx: ctxWithUser(user, "x", "GUARD"), checker: &stubStaffChecker{ok: true}, expectedStatus: 400},
-		{name: "MW-14d should return 403 when the user is not staff of the complex", ctx: ctxWithUser(user, cx, "GUARD"), checker: &stubStaffChecker{ok: false}, expectedStatus: 403, expectedCalls: 1},
-		{name: "MW-14e should run the handler when the user is staff of the complex", ctx: ctxWithUser(user, cx, "ADMIN"), checker: &stubStaffChecker{ok: true}, expectedStatus: 200, expectedCalls: 1},
+		{
+			name:           "MW-14a should return 401 when there is no user",
+			ctx:            ctxWithUser("", cx, "GUARD"),
+			checker:        &stubStaffChecker{ok: true},
+			expectedStatus: 401,
+		},
+		{
+			name:           "MW-14b should return 401 when the user is not a uuid",
+			ctx:            ctxWithUser("x", cx, "GUARD"),
+			checker:        &stubStaffChecker{ok: true},
+			expectedStatus: 401,
+		},
+		{
+			name:           "MW-14c should return 400 when the complex in the context is not a uuid",
+			ctx:            ctxWithUser(user, "x", "GUARD"),
+			checker:        &stubStaffChecker{ok: true},
+			expectedStatus: 400,
+		},
+		{
+			name:           "MW-14d should return 403 when the user is not staff of the complex",
+			ctx:            ctxWithUser(user, cx, "GUARD"),
+			checker:        &stubStaffChecker{ok: false},
+			expectedStatus: 403,
+			expectedCalls:  1,
+		},
+		{
+			name:           "MW-14e should run the handler when the user is staff of the complex",
+			ctx:            ctxWithUser(user, cx, "ADMIN"),
+			checker:        &stubStaffChecker{ok: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -933,24 +1424,6 @@ func (s *stubStaffChecker) IsStaffOfComplex(_ context.Context, _, _ uuid.UUID, r
 // Utilidades
 // ---------------------------------------------------------------------------
 
-func enc(v any) string {
-	b, _ := json.Marshal(v)
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-func hs256Sig(msg, secret string) string {
-	h := hmac.New(sha256.New, []byte(secret))
-	h.Write([]byte(msg))
-	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
-}
-
-// forgeToken fabrica a mano un token con la cabecera y el payload dados, firmado
-// con HMAC-SHA256 y la clave indicada (sirve también para alg falsos).
-func forgeToken(header map[string]any, claims map[string]any, secret string) string {
-	msg := enc(header) + "." + enc(claims)
-	return msg + "." + hs256Sig(msg, secret)
-}
-
 func hsClaims(user string, exp time.Time) map[string]any {
 	return map[string]any{"user_id": user, "email": "u@x.co", "role": "GUARD", "iat": time.Now().Unix(), "exp": exp.Unix()}
 }
@@ -984,15 +1457,6 @@ func ctxWithUser(user, complexID, role string) context.Context {
 		ctx = context.WithValue(ctx, UserRoleKey, role)
 	}
 	return ctx
-}
-
-// withURLParams añade parámetros de ruta de chi al request.
-func withURLParams(r *http.Request, kv ...string) *http.Request {
-	rc := chi.NewRouteContext()
-	for i := 0; i < len(kv); i += 2 {
-		rc.URLParams.Add(kv[i], kv[i+1])
-	}
-	return r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rc))
 }
 
 func serve(h http.Handler, r *http.Request) *httptest.ResponseRecorder {

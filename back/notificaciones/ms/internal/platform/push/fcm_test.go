@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestWebpushLink(t *testing.T) {
+func TestWebpush(t *testing.T) {
 	testCases := []struct {
 		name         string
 		webURL       string

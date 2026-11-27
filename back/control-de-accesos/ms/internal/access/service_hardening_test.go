@@ -21,7 +21,7 @@ import (
 // Técnica: Transición de estados, Adivinación de errores.
 // Entrada: —
 // Debe hacer / esperado: ErrUnavailable; 0 escrituras
-func TestGSE1_QRBatchWritesNothingWhenTheQRSystemFailsMidway(t *testing.T) {
+func TestCreateQRBatch_GSE1(t *testing.T) {
 	testCases := []struct {
 		name                  string
 		quantity              int
@@ -55,7 +55,7 @@ func TestGSE1_QRBatchWritesNothingWhenTheQRSystemFailsMidway(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Entrada: 25
 // Debe hacer / esperado: 1 tx, 25 pases
-func TestGSE2_QRBatchInsertsEverythingInOneTransaction(t *testing.T) {
+func TestCreateQRBatch_GSE2(t *testing.T) {
 	testCases := []struct {
 		name                  string
 		quantity              int
@@ -99,7 +99,7 @@ func TestGSE2_QRBatchInsertsEverythingInOneTransaction(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Entrada: —
 // Debe hacer / esperado: consulta por usuario, no por complejo
-func TestGSE3_ListingQRAndPreAuthIsScopedToTheCallersUnits(t *testing.T) {
+func TestGetQRCodes_GSE3(t *testing.T) {
 	testCases := []struct {
 		name            string
 		expectedMethods []string

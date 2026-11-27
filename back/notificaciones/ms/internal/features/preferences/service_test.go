@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"superapp/notificaciones/internal/platform/apperr"
+	"superapp/notificaciones/internal/testutil"
 )
 
 func TestCategories(t *testing.T) {
@@ -53,7 +54,7 @@ func TestCategories(t *testing.T) {
 	}
 }
 
-func TestFilterRecipients(t *testing.T) {
+func TestChecker_FilterRecipients(t *testing.T) {
 	a, muted, b := uuid.New(), uuid.New(), uuid.New()
 	testCases := []struct {
 		name            string
@@ -125,7 +126,7 @@ func TestFilterRecipients(t *testing.T) {
 	}
 }
 
-func TestGetPreferences(t *testing.T) {
+func TestService_GetPreferences(t *testing.T) {
 	u := uuid.New()
 	testCases := []struct {
 		name     string
@@ -174,7 +175,7 @@ func TestGetPreferences(t *testing.T) {
 	}
 }
 
-func TestUpdatePreferences(t *testing.T) {
+func TestService_UpdatePreferences(t *testing.T) {
 	testCases := []struct {
 		name               string
 		request            UpdatePreferencesRequest
@@ -184,8 +185,8 @@ func TestUpdatePreferences(t *testing.T) {
 		{
 			name: "should save every group when the groups are mutable",
 			request: UpdatePreferencesRequest{Preferences: []PreferenceUpdate{
-				{Group: GroupVotes, Enabled: ptr(false)},
-				{Group: GroupReservations, Enabled: ptr(true)},
+				{Group: GroupVotes, Enabled: testutil.Ptr(false)},
+				{Group: GroupReservations, Enabled: testutil.Ptr(true)},
 			}},
 			expectedRows: map[string]bool{GroupVotes: false, GroupReservations: true},
 		},
@@ -196,22 +197,22 @@ func TestUpdatePreferences(t *testing.T) {
 		},
 		{
 			name:               "should return a validation error when the access control group is locked",
-			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupAccessControl, Enabled: ptr(false)}}},
+			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupAccessControl, Enabled: testutil.Ptr(false)}}},
 			expectedValidation: true,
 		},
 		{
 			name:               "should return a validation error when the intercom group is locked",
-			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupIntercom, Enabled: ptr(false)}}},
+			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupIntercom, Enabled: testutil.Ptr(false)}}},
 			expectedValidation: true,
 		},
 		{
 			name:               "should return a validation error when the group is the system group",
-			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupSystem, Enabled: ptr(false)}}},
+			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupSystem, Enabled: testutil.Ptr(false)}}},
 			expectedValidation: true,
 		},
 		{
 			name:               "should return a validation error when the group is unknown",
-			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: "NOPE", Enabled: ptr(false)}}},
+			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: "NOPE", Enabled: testutil.Ptr(false)}}},
 			expectedValidation: true,
 		},
 		{
@@ -282,5 +283,3 @@ func (m *mockRepo) Save(_ context.Context, userID uuid.UUID, enabled map[string]
 	}
 	return m.err
 }
-
-func ptr[T any](v T) *T { return &v }

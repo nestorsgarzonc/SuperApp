@@ -14,7 +14,7 @@ import (
 	shared "superapp/auth/internal/presentation/shared"
 )
 
-func TestInvalidLogin(t *testing.T) {
+func TestAPI_Login(t *testing.T) {
 	testCases := []struct {
 		name             string
 		body             string

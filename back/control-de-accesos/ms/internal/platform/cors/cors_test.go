@@ -11,7 +11,7 @@ import (
 // Caso CO-01 · El preflight de CORS se responde antes de llegar al router.
 // Entrada: Petición OPTIONS con origen
 // Debe hacer / esperado: Respuesta de preflight sin llamar al siguiente manejador
-func TestCO01_PreflightAnsweredBeforeRouter(t *testing.T) {
+func TestMiddleware_CO01(t *testing.T) {
 	testCases := []struct {
 		name                string
 		headers             map[string]string
@@ -44,7 +44,7 @@ func TestCO01_PreflightAnsweredBeforeRouter(t *testing.T) {
 // Caso CO-02 · CORS permite cualquier origen pero sin credenciales.
 // Entrada: Petición con origen
 // Debe hacer / esperado: Cabecera de origen permitido y sin credenciales
-func TestCO02_RequestAllowsAnyOriginWithoutCredentials(t *testing.T) {
+func TestMiddleware_CO02(t *testing.T) {
 	testCases := []struct {
 		name                string
 		headers             map[string]string
@@ -75,7 +75,7 @@ func TestCO02_RequestAllowsAnyOriginWithoutCredentials(t *testing.T) {
 // Caso CO-03 · Sin cabecera Origin la respuesta no se modifica.
 // Entrada: Petición sin Origin
 // Debe hacer / esperado: Sin cabeceras CORS agregadas
-func TestCO03_NoOriginUntouched(t *testing.T) {
+func TestMiddleware_CO03(t *testing.T) {
 	testCases := []struct {
 		name                string
 		headers             map[string]string

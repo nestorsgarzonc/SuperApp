@@ -15,7 +15,7 @@ import (
 // Técnica: Tabla de decisión.
 // Entrada: —
 // Debe hacer / esperado: —
-func TestMWE5_RequireStaffTablaDeDecision(t *testing.T) {
+func TestRequireStaffMiddleware_MWE5(t *testing.T) {
 	user, complex1, complex2 := uuid.New(), uuid.New(), uuid.New()
 	checker := fakeStaff{staff: map[string]bool{
 		user.String() + "|" + complex1.String() + "|GUARD": true,
@@ -28,12 +28,48 @@ func TestMWE5_RequireStaffTablaDeDecision(t *testing.T) {
 		checker        fakeStaff
 		expectedStatus int
 	}{
-		{name: "should run the handler when the user is a guard of this complex", role: "GUARD", complex: complex1, checker: checker, expectedStatus: http.StatusOK},
-		{name: "should return 403 when the guard claim is for a complex the user does not staff", role: "GUARD", complex: complex2, checker: checker, expectedStatus: http.StatusForbidden},
-		{name: "should return 403 when the role claim is not allowed", role: "RESIDENT", complex: complex1, checker: checker, expectedStatus: http.StatusForbidden},
-		{name: "should return 403 when the admin claim is not backed by the database", role: "ADMIN", complex: complex1, checker: checker, expectedStatus: http.StatusForbidden},
-		{name: "should return 403 when there is no role at all", role: "", complex: complex1, checker: checker, expectedStatus: http.StatusForbidden},
-		{name: "should fail closed with 500 when the staff lookup fails", role: "GUARD", complex: complex1, checker: fakeStaff{err: errors.New("db down")}, expectedStatus: http.StatusInternalServerError},
+		{
+			name:           "should run the handler when the user is a guard of this complex",
+			role:           "GUARD",
+			complex:        complex1,
+			checker:        checker,
+			expectedStatus: http.StatusOK,
+		},
+		{
+			name:           "should return 403 when the guard claim is for a complex the user does not staff",
+			role:           "GUARD",
+			complex:        complex2,
+			checker:        checker,
+			expectedStatus: http.StatusForbidden,
+		},
+		{
+			name:           "should return 403 when the role claim is not allowed",
+			role:           "RESIDENT",
+			complex:        complex1,
+			checker:        checker,
+			expectedStatus: http.StatusForbidden,
+		},
+		{
+			name:           "should return 403 when the admin claim is not backed by the database",
+			role:           "ADMIN",
+			complex:        complex1,
+			checker:        checker,
+			expectedStatus: http.StatusForbidden,
+		},
+		{
+			name:           "should return 403 when there is no role at all",
+			role:           "",
+			complex:        complex1,
+			checker:        checker,
+			expectedStatus: http.StatusForbidden,
+		},
+		{
+			name:           "should fail closed with 500 when the staff lookup fails",
+			role:           "GUARD",
+			complex:        complex1,
+			checker:        fakeStaff{err: errors.New("db down")},
+			expectedStatus: http.StatusInternalServerError,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -61,12 +97,15 @@ func TestMWE5_RequireStaffTablaDeDecision(t *testing.T) {
 // Técnica: Adivinación de errores.
 // Entrada: —
 // Debe hacer / esperado: 400
-func TestMWE6_RequireStaffSinComplejoEnContexto(t *testing.T) {
+func TestRequireStaffMiddleware_MWE6(t *testing.T) {
 	testCases := []struct {
 		name           string
 		expectedStatus int
 	}{
-		{name: "should return 400 without running the handler when there is no resolved complex", expectedStatus: http.StatusBadRequest},
+		{
+			name:           "should return 400 without running the handler when there is no resolved complex",
+			expectedStatus: http.StatusBadRequest,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -91,7 +130,7 @@ func TestMWE6_RequireStaffSinComplejoEnContexto(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Entrada: —
 // Debe hacer / esperado: PERM_001 etc.
-func TestMWE7_SobreDeErrorIgualAlDeLosHandlers(t *testing.T) {
+func TestRespondWithError_MWE7(t *testing.T) {
 	testCases := []struct {
 		name                string
 		status              int

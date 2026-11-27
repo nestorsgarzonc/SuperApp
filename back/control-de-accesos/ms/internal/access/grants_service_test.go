@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"controldeaccesos/internal/audit"
 	"controldeaccesos/internal/notifier"
 	"controldeaccesos/internal/qrsystem"
+	"controldeaccesos/internal/testutil"
 )
 
 // Caso GS-01 · unidad inexistente
@@ -28,15 +28,27 @@ import (
 // Entrada: missing, en las 4 operaciones de creación
 // Debe hacer / esperado: ErrUnitNotFound; repo sin llamadas; sin consulta de membresía; QR no
 // emitido; auditoría DENIED (actor, complejo, unidad)
-func TestGS01_UnidadInexistente(t *testing.T) {
+func TestCheckUnitOwnership_GS01(t *testing.T) {
 	testCases := []struct {
 		name      string
 		operation string
 	}{
-		{name: "GS-01 should return ErrUnitNotFound when the unit does not exist in CreateQRCode", operation: "CreateQRCode"},
-		{name: "GS-01 should return ErrUnitNotFound when the unit does not exist in CreateQRBatch", operation: "CreateQRBatch"},
-		{name: "GS-01 should return ErrUnitNotFound when the unit does not exist in CreatePreAuth", operation: "CreatePreAuth"},
-		{name: "GS-01 should return ErrUnitNotFound when the unit does not exist in CreateAccessGrant", operation: "CreateAccessGrant"},
+		{
+			name:      "GS-01 should return ErrUnitNotFound when the unit does not exist in CreateQRCode",
+			operation: "CreateQRCode",
+		},
+		{
+			name:      "GS-01 should return ErrUnitNotFound when the unit does not exist in CreateQRBatch",
+			operation: "CreateQRBatch",
+		},
+		{
+			name:      "GS-01 should return ErrUnitNotFound when the unit does not exist in CreatePreAuth",
+			operation: "CreatePreAuth",
+		},
+		{
+			name:      "GS-01 should return ErrUnitNotFound when the unit does not exist in CreateAccessGrant",
+			operation: "CreateAccessGrant",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -59,15 +71,27 @@ func TestGS01_UnidadInexistente(t *testing.T) {
 // Técnica: Tabla de decisión.
 // Entrada: complexID distinto
 // Debe hacer / esperado: ErrUnitComplexMismatch, igual
-func TestGS02_UnidadDeOtroConjunto(t *testing.T) {
+func TestCheckUnitOwnership_GS02(t *testing.T) {
 	testCases := []struct {
 		name      string
 		operation string
 	}{
-		{name: "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreateQRCode", operation: "CreateQRCode"},
-		{name: "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreateQRBatch", operation: "CreateQRBatch"},
-		{name: "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreatePreAuth", operation: "CreatePreAuth"},
-		{name: "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreateAccessGrant", operation: "CreateAccessGrant"},
+		{
+			name:      "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreateQRCode",
+			operation: "CreateQRCode",
+		},
+		{
+			name:      "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreateQRBatch",
+			operation: "CreateQRBatch",
+		},
+		{
+			name:      "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreatePreAuth",
+			operation: "CreatePreAuth",
+		},
+		{
+			name:      "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreateAccessGrant",
+			operation: "CreateAccessGrant",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -90,15 +114,27 @@ func TestGS02_UnidadDeOtroConjunto(t *testing.T) {
 // Técnica: Tabla de decisión.
 // Entrada: membership ok=false
 // Debe hacer / esperado: ErrUnitAccessDenied; checker llamado 1 vez con (user, unit)
-func TestGS03_UsuarioNoEsMiembro(t *testing.T) {
+func TestCheckUnitOwnership_GS03(t *testing.T) {
 	testCases := []struct {
 		name      string
 		operation string
 	}{
-		{name: "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreateQRCode", operation: "CreateQRCode"},
-		{name: "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreateQRBatch", operation: "CreateQRBatch"},
-		{name: "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreatePreAuth", operation: "CreatePreAuth"},
-		{name: "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreateAccessGrant", operation: "CreateAccessGrant"},
+		{
+			name:      "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreateQRCode",
+			operation: "CreateQRCode",
+		},
+		{
+			name:      "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreateQRBatch",
+			operation: "CreateQRBatch",
+		},
+		{
+			name:      "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreatePreAuth",
+			operation: "CreatePreAuth",
+		},
+		{
+			name:      "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreateAccessGrant",
+			operation: "CreateAccessGrant",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -122,14 +158,18 @@ func TestGS03_UsuarioNoEsMiembro(t *testing.T) {
 // Técnica: Adivinación de errores.
 // Entrada: err
 // Debe hacer / esperado: se propaga el error original (no ErrUnitAccessDenied)
-func TestGS04_FallaElCheckerDeMembresia(t *testing.T) {
+func TestCheckUnitOwnership_GS04(t *testing.T) {
 	boom := errors.New("membership db down")
 	testCases := []struct {
 		name      string
 		checkErr  error
 		operation string
 	}{
-		{name: "should propagate the original error and not turn it into a denial when the membership checker fails", checkErr: boom, operation: "CreateAccessGrant"},
+		{
+			name:      "should propagate the original error and not turn it into a denial when the membership checker fails",
+			checkErr:  boom,
+			operation: "CreateAccessGrant",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -151,12 +191,15 @@ func TestGS04_FallaElCheckerDeMembresia(t *testing.T) {
 // Técnica: Adivinación de errores.
 // Entrada: unitChecker=nil
 // Debe hacer / esperado: ErrUnitAccessDenied
-func TestGS05_CheckerNilDeniegaPorDefecto(t *testing.T) {
+func TestCheckUnitOwnership_GS05(t *testing.T) {
 	testCases := []struct {
 		name      string
 		operation string
 	}{
-		{name: "should return ErrUnitAccessDenied when there is no unit checker", operation: "CreatePreAuth"},
+		{
+			name:      "should return ErrUnitAccessDenied when there is no unit checker",
+			operation: "CreatePreAuth",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -177,7 +220,7 @@ func TestGS05_CheckerNilDeniegaPorDefecto(t *testing.T) {
 // Técnica: Adivinación de errores.
 // Entrada: lookupErr
 // Debe hacer / esperado: error envuelto "failed to load unit"; no es ErrUnitNotFound
-func TestGS06_FallaElDirectorio(t *testing.T) {
+func TestCheckUnitOwnership_GS06(t *testing.T) {
 	boom := errors.New("directory down")
 	testCases := []struct {
 		name        string
@@ -185,7 +228,12 @@ func TestGS06_FallaElDirectorio(t *testing.T) {
 		operation   string
 		expectedMsg string
 	}{
-		{name: "should wrap the error as 'failed to load unit' and not as ErrUnitNotFound when the directory fails", lookupErr: boom, operation: "CreateQRCode", expectedMsg: "failed to load unit"},
+		{
+			name:        "should wrap the error as 'failed to load unit' and not as ErrUnitNotFound when the directory fails",
+			lookupErr:   boom,
+			operation:   "CreateQRCode",
+			expectedMsg: "failed to load unit",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -210,7 +258,7 @@ func TestGS06_FallaElDirectorio(t *testing.T) {
 // Entrada: método QR/PRE_AUTH
 // Debe hacer / esperado: QR: qrCode del stub llega al repo; PRE_AUTH: Issue 0 y qrCode ""; c:
 // error propagado sin auditoría
-func TestGS07_QRVersusPreAuthEnCreateAccessGrant(t *testing.T) {
+func TestCreateAccessGrant_GS07(t *testing.T) {
 	until := time.Now().Add(time.Hour)
 	boom := errors.New("insert failed")
 	testCases := []struct {
@@ -223,9 +271,25 @@ func TestGS07_QRVersusPreAuthEnCreateAccessGrant(t *testing.T) {
 		expectedErr    error
 		expectedAudits int
 	}{
-		{name: "GS-07a should use the code of the QR system when the method is QR", method: MethodQR, qrCodes: []string{"CODE-1"}, expectedQRCode: "CODE-1", expectedIssued: 1, expectedAudits: 1},
-		{name: "GS-07b should not issue a QR when the method is PRE_AUTH", method: MethodPreAuth, expectedAudits: 1},
-		{name: "GS-07c should propagate the repository error without auditing ALLOWED when the insert fails", method: MethodPreAuth, repoErr: boom, expectedErr: boom},
+		{
+			name:           "GS-07a should use the code of the QR system when the method is QR",
+			method:         MethodQR,
+			qrCodes:        []string{"CODE-1"},
+			expectedQRCode: "CODE-1",
+			expectedIssued: 1,
+			expectedAudits: 1,
+		},
+		{
+			name:           "GS-07b should not issue a QR when the method is PRE_AUTH",
+			method:         MethodPreAuth,
+			expectedAudits: 1,
+		},
+		{
+			name:        "GS-07c should propagate the repository error without auditing ALLOWED when the insert fails",
+			method:      MethodPreAuth,
+			repoErr:     boom,
+			expectedErr: boom,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -237,7 +301,7 @@ func TestGS07_QRVersusPreAuthEnCreateAccessGrant(t *testing.T) {
 			}
 			req := CreateAccessGrantRequest{UnitID: w.unitID, Method: tc.method, VisitorType: VisitorTypeGuest, VisitorName: "Luis", ValidUntil: until}
 			if tc.method == MethodPreAuth {
-				req.VisitorIDNumber = strp("77")
+				req.VisitorIDNumber = testutil.Ptr("77")
 			}
 
 			g, err := w.svc.CreateAccessGrant(w.ctx(), w.complexID, w.userID, req)
@@ -269,14 +333,20 @@ func TestGS07_QRVersusPreAuthEnCreateAccessGrant(t *testing.T) {
 // Técnica: Adivinación de errores.
 // Entrada: issueErr
 // Debe hacer / esperado: ErrUnavailable; repo sin llamadas; DENIED "qr system unavailable"
-func TestGS08_QRCaidoNoEscribeNada(t *testing.T) {
+func TestCreateQRCode_GS08(t *testing.T) {
 	down := &qrsystem.UnavailableError{Cause: qrsystem.CauseCircuitOpen, RetryAfter: 5 * time.Second}
 	testCases := []struct {
 		name      string
 		operation string
 	}{
-		{name: "GS-08 should return ErrUnavailable and write nothing when the QR system is down in CreateQRCode", operation: "CreateQRCode"},
-		{name: "GS-08 should return ErrUnavailable and write nothing when the QR system is down in CreateAccessGrant", operation: "CreateAccessGrant"},
+		{
+			name:      "GS-08 should return ErrUnavailable and write nothing when the QR system is down in CreateQRCode",
+			operation: "CreateQRCode",
+		},
+		{
+			name:      "GS-08 should return ErrUnavailable and write nothing when the QR system is down in CreateAccessGrant",
+			operation: "CreateAccessGrant",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -302,7 +372,7 @@ func TestGS08_QRCaidoNoEscribeNada(t *testing.T) {
 // error de repo
 // Debe hacer / esperado: "Guest"; data URL PNG válido; "Unknown Unit"; "Self"; sin imagen pero
 // creado; error propagado
-func TestGS09_ValoresPorDefectoDeCreateQRCode(t *testing.T) {
+func TestCreateQRCode_GS09(t *testing.T) {
 	until := time.Now().Add(time.Hour)
 	boom := errors.New("insert failed")
 	testCases := []struct {
@@ -332,7 +402,7 @@ func TestGS09_ValoresPorDefectoDeCreateQRCode(t *testing.T) {
 		},
 		{
 			name:  "GS-09b should keep the visitor name when it is provided",
-			visit: strp("Marta"),
+			visit: testutil.Ptr("Marta"),
 			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
 				require.NoError(t, err)
 				assert.Equal(t, "Marta", resp.VisitorName)
@@ -407,7 +477,7 @@ func TestGS09_ValoresPorDefectoDeCreateQRCode(t *testing.T) {
 // Entrada: miembros [actor, vecino]
 // Debe hacer / esperado: Method PRE_AUTH, cédula/tipo/detalles al repo; ALLOWED; notify
 // grant_created solo al vecino
-func TestGS10_CreatePreAuthFeliz(t *testing.T) {
+func TestCreatePreAuth_GS10(t *testing.T) {
 	boom := errors.New("x")
 	testCases := []struct {
 		name string
@@ -470,12 +540,15 @@ func TestGS10_CreatePreAuthFeliz(t *testing.T) {
 // Entrada: pase de otro complejo
 // Debe hacer / esperado: ErrUnitAccessDenied; membresía no consultada; razón "cross-tenant access
 // attempt"
-func TestGS11_GetAccessGrantDeOtroConjunto(t *testing.T) {
+func TestGetAccessGrant_GS11(t *testing.T) {
 	testCases := []struct {
 		name           string
 		expectedReason string
 	}{
-		{name: "should return ErrUnitAccessDenied without checking membership when the grant belongs to another complex", expectedReason: "cross-tenant access attempt"},
+		{
+			name:           "should return ErrUnitAccessDenied without checking membership when the grant belongs to another complex",
+			expectedReason: "cross-tenant access attempt",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -500,7 +573,7 @@ func TestGS11_GetAccessGrantDeOtroConjunto(t *testing.T) {
 // Técnica: Tabla de decisión.
 // Entrada: —
 // Debe hacer / esperado: denegado + auditoría; ErrAccessGrantNotFound; devuelve el pase
-func TestGS12_GetAccessGrantSinSerMiembro(t *testing.T) {
+func TestGetAccessGrant_GS12(t *testing.T) {
 	testCases := []struct {
 		name           string
 		isMember       bool
@@ -508,9 +581,22 @@ func TestGS12_GetAccessGrantSinSerMiembro(t *testing.T) {
 		expectedErr    error
 		expectedAudits int
 	}{
-		{name: "GS-12a should return ErrUnitAccessDenied and audit DENIED when the user is not a member", existing: true, expectedErr: ErrUnitAccessDenied, expectedAudits: 1},
-		{name: "GS-12b should return ErrAccessGrantNotFound when the grant does not exist", isMember: true, expectedErr: ErrAccessGrantNotFound},
-		{name: "GS-12c should return the grant when the user is a member", isMember: true, existing: true},
+		{
+			name:           "GS-12a should return ErrUnitAccessDenied and audit DENIED when the user is not a member",
+			existing:       true,
+			expectedErr:    ErrUnitAccessDenied,
+			expectedAudits: 1,
+		},
+		{
+			name:        "GS-12b should return ErrAccessGrantNotFound when the grant does not exist",
+			isMember:    true,
+			expectedErr: ErrAccessGrantNotFound,
+		},
+		{
+			name:     "GS-12c should return the grant when the user is a member",
+			isMember: true,
+			existing: true,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -545,7 +631,7 @@ func TestGS12_GetAccessGrantSinSerMiembro(t *testing.T) {
 // Técnica: Tabla de decisión.
 // Entrada: —
 // Debe hacer / esperado: denegado; CancelAccessGrant del repo 0 llamadas; pase sigue ACTIVE
-func TestGS13_CancelDeneg(t *testing.T) {
+func TestCancelAccessGrant_GS13(t *testing.T) {
 	testCases := []struct {
 		name  string
 		setup func(w *world) AccessGrant
@@ -585,7 +671,7 @@ func TestGS13_CancelDeneg(t *testing.T) {
 // Entrada: pase ACTIVE
 // Debe hacer / esperado: ACTIVE→CANCELLED; ALLOWED; notify grant_cancelled al vecino; fallo ⇒ sin
 // ALLOWED
-func TestGS14_CancelFeliz(t *testing.T) {
+func TestCancelAccessGrant_GS14(t *testing.T) {
 	boom := errors.New("update failed")
 	testCases := []struct {
 		name string
@@ -651,7 +737,7 @@ func TestGS14_CancelFeliz(t *testing.T) {
 // Entrada: falla 1.er código; n=1; n=100; falla de tx
 // Debe hacer / esperado: 0 escrituras (mock estricto); 1 y 100 pases en 1 transacción con 1/100
 // códigos emitidos; error "failed to create QR batch"
-func TestGS16_LoteLimites(t *testing.T) {
+func TestCreateQRBatch_GS16(t *testing.T) {
 	boom := errors.New("tx failed")
 	testCases := []struct {
 		name           string
@@ -662,10 +748,30 @@ func TestGS16_LoteLimites(t *testing.T) {
 		expectedMsg    string
 		expectedReason string
 	}{
-		{name: "GS-16a should write nothing and audit DENIED when the first code fails", quantity: 5, issueErr: &qrsystem.UnavailableError{Cause: qrsystem.CauseError}, expectedErr: qrsystem.ErrUnavailable, expectedReason: "qr system unavailable"},
-		{name: "GS-16b should create 1 grant in one transaction when the quantity is 1", quantity: 1, expectedReason: "batch of 1"},
-		{name: "GS-16b should create 100 grants in one transaction when the quantity is 100", quantity: 100, expectedReason: "batch of 100"},
-		{name: "GS-16c should wrap the error and not audit ALLOWED when the transaction fails", quantity: 3, txErr: boom, expectedErr: boom, expectedMsg: "failed to create QR batch"},
+		{
+			name:           "GS-16a should write nothing and audit DENIED when the first code fails",
+			quantity:       5,
+			issueErr:       &qrsystem.UnavailableError{Cause: qrsystem.CauseError},
+			expectedErr:    qrsystem.ErrUnavailable,
+			expectedReason: "qr system unavailable",
+		},
+		{
+			name:           "GS-16b should create 1 grant in one transaction when the quantity is 1",
+			quantity:       1,
+			expectedReason: "batch of 1",
+		},
+		{
+			name:           "GS-16b should create 100 grants in one transaction when the quantity is 100",
+			quantity:       100,
+			expectedReason: "batch of 100",
+		},
+		{
+			name:        "GS-16c should wrap the error and not audit ALLOWED when the transaction fails",
+			quantity:    3,
+			txErr:       boom,
+			expectedErr: boom,
+			expectedMsg: "failed to create QR batch",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -711,7 +817,7 @@ func TestGS16_LoteLimites(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Entrada: qr nil / stub
 // Debe hacer / esperado: {true,"CLOSED"} / lo del stub
-func TestGS17_QRSystemStatus(t *testing.T) {
+func TestQRSystemStatus_GS17(t *testing.T) {
 	down := qrsystem.Public{Available: false, State: "OPEN", RetryAfterSeconds: 7}
 	testCases := []struct {
 		name     string
@@ -719,8 +825,16 @@ func TestGS17_QRSystemStatus(t *testing.T) {
 		avail    qrsystem.Public
 		expected qrsystem.Public
 	}{
-		{name: "should report available and CLOSED when there is no QR system", expected: qrsystem.Public{Available: true, State: "CLOSED"}},
-		{name: "should report what the QR system says when it is wired", wired: true, avail: down, expected: down},
+		{
+			name:     "should report available and CLOSED when there is no QR system",
+			expected: qrsystem.Public{Available: true, State: "CLOSED"},
+		},
+		{
+			name:     "should report what the QR system says when it is wired",
+			wired:    true,
+			avail:    down,
+			expected: down,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -742,7 +856,7 @@ func TestGS17_QRSystemStatus(t *testing.T) {
 // Técnica: Partición en clases de equivalencia, Adivinación de errores.
 // Entrada: nombres vacíos; error de miembros; evento desconocido; sin notifier / sin pase
 // Debe hacer / esperado: textos por defecto; no se notifica
-func TestGS18_NotifyRamasAuxiliares(t *testing.T) {
+func TestNotify_GS18(t *testing.T) {
 	grant := func(w *world, name string) *AccessGrant {
 		return &AccessGrant{ID: uuid.New(), ComplexID: w.complexID, UnitID: w.unitID, VisitorName: name, Method: MethodQR}
 	}
@@ -836,7 +950,7 @@ func TestGS18_NotifyRamasAuxiliares(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Entrada: GetUnitAccessGrants, GrantSummary, qr=nil
 // Debe hacer / esperado: argumentos reenviados; qrCode vacío
-func TestGS19_DelegacionesYQRNoCableado(t *testing.T) {
+func TestService_GS19(t *testing.T) {
 	testCases := []struct {
 		name string
 		run  func(t *testing.T)
@@ -931,8 +1045,6 @@ func assertDeniedGuard(t *testing.T, w *world, err error) {
 	require.NotNil(t, e.ResourceID, "la auditoria debe identificar la unidad")
 	assert.Equal(t, w.unitID, *e.ResourceID)
 }
-
-func itoa(n int) string { return strconv.Itoa(n) }
 
 // unitGrantsRepo / summaryRepo: STUBs de una sola respuesta sobre memRepo (el resto delega).
 type unitGrantsRepo struct {

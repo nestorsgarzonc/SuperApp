@@ -24,7 +24,7 @@ const (
 	otherTenant = "00000000-0000-4000-8000-000000000010"
 )
 
-func TestTenantContextSignature(t *testing.T) {
+func TestTenant(t *testing.T) {
 	now := time.Now().Unix()
 	testCases := []struct {
 		name           string
@@ -38,7 +38,7 @@ func TestTenantContextSignature(t *testing.T) {
 			name:           "should return the tenant when the gateway signature is valid and fresh",
 			timestamp:      now,
 			signed:         true,
-			expectedTenant: strPtr(testTenant),
+			expectedTenant: new(testTenant),
 		},
 		{
 			name:        "should return ErrForbidden when the signature is invalid",
@@ -75,11 +75,13 @@ func TestTenantContextSignature(t *testing.T) {
 	}
 }
 
-func TestTenantContextWithoutHeader(t *testing.T) {
+func TestTenant_NoHeader(t *testing.T) {
 	testCases := []struct {
 		name string
 	}{
-		{name: "should return no tenant and no error when the request has no tenant header"},
+		{
+			name: "should return no tenant and no error when the request has no tenant header",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -147,5 +149,3 @@ func sign(secret string, parts ...string) string {
 	}
 	return hex.EncodeToString(mac.Sum(nil))
 }
-
-func strPtr(s string) *string { return &s }

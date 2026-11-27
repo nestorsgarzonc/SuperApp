@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMiddlewareLoadsIdentity(t *testing.T) {
+func TestMiddleware_Identity(t *testing.T) {
 	testCases := []struct {
 		name              string
 		headers           map[string]string
@@ -37,7 +37,7 @@ func TestMiddlewareLoadsIdentity(t *testing.T) {
 	}
 }
 
-func TestMiddlewareRejections(t *testing.T) {
+func TestMiddleware_Rejections(t *testing.T) {
 	testCases := []struct {
 		name           string
 		headers        map[string]string
@@ -80,7 +80,7 @@ func TestMiddlewareRejections(t *testing.T) {
 	}
 }
 
-func TestMiddlewareEmptySecret(t *testing.T) {
+func TestMiddleware_EmptySecret(t *testing.T) {
 	testCases := []struct {
 		name           string
 		headers        map[string]string
@@ -129,7 +129,7 @@ func TestRequireComplex(t *testing.T) {
 	}
 }
 
-func TestMiddlewareBearer(t *testing.T) {
+func TestMiddleware_Bearer(t *testing.T) {
 	testCases := []struct {
 		name              string
 		headers           map[string]string
@@ -194,7 +194,7 @@ func TestMiddlewareBearer(t *testing.T) {
 	}
 }
 
-func TestMiddlewareWithoutBearerVerifier(t *testing.T) {
+func TestMiddleware_NoVerifier(t *testing.T) {
 	testCases := []struct {
 		name           string
 		headers        map[string]string

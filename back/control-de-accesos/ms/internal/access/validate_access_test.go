@@ -19,6 +19,7 @@ import (
 	"controldeaccesos/internal/audit"
 	"controldeaccesos/internal/notifier"
 	"controldeaccesos/internal/qrsystem"
+	"controldeaccesos/internal/testutil"
 )
 
 // Caso VA-01 · ctx sin complejo
@@ -31,7 +32,10 @@ func TestVA01_ContextoSinComplejoEsComplexIDRequired(t *testing.T) {
 		name        string
 		expectedErr error
 	}{
-		{name: "should return ErrComplexIDRequired and audit DENIED with the actor when the context has no complex", expectedErr: ErrComplexIDRequired},
+		{
+			name:        "should return ErrComplexIDRequired and audit DENIED with the actor when the context has no complex",
+			expectedErr: ErrComplexIDRequired,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -62,9 +66,18 @@ func TestVA02_MetodoNoSoportado(t *testing.T) {
 		name   string
 		method string
 	}{
-		{name: "should return ErrUnsupportedMethod when the method is empty", method: ""},
-		{name: "should return ErrUnsupportedMethod when the method is lowercase", method: "qr"},
-		{name: "should return ErrUnsupportedMethod when the method is FACE", method: "FACE"},
+		{
+			name:   "should return ErrUnsupportedMethod when the method is empty",
+			method: "",
+		},
+		{
+			name:   "should return ErrUnsupportedMethod when the method is lowercase",
+			method: "qr",
+		},
+		{
+			name:   "should return ErrUnsupportedMethod when the method is FACE",
+			method: "FACE",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -94,8 +107,14 @@ func TestVA03_QRSinCodigo(t *testing.T) {
 		name    string
 		request ValidateAccessRequest
 	}{
-		{name: "VA-03a should return ErrQRCodeRequired when the QR code is nil", request: ValidateAccessRequest{Method: MethodQR}},
-		{name: "VA-03b should return ErrQRCodeRequired when the QR code is empty", request: ValidateAccessRequest{Method: MethodQR, QRCode: &empty}},
+		{
+			name:    "VA-03a should return ErrQRCodeRequired when the QR code is nil",
+			request: ValidateAccessRequest{Method: MethodQR},
+		},
+		{
+			name:    "VA-03b should return ErrQRCodeRequired when the QR code is empty",
+			request: ValidateAccessRequest{Method: MethodQR, QRCode: &empty},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -158,7 +177,11 @@ func TestVA05_QRInexistenteEsNotFound(t *testing.T) {
 		code           string
 		expectedReason string
 	}{
-		{name: "should return NOT_FOUND without a grant when the QR does not exist", code: "no-existe", expectedReason: ReasonNotFound},
+		{
+			name:           "should return NOT_FOUND without a grant when the QR does not exist",
+			code:           "no-existe",
+			expectedReason: ReasonNotFound,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -226,8 +249,16 @@ func TestVA07_FalloDeBDSePropaga(t *testing.T) {
 		failing string
 		request ValidateAccessRequest
 	}{
-		{name: "VA-07a should propagate the error without a response when the QR lookup fails", failing: "GetAccessGrantByQRHash", request: qrReq("x")},
-		{name: "VA-07b should propagate the error without a response when the PRE_AUTH lookup fails", failing: "GetActiveAccessGrantsByVisitorID", request: preReq("123")},
+		{
+			name:    "VA-07a should propagate the error without a response when the QR lookup fails",
+			failing: "GetAccessGrantByQRHash",
+			request: qrReq("x"),
+		},
+		{
+			name:    "VA-07b should propagate the error without a response when the PRE_AUTH lookup fails",
+			failing: "GetActiveAccessGrantsByVisitorID",
+			request: preReq("123"),
+		},
 	}
 
 	for _, tc := range testCases {
@@ -254,8 +285,14 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 		name   string
 		withQR bool
 	}{
-		{name: "VA-08a should consume the grant, audit ALLOWED and notify the unit when a QR is valid", withQR: true},
-		{name: "VA-08c should consume the grant, audit ALLOWED and notify the unit when no QR reader is wired", withQR: false},
+		{
+			name:   "VA-08a should consume the grant, audit ALLOWED and notify the unit when a QR is valid",
+			withQR: true,
+		},
+		{
+			name:   "VA-08c should consume the grant, audit ALLOWED and notify the unit when no QR reader is wired",
+			withQR: false,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -302,12 +339,19 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 		name string
 		id   string
 	}{
-		{name: "VA-08b should consume the PRE_AUTH grant when the visitor id matches an active grant", id: "1010"},
+		{
+			name: "VA-08b should consume the PRE_AUTH grant when the visitor id matches an active grant",
+			id:   "1010",
+		},
 	}
 	for _, tc := range preAuthCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			g := w.grant(func(g *AccessGrant) { g.Method = MethodPreAuth; g.QRCodeHash = nil; g.VisitorIDNumber = strp(tc.id) })
+			g := w.grant(func(g *AccessGrant) {
+				g.Method = MethodPreAuth
+				g.QRCodeHash = nil
+				g.VisitorIDNumber = testutil.Ptr(tc.id)
+			})
 
 			resp, err := w.svc.ValidateAccess(w.ctx(), preReq(tc.id))
 
@@ -331,9 +375,21 @@ func TestVA09_PaseUsadoEsAlreadyUsed(t *testing.T) {
 		from  time.Time
 		until time.Time
 	}{
-		{name: "VA-09a should return ALREADY_USED when the used grant is inside its window", from: now.Add(-hour), until: now.Add(hour)},
-		{name: "VA-09b should return ALREADY_USED when the used grant is before its window", from: now.Add(hour), until: now.Add(2 * hour)},
-		{name: "VA-09c should return ALREADY_USED when the used grant window already ended", from: now.Add(-2 * hour), until: now.Add(-hour)},
+		{
+			name:  "VA-09a should return ALREADY_USED when the used grant is inside its window",
+			from:  now.Add(-hour),
+			until: now.Add(hour),
+		},
+		{
+			name:  "VA-09b should return ALREADY_USED when the used grant is before its window",
+			from:  now.Add(hour),
+			until: now.Add(2 * hour),
+		},
+		{
+			name:  "VA-09c should return ALREADY_USED when the used grant window already ended",
+			from:  now.Add(-2 * hour),
+			until: now.Add(-hour),
+		},
 	}
 
 	for _, tc := range testCases {
@@ -341,8 +397,8 @@ func TestVA09_PaseUsadoEsAlreadyUsed(t *testing.T) {
 			w := newWorld()
 			g := w.grant(func(g *AccessGrant) {
 				g.Status = StatusUsed
-				g.ValidFrom = timep(tc.from)
-				g.ValidUntil = timep(tc.until)
+				g.ValidFrom = testutil.Ptr(tc.from)
+				g.ValidUntil = testutil.Ptr(tc.until)
 			})
 
 			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
@@ -366,7 +422,11 @@ func TestVA10_PaseCanceladoEsCancelled(t *testing.T) {
 		status         string
 		expectedReason string
 	}{
-		{name: "should return CANCELLED without consuming the grant when it was cancelled", status: StatusCancelled, expectedReason: ReasonCancelled},
+		{
+			name:           "should return CANCELLED without consuming the grant when it was cancelled",
+			status:         StatusCancelled,
+			expectedReason: ReasonCancelled,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -474,7 +534,10 @@ func TestVA15_SinVentanaEsValido(t *testing.T) {
 		name           string
 		expectedStatus string
 	}{
-		{name: "should be valid and consume the grant when it has no window", expectedStatus: StatusUsed},
+		{
+			name:           "should be valid and consume the grant when it has no window",
+			expectedStatus: StatusUsed,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -597,7 +660,11 @@ func TestVA17_ErrorAlConsumirNoPermiteElAcceso(t *testing.T) {
 		err         error
 		expectedMsg string
 	}{
-		{name: "should return the wrapped error and never audit ALLOWED when marking the grant as used fails", err: boom, expectedMsg: "failed to mark grant as used"},
+		{
+			name:        "should return the wrapped error and never audit ALLOWED when marking the grant as used fails",
+			err:         boom,
+			expectedMsg: "failed to mark grant as used",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -628,7 +695,11 @@ func TestVA18_MultiusoNoSeConsume(t *testing.T) {
 		validations    int
 		expectedStatus string
 	}{
-		{name: "should stay ACTIVE and never mark it as used when a multi-use grant is validated twice", validations: 2, expectedStatus: StatusActive},
+		{
+			name:           "should stay ACTIVE and never mark it as used when a multi-use grant is validated twice",
+			validations:    2,
+			expectedStatus: StatusActive,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -659,8 +730,14 @@ func TestVA19_PreAuthSinCedula(t *testing.T) {
 		name    string
 		request ValidateAccessRequest
 	}{
-		{name: "VA-19a should return ErrVisitorIDRequired when the visitor id is nil", request: ValidateAccessRequest{Method: MethodPreAuth}},
-		{name: "VA-19b should return ErrVisitorIDRequired when the visitor id is empty", request: ValidateAccessRequest{Method: MethodPreAuth, VisitorIDNumber: &empty}},
+		{
+			name:    "VA-19a should return ErrVisitorIDRequired when the visitor id is nil",
+			request: ValidateAccessRequest{Method: MethodPreAuth},
+		},
+		{
+			name:    "VA-19b should return ErrVisitorIDRequired when the visitor id is empty",
+			request: ValidateAccessRequest{Method: MethodPreAuth, VisitorIDNumber: &empty},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -698,10 +775,10 @@ func TestVA20_CedulaSinPaseEsNoAuthorization(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
 			// Un pase de OTRA cédula y otro de otro complejo no deben contar.
-			w.grant(func(g *AccessGrant) { g.Method = MethodPreAuth; g.VisitorIDNumber = strp("999") })
+			w.grant(func(g *AccessGrant) { g.Method = MethodPreAuth; g.VisitorIDNumber = testutil.Ptr("999") })
 			w.grant(func(g *AccessGrant) {
 				g.Method = MethodPreAuth
-				g.VisitorIDNumber = strp("123")
+				g.VisitorIDNumber = testutil.Ptr("123")
 				g.ComplexID = uuid.New()
 			})
 
@@ -722,7 +799,10 @@ func TestVA21_VariosPasesEligeElVigente(t *testing.T) {
 		name           string
 		expectedStatus string
 	}{
-		{name: "should pick and consume the current grant when the newest one is still in the future", expectedStatus: StatusUsed},
+		{
+			name:           "should pick and consume the current grant when the newest one is still in the future",
+			expectedStatus: StatusUsed,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -751,7 +831,10 @@ func TestVA22_NingunoVigenteReportaElMasNuevo(t *testing.T) {
 		name           string
 		expectedReason string
 	}{
-		{name: "should report the newest grant as EXPIRED with its date when none is current", expectedReason: ReasonExpired},
+		{
+			name:           "should report the newest grant as EXPIRED with its date when none is current",
+			expectedReason: ReasonExpired,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -779,7 +862,10 @@ func TestVA25_FallaElNombreDeLaUnidadNoBloqueaElAcceso(t *testing.T) {
 		name    string
 		unitErr error
 	}{
-		{name: "should be valid with a nil unit name and keep the unit id when the directory fails", unitErr: errors.New("directory down")},
+		{
+			name:    "should be valid with a nil unit name and keep the unit id when the directory fails",
+			unitErr: errors.New("directory down"),
+		},
 	}
 
 	for _, tc := range testCases {
@@ -810,7 +896,11 @@ func TestVA26_FalloDelAuditorNoAfectaLaRespuesta(t *testing.T) {
 		auditErr       error
 		expectedAudits int
 	}{
-		{name: "should answer exactly like the no-failure case when the auditor fails", auditErr: errors.New("audit db down"), expectedAudits: 1},
+		{
+			name:           "should answer exactly like the no-failure case when the auditor fails",
+			auditErr:       errors.New("audit db down"),
+			expectedAudits: 1,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -850,8 +940,6 @@ func preReq(id string) ValidateAccessRequest {
 	return ValidateAccessRequest{Method: MethodPreAuth, VisitorIDNumber: &id}
 }
 
-func timep(t time.Time) *time.Time { return &t }
-
 func assertDenied(t *testing.T, resp *ValidateAccessResponse, err error, reason string) {
 	t.Helper()
 	require.NoError(t, err)
@@ -862,7 +950,7 @@ func assertDenied(t *testing.T, resp *ValidateAccessResponse, err error, reason 
 
 func preGrant(w *world, from, until time.Time, created time.Time) AccessGrant {
 	return w.grant(func(g *AccessGrant) {
-		g.Method, g.QRCodeHash, g.VisitorIDNumber = MethodPreAuth, nil, strp("555")
+		g.Method, g.QRCodeHash, g.VisitorIDNumber = MethodPreAuth, nil, testutil.Ptr("555")
 		g.ValidFrom, g.ValidUntil, g.CreatedAt = &from, &until, created
 	})
 }

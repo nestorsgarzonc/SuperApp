@@ -25,7 +25,7 @@ import (
 // Caso NT-E1..E4 · 4 existentes migrados de httptest.Server a stubTransport
 // Técnica: Partición en clases de equivalencia, Transición de estados.
 // Debe hacer / esperado: misma lógica y mismos oráculos
-func TestNTE1_EnviaEventoConSecreto(t *testing.T) {
+func TestNotify_NTE1(t *testing.T) {
 	user := uuid.New()
 	testCases := []struct {
 		name           string
@@ -65,7 +65,7 @@ func TestNTE1_EnviaEventoConSecreto(t *testing.T) {
 // Técnica: Partición en clases de equivalencia, Transición de estados.
 // Debe hacer / esperado: misma lógica y mismos oráculos
 // Espera real: un backoff de 500 ms (R3 no aprobado: no se puede inyectar el sleep).
-func TestNTE2_ReintentaErrores5xxConElMismoEventID(t *testing.T) {
+func TestNotify_NTE2(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
 		name             string
@@ -100,7 +100,7 @@ func TestNTE2_ReintentaErrores5xxConElMismoEventID(t *testing.T) {
 // Caso NT-E1..E4 · 4 existentes migrados de httptest.Server a stubTransport
 // Técnica: Partición en clases de equivalencia, Transición de estados.
 // Debe hacer / esperado: misma lógica y mismos oráculos
-func TestNTE3_NoReintentaEventosRechazados(t *testing.T) {
+func TestNotify_NTE3(t *testing.T) {
 	testCases := []struct {
 		name             string
 		category         string
@@ -131,14 +131,22 @@ func TestNTE3_NoReintentaEventosRechazados(t *testing.T) {
 // Caso NT-E1..E4 · 4 existentes migrados de httptest.Server a stubTransport
 // Técnica: Partición en clases de equivalencia, Transición de estados.
 // Debe hacer / esperado: misma lógica y mismos oráculos
-func TestNTE4_NoHaceNadaSinURLOSinDestinatarios(t *testing.T) {
+func TestNotify_NTE4(t *testing.T) {
 	testCases := []struct {
 		name  string
 		base  string
 		event Event
 	}{
-		{name: "should not call the transport when the base url is empty", base: "", event: Event{UserIDs: []uuid.UUID{uuid.New()}}},
-		{name: "should not call the transport when the event has no recipients", base: baseURL, event: Event{}},
+		{
+			name:  "should not call the transport when the base url is empty",
+			base:  "",
+			event: Event{UserIDs: []uuid.UUID{uuid.New()}},
+		},
+		{
+			name:  "should not call the transport when the event has no recipients",
+			base:  baseURL,
+			event: Event{},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -161,7 +169,7 @@ func TestNTE4_NoHaceNadaSinURLOSinDestinatarios(t *testing.T) {
 // Debe hacer / esperado: POST a {base}/internal/notifications, Content-Type, secreto, source,
 // event_id UUIDv7 (versión 7), resto del evento intacto
 // source fijo, event_id UUIDv7, y el resto del evento intacto.
-func TestNT01_EnvioBasicoPorPOST(t *testing.T) {
+func TestNotify_NT01(t *testing.T) {
 	complexID, user := uuid.New(), uuid.New()
 	testCases := []struct {
 		name  string
@@ -210,12 +218,15 @@ func TestNT01_EnvioBasicoPorPOST(t *testing.T) {
 // Caso NT-02 · sin secreto
 // Técnica: Partición en clases de equivalencia.
 // Debe hacer / esperado: cabecera ausente
-func TestNT02_SinSecretoNoHayCabecera(t *testing.T) {
+func TestNotify_NT02(t *testing.T) {
 	testCases := []struct {
 		name   string
 		secret string
 	}{
-		{name: "should not send the secret header when the secret is empty", secret: ""},
+		{
+			name:   "should not send the secret header when the secret is empty",
+			secret: "",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -236,14 +247,23 @@ func TestNT02_SinSecretoNoHayCabecera(t *testing.T) {
 // Caso NT-03a-c · base con 0/1/3 "/" finales
 // Técnica: Valores límite.
 // Debe hacer / esperado: URL sin "//"
-func TestNT03_BaseURLConBarraFinal(t *testing.T) {
+func TestNotify_NT03(t *testing.T) {
 	testCases := []struct {
 		name string
 		base string
 	}{
-		{name: "NT-03a should build the url when the base has no trailing slash", base: baseURL},
-		{name: "NT-03b should build the url when the base has one trailing slash", base: baseURL + "/"},
-		{name: "NT-03c should build the url when the base has several trailing slashes", base: baseURL + "///"},
+		{
+			name: "NT-03a should build the url when the base has no trailing slash",
+			base: baseURL,
+		},
+		{
+			name: "NT-03b should build the url when the base has one trailing slash",
+			base: baseURL + "/",
+		},
+		{
+			name: "NT-03c should build the url when the base has several trailing slashes",
+			base: baseURL + "///",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -264,15 +284,27 @@ func TestNT03_BaseURLConBarraFinal(t *testing.T) {
 // Caso NT-04a-c · sin URL / UserIDs nil / vacío
 // Técnica: Partición en clases de equivalencia.
 // Debe hacer / esperado: 0 llamadas, 0 avisos
-func TestNT04_SinURLOSinDestinatariosNoLlamaAlTransporte(t *testing.T) {
+func TestNotify_NT04(t *testing.T) {
 	testCases := []struct {
 		name  string
 		base  string
 		event Event
 	}{
-		{name: "NT-04a should not call the transport nor warn when there is no url", base: "", event: event()},
-		{name: "NT-04b should not call the transport nor warn when UserIDs is nil", base: baseURL, event: Event{Category: CategoryAccess}},
-		{name: "NT-04c should not call the transport nor warn when UserIDs is empty", base: baseURL, event: Event{UserIDs: []uuid.UUID{}, Category: CategoryAccess}},
+		{
+			name:  "NT-04a should not call the transport nor warn when there is no url",
+			base:  "",
+			event: event(),
+		},
+		{
+			name:  "NT-04b should not call the transport nor warn when UserIDs is nil",
+			base:  baseURL,
+			event: Event{Category: CategoryAccess},
+		},
+		{
+			name:  "NT-04c should not call the transport nor warn when UserIDs is empty",
+			base:  baseURL,
+			event: Event{UserIDs: []uuid.UUID{}, Category: CategoryAccess},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -296,7 +328,7 @@ func TestNT04_SinURLOSinDestinatariosNoLlamaAlTransporte(t *testing.T) {
 // backoff lineal (500 ms, luego 1000 ms); al agotarse se registra 1 aviso con attempts=3.
 // Sin R3 no se puede inyectar el sleep: se espera el backoff real (~1,5 s) y se verifica el espaciado
 // con COTAS INFERIORES entre peticiones (no hay cotas superiores: serian inestables).
-func TestNT05_Persistente5xxAgotaTresIntentos(t *testing.T) {
+func TestNotify_NT05(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
 		name             string
@@ -348,7 +380,7 @@ func TestNT05_Persistente5xxAgotaTresIntentos(t *testing.T) {
 // Técnica: Adivinación de errores.
 // Debe hacer / esperado: 3 intentos, aviso con la causa
 // Espera real de ~1,5 s (ver NT-05).
-func TestNT06_ErrorDeRedSeReintentaTresVeces(t *testing.T) {
+func TestNotify_NT06(t *testing.T) {
 	t.Parallel()
 	netErr := errors.New("connection refused")
 	testCases := []struct {
@@ -356,7 +388,11 @@ func TestNT06_ErrorDeRedSeReintentaTresVeces(t *testing.T) {
 		err              error
 		expectedAttempts int
 	}{
-		{name: "should retry 3 times and warn with the cause when the network fails", err: netErr, expectedAttempts: 3},
+		{
+			name:             "should retry 3 times and warn with the cause when the network fails",
+			err:              netErr,
+			expectedAttempts: 3,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -381,13 +417,17 @@ func TestNT06_ErrorDeRedSeReintentaTresVeces(t *testing.T) {
 // Caso NT-07 · 4xx
 // Técnica: Partición en clases de equivalencia.
 // Debe hacer / esperado: 1 intento, aviso attempts=1
-func TestNT07_Un4xxNoSeReintenta(t *testing.T) {
+func TestNotify_NT07(t *testing.T) {
 	testCases := []struct {
 		name             string
 		status           int
 		expectedAttempts int
 	}{
-		{name: "should not retry and warn with attempts=1 when the service returns 400", status: http.StatusBadRequest, expectedAttempts: 1},
+		{
+			name:             "should not retry and warn with attempts=1 when the service returns 400",
+			status:           http.StatusBadRequest,
+			expectedAttempts: 1,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -411,7 +451,7 @@ func TestNT07_Un4xxNoSeReintenta(t *testing.T) {
 // Debe hacer / esperado: éxito sin aviso (200/299), rechazo con aviso y 1 intento (300/499), 2
 // intentos (500)
 // 300 y 499 = rechazo (1 intento, con aviso); 500 = se reintenta (2.º intento 200 → éxito).
-func TestNT08_LimitesDeCodigoDeEstado(t *testing.T) {
+func TestNotify_NT08(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
 		name             string
@@ -419,11 +459,33 @@ func TestNT08_LimitesDeCodigoDeEstado(t *testing.T) {
 		expectedAttempts int
 		expectedWarning  bool
 	}{
-		{name: "NT-08a should succeed without warning when the status is 200", replies: []reply{{status: 200}}, expectedAttempts: 1},
-		{name: "NT-08b should succeed without warning when the status is 299", replies: []reply{{status: 299}}, expectedAttempts: 1},
-		{name: "NT-08c should reject with a warning and one attempt when the status is 300", replies: []reply{{status: 300}}, expectedAttempts: 1, expectedWarning: true},
-		{name: "NT-08d should reject with a warning and one attempt when the status is 499", replies: []reply{{status: 499}}, expectedAttempts: 1, expectedWarning: true},
-		{name: "NT-08e should retry and succeed without warning when the status is 500 and then 200", replies: []reply{{status: 500}, {status: 200}}, expectedAttempts: 2},
+		{
+			name:             "NT-08a should succeed without warning when the status is 200",
+			replies:          []reply{{status: 200}},
+			expectedAttempts: 1,
+		},
+		{
+			name:             "NT-08b should succeed without warning when the status is 299",
+			replies:          []reply{{status: 299}},
+			expectedAttempts: 1,
+		},
+		{
+			name:             "NT-08c should reject with a warning and one attempt when the status is 300",
+			replies:          []reply{{status: 300}},
+			expectedAttempts: 1,
+			expectedWarning:  true,
+		},
+		{
+			name:             "NT-08d should reject with a warning and one attempt when the status is 499",
+			replies:          []reply{{status: 499}},
+			expectedAttempts: 1,
+			expectedWarning:  true,
+		},
+		{
+			name:             "NT-08e should retry and succeed without warning when the status is 500 and then 200",
+			replies:          []reply{{status: 500}, {status: 200}},
+			expectedAttempts: 2,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -445,7 +507,7 @@ func TestNT08_LimitesDeCodigoDeEstado(t *testing.T) {
 // Técnica: Transición de estados.
 // Debe hacer / esperado: 2 llamadas, hueco ≥500 ms, sin aviso
 // (backoff real, ver NT-05) y ningún aviso de fallo.
-func TestNT09_ExitoEnElSegundoIntento(t *testing.T) {
+func TestNotify_NT09(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
 		name             string
@@ -480,7 +542,7 @@ func TestNT09_ExitoEnElSegundoIntento(t *testing.T) {
 
 // Caso NT-10 · técnica: PE · condición: un EventID provisto se conserva (idempotencia del llamador);
 // Source siempre lo fija el cliente, aunque el llamador envíe otro.
-func TestNT10_EventIDProvistoSeConserva(t *testing.T) {
+func TestNotify_NT10(t *testing.T) {
 	testCases := []struct {
 		name            string
 		eventID         string
@@ -517,12 +579,15 @@ func TestNT10_EventIDProvistoSeConserva(t *testing.T) {
 }
 
 // Caso NT-10b · técnica: PE (propiedad) · condición: sin EventID, dos eventos reciben ids distintos.
-func TestNT10b_EventIDGeneradoEsUnico(t *testing.T) {
+func TestNotify_NT10b(t *testing.T) {
 	testCases := []struct {
 		name          string
 		notifications int
 	}{
-		{name: "should generate a different event_id for each event when none is provided", notifications: 2},
+		{
+			name:          "should generate a different event_id for each event when none is provided",
+			notifications: 2,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -546,7 +611,7 @@ func TestNT10b_EventIDGeneradoEsUnico(t *testing.T) {
 // Técnica: Transición de estados.
 // Debe hacer / esperado: tras Close hay 2 peticiones; nil, idempotente
 // (5xx, luego 202: Close debe esperar el backoff); y sin nada en vuelo retorna de inmediato con nil.
-func TestNT11_CloseEsperaLaEntrega(t *testing.T) {
+func TestClose_NT11(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
 		name             string
@@ -587,13 +652,17 @@ func TestNT11_CloseEsperaLaEntrega(t *testing.T) {
 // Técnica: Adivinación de errores.
 // Debe hacer / esperado: 0 llamadas al transporte, 1 intento, aviso
 // 1 intento fallido sin transporte, sin reintento y con aviso (rama de http.NewRequest).
-func TestNT12_URLInvalidaNoSeReintenta(t *testing.T) {
+func TestNotify_NT12(t *testing.T) {
 	testCases := []struct {
 		name             string
 		base             string
 		expectedAttempts int64
 	}{
-		{name: "should warn with attempts=1 and not reach the transport when the url cannot be built", base: "http://host malo", expectedAttempts: 1},
+		{
+			name:             "should warn with attempts=1 and not reach the transport when the url cannot be built",
+			base:             "http://host malo",
+			expectedAttempts: 1,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -616,7 +685,7 @@ func TestNT12_URLInvalidaNoSeReintenta(t *testing.T) {
 // Técnica: Adivinación de errores.
 // Debe hacer / esperado: 0 llamadas, aviso "failed to encode event"
 // event", sin llamar al transporte y sin bloquear al llamador.
-func TestNT13_EventoNoSerializableSeDescartaConAviso(t *testing.T) {
+func TestNotify_NT13(t *testing.T) {
 	testCases := []struct {
 		name        string
 		data        map[string]any
@@ -651,7 +720,7 @@ func TestNT13_EventoNoSerializableSeDescartaConAviso(t *testing.T) {
 // Caso NT-14 · configuración por defecto
 // Técnica: Partición en clases de equivalencia.
 // Debe hacer / esperado: timeout 3 s, URL normalizada
-func TestNT14_ConfiguracionPorDefecto(t *testing.T) {
+func TestNew_NT14(t *testing.T) {
 	testCases := []struct {
 		name            string
 		base            string
@@ -659,8 +728,19 @@ func TestNT14_ConfiguracionPorDefecto(t *testing.T) {
 		expectedURL     string
 		expectedTimeout time.Duration
 	}{
-		{name: "should keep an empty url with a 3s timeout when the base is empty", base: "", secret: "x", expectedURL: "", expectedTimeout: 3 * time.Second},
-		{name: "should normalize the url when the base has trailing slashes", base: baseURL + "//", expectedURL: baseURL + "/internal/notifications", expectedTimeout: 3 * time.Second},
+		{
+			name:            "should keep an empty url with a 3s timeout when the base is empty",
+			base:            "",
+			secret:          "x",
+			expectedURL:     "",
+			expectedTimeout: 3 * time.Second,
+		},
+		{
+			name:            "should normalize the url when the base has trailing slashes",
+			base:            baseURL + "//",
+			expectedURL:     baseURL + "/internal/notifications",
+			expectedTimeout: 3 * time.Second,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -679,7 +759,7 @@ func TestNT14_ConfiguracionPorDefecto(t *testing.T) {
 // Debe hacer / esperado: método, ruta, cabeceras y cuerpo vistos por un servidor loopback; sin
 // reintento en 202
 // método, ruta, cabeceras y cuerpo llegan tal como los lee un servidor real, y un 202 no se reintenta.
-func TestNTS1_ContratoHTTPContraServidorReal(t *testing.T) {
+func TestNotify_NTS1(t *testing.T) {
 	testCases := []struct {
 		name          string
 		secret        string

@@ -24,7 +24,7 @@ const (
 	hsKey  = "dev-secret"
 )
 
-func TestSubjectValid(t *testing.T) {
+func TestSubject_Valid(t *testing.T) {
 	exp := time.Now().Add(time.Hour).Unix()
 	testCases := []struct {
 		name  string
@@ -56,7 +56,7 @@ func TestSubjectValid(t *testing.T) {
 	}
 }
 
-func TestSubjectRejected(t *testing.T) {
+func TestSubject_Rejected(t *testing.T) {
 	exp := time.Now().Add(time.Hour).Unix()
 	testCases := []struct {
 		name  string
@@ -130,7 +130,7 @@ func TestSubjectRejected(t *testing.T) {
 	}
 }
 
-func TestNewAndConfiguredAlgorithms(t *testing.T) {
+func TestNew(t *testing.T) {
 	testCases := []struct {
 		name         string
 		config       Config

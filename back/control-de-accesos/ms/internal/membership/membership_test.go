@@ -19,7 +19,7 @@ import (
 // Caso ME-01 · GET /me devuelve las membresías de quien llama.
 // Entrada: Usuario autenticado con membresías simuladas
 // Debe hacer / esperado: 200 con sus membresías
-func TestME01_MeReturnsTheCallersMemberships(t *testing.T) {
+func TestMeMemberships_ME01(t *testing.T) {
 	user, cx := uuid.New(), uuid.New()
 	unitName := "A-101"
 	testCases := []struct {
@@ -73,7 +73,7 @@ func TestME01_MeReturnsTheCallersMemberships(t *testing.T) {
 // Caso ME-03 · En desarrollo, sin identidad sigue siendo no autorizado.
 // Entrada: ENV development y sin identidad
 // Debe hacer / esperado: 401
-func TestME02_ME03_MeRequiresAuthentication(t *testing.T) {
+func TestMeMemberships_ME02_ME03(t *testing.T) {
 	testCases := []struct {
 		name           string
 		env            string
@@ -106,7 +106,7 @@ func TestME02_ME03_MeRequiresAuthentication(t *testing.T) {
 // Caso ME-04 · El rol interno se reconoce solo con el secreto interno correcto.
 // Entrada: Peticiones con y sin secreto interno
 // Debe hacer / esperado: Rol interno solo con el secreto correcto
-func TestME04_InternalRole(t *testing.T) {
+func TestInternalRole_ME04(t *testing.T) {
 	user, cx := uuid.New(), uuid.New()
 	path := "/internal/users/" + user.String() + "/complexes/" + cx.String() + "/role"
 
@@ -117,12 +117,48 @@ func TestME04_InternalRole(t *testing.T) {
 		path           string
 		expectedStatus int
 	}{
-		{name: "should return 200 when the user is a member and the secret is correct", secret: "s3cret", dir: fakeDir{role: "GUARD", found: true}, path: path, expectedStatus: http.StatusOK},
-		{name: "should return 404 when the user is not a member", secret: "s3cret", dir: fakeDir{}, path: path, expectedStatus: http.StatusNotFound},
-		{name: "should return 401 when the secret is wrong", secret: "bad", dir: fakeDir{role: "GUARD", found: true}, path: path, expectedStatus: http.StatusUnauthorized},
-		{name: "should return 401 when the secret header is missing", secret: "", dir: fakeDir{role: "GUARD", found: true}, path: path, expectedStatus: http.StatusUnauthorized},
-		{name: "should return 422 when the user id is not a uuid", secret: "s3cret", dir: fakeDir{}, path: "/internal/users/x/complexes/" + cx.String() + "/role", expectedStatus: http.StatusUnprocessableEntity},
-		{name: "should return 500 when the directory lookup fails", secret: "s3cret", dir: fakeDir{err: errors.New("db down")}, path: path, expectedStatus: http.StatusInternalServerError},
+		{
+			name:           "should return 200 when the user is a member and the secret is correct",
+			secret:         "s3cret",
+			dir:            fakeDir{role: "GUARD", found: true},
+			path:           path,
+			expectedStatus: http.StatusOK,
+		},
+		{
+			name:           "should return 404 when the user is not a member",
+			secret:         "s3cret",
+			dir:            fakeDir{},
+			path:           path,
+			expectedStatus: http.StatusNotFound,
+		},
+		{
+			name:           "should return 401 when the secret is wrong",
+			secret:         "bad",
+			dir:            fakeDir{role: "GUARD", found: true},
+			path:           path,
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should return 401 when the secret header is missing",
+			secret:         "",
+			dir:            fakeDir{role: "GUARD", found: true},
+			path:           path,
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should return 422 when the user id is not a uuid",
+			secret:         "s3cret",
+			dir:            fakeDir{},
+			path:           "/internal/users/x/complexes/" + cx.String() + "/role",
+			expectedStatus: http.StatusUnprocessableEntity,
+		},
+		{
+			name:           "should return 500 when the directory lookup fails",
+			secret:         "s3cret",
+			dir:            fakeDir{err: errors.New("db down")},
+			path:           path,
+			expectedStatus: http.StatusInternalServerError,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -146,7 +182,7 @@ func TestME04_InternalRole(t *testing.T) {
 // Caso ME-05 · Las rutas internas no existen si no hay secreto configurado.
 // Entrada: Servidor sin secreto interno
 // Debe hacer / esperado: 404 en las rutas internas
-func TestME05_InternalRoutesAreNotMountedWithoutASecret(t *testing.T) {
+func TestInternalRoutes_ME05(t *testing.T) {
 	testCases := []struct {
 		name           string
 		configured     string

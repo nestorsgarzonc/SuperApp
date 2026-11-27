@@ -18,7 +18,7 @@ import (
 	"superapp/notificaciones/internal/platform/gatewayauth"
 )
 
-func TestInbox(t *testing.T) {
+func TestHandler_Inbox(t *testing.T) {
 	user, complex := uuid.New(), uuid.New()
 	testCases := []struct {
 		name           string
@@ -78,7 +78,7 @@ func TestInbox(t *testing.T) {
 	}
 }
 
-func TestMarkAsRead(t *testing.T) {
+func TestHandler_MarkAsRead(t *testing.T) {
 	testCases := []struct {
 		name           string
 		id             string
@@ -116,7 +116,7 @@ func TestMarkAsRead(t *testing.T) {
 	}
 }
 
-func TestDispatch(t *testing.T) {
+func TestHandler_Dispatch(t *testing.T) {
 	user := uuid.New()
 	testCases := []struct {
 		name           string

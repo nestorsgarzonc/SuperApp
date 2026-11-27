@@ -18,7 +18,7 @@ import (
 	"superapp/notificaciones/internal/platform/push"
 )
 
-func TestDispatchValidation(t *testing.T) {
+func TestDispatch_Validation(t *testing.T) {
 	testCases := []struct {
 		name   string
 		mutate func(ev *DispatchInput)
@@ -50,7 +50,7 @@ func TestDispatchValidation(t *testing.T) {
 	}
 }
 
-func TestDispatchRecipients(t *testing.T) {
+func TestDispatch_Recipients(t *testing.T) {
 	a, b, muted := uuid.New(), uuid.New(), uuid.New()
 	testCases := []struct {
 		name             string
@@ -107,7 +107,7 @@ func TestDispatchRecipients(t *testing.T) {
 	}
 }
 
-func TestDispatchDelivery(t *testing.T) {
+func TestDispatch_Delivery(t *testing.T) {
 	testCases := []struct {
 		name string
 		run  func(t *testing.T)

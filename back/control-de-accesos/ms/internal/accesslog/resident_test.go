@@ -10,19 +10,45 @@ import (
 // Caso AL-E1..E5 · validaciones existentes
 // Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
 // Debe hacer / esperado: sin cambio
-func TestALE3_CheckTransition(t *testing.T) {
+func TestCheckTransition_ALE3(t *testing.T) {
 	testCases := []struct {
 		name        string
 		last        string
 		want        string
 		expectedErr error
 	}{
-		{name: "should allow an entry when it is the first movement", last: "", want: MovementEntry},
-		{name: "should allow an exit when it is the first movement", last: "", want: MovementExit},
-		{name: "should allow an entry when the last movement was an exit", last: MovementExit, want: MovementEntry},
-		{name: "should allow an exit when the last movement was an entry", last: MovementEntry, want: MovementExit},
-		{name: "should return ErrAlreadyInside when entering while inside", last: MovementEntry, want: MovementEntry, expectedErr: ErrAlreadyInside},
-		{name: "should return ErrAlreadyOutside when exiting while outside", last: MovementExit, want: MovementExit, expectedErr: ErrAlreadyOutside},
+		{
+			name: "should allow an entry when it is the first movement",
+			last: "",
+			want: MovementEntry,
+		},
+		{
+			name: "should allow an exit when it is the first movement",
+			last: "",
+			want: MovementExit,
+		},
+		{
+			name: "should allow an entry when the last movement was an exit",
+			last: MovementExit,
+			want: MovementEntry,
+		},
+		{
+			name: "should allow an exit when the last movement was an entry",
+			last: MovementEntry,
+			want: MovementExit,
+		},
+		{
+			name:        "should return ErrAlreadyInside when entering while inside",
+			last:        MovementEntry,
+			want:        MovementEntry,
+			expectedErr: ErrAlreadyInside,
+		},
+		{
+			name:        "should return ErrAlreadyOutside when exiting while outside",
+			last:        MovementExit,
+			want:        MovementExit,
+			expectedErr: ErrAlreadyOutside,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -37,15 +63,27 @@ func TestALE3_CheckTransition(t *testing.T) {
 // Caso AL-E1..E5 · validaciones existentes
 // Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
 // Debe hacer / esperado: sin cambio
-func TestALE4_StatusFrom(t *testing.T) {
+func TestStatusFrom_ALE4(t *testing.T) {
 	testCases := []struct {
 		name     string
 		last     string
 		expected string
 	}{
-		{name: "should return unknown when there is no last movement", last: "", expected: StatusUnknown},
-		{name: "should return inside when the last movement is an entry", last: MovementEntry, expected: StatusInside},
-		{name: "should return outside when the last movement is an exit", last: MovementExit, expected: StatusOutside},
+		{
+			name:     "should return unknown when there is no last movement",
+			last:     "",
+			expected: StatusUnknown,
+		},
+		{
+			name:     "should return inside when the last movement is an entry",
+			last:     MovementEntry,
+			expected: StatusInside,
+		},
+		{
+			name:     "should return outside when the last movement is an exit",
+			last:     MovementExit,
+			expected: StatusOutside,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -60,7 +98,7 @@ func TestALE4_StatusFrom(t *testing.T) {
 // Caso AL-E1..E5 · validaciones existentes
 // Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
 // Debe hacer / esperado: sin cambio
-func TestALE5_ValidacionDeResidentMovementRequest(t *testing.T) {
+func TestResidentMovementRequestValidate_ALE5(t *testing.T) {
 	testCases := []struct {
 		name          string
 		request       ResidentMovementRequest

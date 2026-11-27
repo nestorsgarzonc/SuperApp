@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLoadDefaults(t *testing.T) {
+func TestLoad_Defaults(t *testing.T) {
 	testCases := []struct {
 		name                string
 		expectedEnv         string
@@ -36,7 +36,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
-func TestLoadDevSwitches(t *testing.T) {
+func TestLoad_DevSwitches(t *testing.T) {
 	testCases := []struct {
 		name        string
 		key         string
@@ -101,7 +101,7 @@ func TestLoadDevSwitches(t *testing.T) {
 	}
 }
 
-func TestLoadMissingSecrets(t *testing.T) {
+func TestLoad_Secrets(t *testing.T) {
 	testCases := []struct {
 		name        string
 		overrides   map[string]string

@@ -9,7 +9,7 @@ import (
 // Caso CF-01 · Sin ENV explícito la configuración arranca en modo seguro (no desarrollo).
 // Entrada: Variable ENV vacía o ausente
 // Debe hacer / esperado: No se activa el modo de desarrollo
-func TestCF01_EnvFailsClosedByDefault(t *testing.T) {
+func TestLoad_CF01(t *testing.T) {
 	testCases := []struct {
 		name        string
 		env         string
@@ -36,7 +36,7 @@ func TestCF01_EnvFailsClosedByDefault(t *testing.T) {
 // Caso CF-02 · El modo de desarrollo solo se activa con el valor exacto "development".
 // Entrada: ENV con valores distintos y con "development"
 // Debe hacer / esperado: Solo "development" activa el modo de desarrollo
-func TestCF02_EnvDevelopmentOnlyWhenExplicit(t *testing.T) {
+func TestLoad_CF02(t *testing.T) {
 	testCases := []struct {
 		name        string
 		env         string

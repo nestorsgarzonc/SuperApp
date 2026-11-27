@@ -21,7 +21,7 @@ import (
 // Técnica: Tabla de decisión.
 // Debe hacer / esperado: 409+DENIED, 409, 403, 500
 // AlreadyInside/Outside 409 + auditoría DENIED; ClientIDTaken 409 sin auditar; NotResident 403; otro → 500.
-func TestAL08a_ErroresDeMovimientoDeResidente(t *testing.T) {
+func TestResidentMovement_AL08a(t *testing.T) {
 	testCases := []struct {
 		name           string
 		err            error
@@ -29,12 +29,45 @@ func TestAL08a_ErroresDeMovimientoDeResidente(t *testing.T) {
 		expectedCode   string
 		expectedAudit  string // "" = no debe auditar
 	}{
-		{name: "AL-08a1 should return 409 RES_002 and audit DENIED when the resident is already inside", err: ErrAlreadyInside, expectedStatus: http.StatusConflict, expectedCode: "RES_002", expectedAudit: "resident_movement.entry"},
-		{name: "AL-08a2 should return 409 RES_002 and audit DENIED when the resident is already outside", err: ErrAlreadyOutside, expectedStatus: http.StatusConflict, expectedCode: "RES_002", expectedAudit: "resident_movement.entry"},
-		{name: "AL-08a3 should return 409 RES_002 without auditing when the client_id is taken", err: ErrClientIDTaken, expectedStatus: http.StatusConflict, expectedCode: "RES_002"},
-		{name: "AL-08a4 should return 403 PERM_001 without auditing when the user is not a resident", err: ErrNotResident, expectedStatus: http.StatusForbidden, expectedCode: "PERM_001"},
-		{name: "AL-08a5 should return 500 SYS_001 without auditing when the database fails", err: errors.New("pq: deadlock"), expectedStatus: http.StatusInternalServerError, expectedCode: "SYS_001"},
-		{name: "AL-08a6 should return 409 RES_002 and audit DENIED when the error is wrapped", err: fmt.Errorf("tx: %w", ErrAlreadyInside), expectedStatus: http.StatusConflict, expectedCode: "RES_002", expectedAudit: "resident_movement.entry"},
+		{
+			name:           "AL-08a1 should return 409 RES_002 and audit DENIED when the resident is already inside",
+			err:            ErrAlreadyInside,
+			expectedStatus: http.StatusConflict,
+			expectedCode:   "RES_002",
+			expectedAudit:  "resident_movement.entry",
+		},
+		{
+			name:           "AL-08a2 should return 409 RES_002 and audit DENIED when the resident is already outside",
+			err:            ErrAlreadyOutside,
+			expectedStatus: http.StatusConflict,
+			expectedCode:   "RES_002",
+			expectedAudit:  "resident_movement.entry",
+		},
+		{
+			name:           "AL-08a3 should return 409 RES_002 without auditing when the client_id is taken",
+			err:            ErrClientIDTaken,
+			expectedStatus: http.StatusConflict,
+			expectedCode:   "RES_002",
+		},
+		{
+			name:           "AL-08a4 should return 403 PERM_001 without auditing when the user is not a resident",
+			err:            ErrNotResident,
+			expectedStatus: http.StatusForbidden,
+			expectedCode:   "PERM_001",
+		},
+		{
+			name:           "AL-08a5 should return 500 SYS_001 without auditing when the database fails",
+			err:            errors.New("pq: deadlock"),
+			expectedStatus: http.StatusInternalServerError,
+			expectedCode:   "SYS_001",
+		},
+		{
+			name:           "AL-08a6 should return 409 RES_002 and audit DENIED when the error is wrapped",
+			err:            fmt.Errorf("tx: %w", ErrAlreadyInside),
+			expectedStatus: http.StatusConflict,
+			expectedCode:   "RES_002",
+			expectedAudit:  "resident_movement.entry",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -64,7 +97,7 @@ func TestAL08a_ErroresDeMovimientoDeResidente(t *testing.T) {
 // Técnica: Transición de estados.
 // Debe hacer / esperado: 201+ALLOWED / 200 sin auditar
 // created=false (client_id repetido) → 200 sin auditar; el repo recibe usuario/complejo del contexto.
-func TestAL08b_MovimientoDeResidenteNuevoYRepetido(t *testing.T) {
+func TestResidentMovement_AL08b(t *testing.T) {
 	testCases := []struct {
 		name           string
 		movement       string
@@ -72,8 +105,19 @@ func TestAL08b_MovimientoDeResidenteNuevoYRepetido(t *testing.T) {
 		expectedStatus int
 		expectedAction string // "" = no debe auditar
 	}{
-		{name: "AL-08b1 should return 201 and audit ALLOWED when the movement is new", movement: MovementExit, created: true, expectedStatus: http.StatusCreated, expectedAction: "resident_movement.exit"},
-		{name: "AL-08b2 should return 200 without auditing when the movement is repeated", movement: MovementEntry, created: false, expectedStatus: http.StatusOK},
+		{
+			name:           "AL-08b1 should return 201 and audit ALLOWED when the movement is new",
+			movement:       MovementExit,
+			created:        true,
+			expectedStatus: http.StatusCreated,
+			expectedAction: "resident_movement.exit",
+		},
+		{
+			name:           "AL-08b2 should return 200 without auditing when the movement is repeated",
+			movement:       MovementEntry,
+			created:        false,
+			expectedStatus: http.StatusOK,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -103,7 +147,7 @@ func TestAL08b_MovimientoDeResidenteNuevoYRepetido(t *testing.T) {
 }
 
 // Caso AL-08c · técnica: TD · condición: precondiciones de ResidentMovement; el repo NO se llama.
-func TestAL08c_PrecondicionesDeMovimientoDeResidente(t *testing.T) {
+func TestResidentMovement_AL08c(t *testing.T) {
 	f := newFixture()
 	testCases := []struct {
 		name           string
@@ -111,11 +155,36 @@ func TestAL08c_PrecondicionesDeMovimientoDeResidente(t *testing.T) {
 		body           any
 		expectedStatus int
 	}{
-		{name: "AL-08c1 should return 422 when the complex is missing", ctx: context.Background(), body: residentBody(MovementEntry), expectedStatus: http.StatusUnprocessableEntity},
-		{name: "AL-08c2 should return 401 when the user is missing", ctx: ctxSoloComplejo(f), body: residentBody(MovementEntry), expectedStatus: http.StatusUnauthorized},
-		{name: "AL-08c3 should return 400 when the json is malformed", ctx: f.ctx(), body: "{", expectedStatus: http.StatusBadRequest},
-		{name: "AL-08c4 should return 422 when the movement is ATTEMPT", ctx: f.ctx(), body: residentBody(MovementAttempt), expectedStatus: http.StatusUnprocessableEntity},
-		{name: "AL-08c5 should return 422 when the client_id is missing", ctx: f.ctx(), body: map[string]any{"movement": "ENTRY"}, expectedStatus: http.StatusUnprocessableEntity},
+		{
+			name:           "AL-08c1 should return 422 when the complex is missing",
+			ctx:            context.Background(),
+			body:           residentBody(MovementEntry),
+			expectedStatus: http.StatusUnprocessableEntity,
+		},
+		{
+			name:           "AL-08c2 should return 401 when the user is missing",
+			ctx:            ctxSoloComplejo(f),
+			body:           residentBody(MovementEntry),
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "AL-08c3 should return 400 when the json is malformed",
+			ctx:            f.ctx(),
+			body:           "{",
+			expectedStatus: http.StatusBadRequest,
+		},
+		{
+			name:           "AL-08c4 should return 422 when the movement is ATTEMPT",
+			ctx:            f.ctx(),
+			body:           residentBody(MovementAttempt),
+			expectedStatus: http.StatusUnprocessableEntity,
+		},
+		{
+			name:           "AL-08c5 should return 422 when the client_id is missing",
+			ctx:            f.ctx(),
+			body:           map[string]any{"movement": "ENTRY"},
+			expectedStatus: http.StatusUnprocessableEntity,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -130,7 +199,7 @@ func TestAL08c_PrecondicionesDeMovimientoDeResidente(t *testing.T) {
 }
 
 // Caso AL-08d · técnica: EG · condición: auditoría nil o con error no cambia la respuesta del movimiento.
-func TestAL08d_AuditoriaOpcionalEnMovimientoDeResidente(t *testing.T) {
+func TestResidentMovement_AL08d(t *testing.T) {
 	testCases := []struct {
 		name             string
 		setup            func(f *fixture, spy *logSpy)
@@ -177,19 +246,43 @@ func TestAL08d_AuditoriaOpcionalEnMovimientoDeResidente(t *testing.T) {
 // Caso AL-09a1-6 · limit 0/1/100/101/abc, def. 20
 // Técnica: Valores límite.
 // Debe hacer / esperado: 200 con limit capturado / 422
-func TestAL09a_LimiteDeHistorialDeResidente(t *testing.T) {
+func TestResidentMe_AL09a(t *testing.T) {
 	testCases := []struct {
 		name          string
 		query         string
 		valid         bool
 		expectedLimit int
 	}{
-		{name: "AL-09a1 should use limit 20 when no limit is given", query: "", valid: true, expectedLimit: 20},
-		{name: "AL-09a2 should return 422 when limit is 0", query: "?limit=0"},
-		{name: "AL-09a3 should accept limit 1 when it is the lower bound", query: "?limit=1", valid: true, expectedLimit: 1},
-		{name: "AL-09a4 should accept limit 100 when it is the upper bound", query: "?limit=100", valid: true, expectedLimit: 100},
-		{name: "AL-09a5 should return 422 when limit is 101", query: "?limit=101"},
-		{name: "AL-09a6 should return 422 when limit is not a number", query: "?limit=abc"},
+		{
+			name:          "AL-09a1 should use limit 20 when no limit is given",
+			query:         "",
+			valid:         true,
+			expectedLimit: 20,
+		},
+		{
+			name:  "AL-09a2 should return 422 when limit is 0",
+			query: "?limit=0",
+		},
+		{
+			name:          "AL-09a3 should accept limit 1 when it is the lower bound",
+			query:         "?limit=1",
+			valid:         true,
+			expectedLimit: 1,
+		},
+		{
+			name:          "AL-09a4 should accept limit 100 when it is the upper bound",
+			query:         "?limit=100",
+			valid:         true,
+			expectedLimit: 100,
+		},
+		{
+			name:  "AL-09a5 should return 422 when limit is 101",
+			query: "?limit=101",
+		},
+		{
+			name:  "AL-09a6 should return 422 when limit is not a number",
+			query: "?limit=abc",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -214,7 +307,7 @@ func TestAL09a_LimiteDeHistorialDeResidente(t *testing.T) {
 // Caso AL-09b1-3 · estado según último movimiento
 // Técnica: Transición de estados.
 // Debe hacer / esperado: UNKNOWN sin since / INSIDE / OUTSIDE
-func TestAL09b_EstadoDelResidenteSegunUltimoMovimiento(t *testing.T) {
+func TestResidentMe_AL09b(t *testing.T) {
 	lastEntry := sampleLog(MovementEntry, ResultAuthorized)
 	lastEntry.OccurredAt = t0.Add(-time.Hour)
 	testCases := []struct {
@@ -271,7 +364,7 @@ func TestAL09b_EstadoDelResidenteSegunUltimoMovimiento(t *testing.T) {
 }
 
 // Caso AL-09c · técnica: TD/EG · condición: ResidentMe sin complejo → 422, sin usuario → 401, fallo del repo → 500.
-func TestAL09c_PrecondicionesYFalloDeResidentMe(t *testing.T) {
+func TestResidentMe_AL09c(t *testing.T) {
 	testCases := []struct {
 		name              string
 		ctx               func(f *fixture) context.Context
@@ -315,7 +408,7 @@ func TestAL09c_PrecondicionesYFalloDeResidentMe(t *testing.T) {
 // Técnica: Tabla de decisión, Adivinación de errores.
 // Debe hacer / esperado: 422/401/500; lista del complejo
 // sin complejo → 422; fallo del repo → 500.
-func TestAL09d_Presencia(t *testing.T) {
+func TestPresence_AL09d(t *testing.T) {
 	testCases := []struct {
 		name           string
 		ctx            func(f *fixture) context.Context

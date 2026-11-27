@@ -2,6 +2,7 @@ package qrsystem
 
 import (
 	"context"
+	"controldeaccesos/internal/testutil"
 	"errors"
 	"log/slog"
 	"regexp"
@@ -19,7 +20,7 @@ import (
 // Debe hacer / esperado: CLOSED, failures=0, transición OPEN>CLOSED (spy), sin transición
 // CLOSED>CLOSED, probe liberado, aviso en logger
 // de onChange registra OPEN>CLOSED; Reset en CLOSED no emite transición; ResetBreaker de System delega.
-func TestCB16_ResetCierraElCircuito(t *testing.T) {
+func TestBreakerReset_CB16(t *testing.T) {
 	testCases := []struct {
 		name string
 		run  func(t *testing.T)
@@ -103,15 +104,23 @@ func TestCB16_ResetCierraElCircuito(t *testing.T) {
 // Técnica: Partición en clases de equivalencia, Valores límite.
 // Debe hacer / esperado: 3/10 s/800 ms/32 o se conservan
 // y conserva los valores >=1 (límites 0, 1 y -1).
-func TestCB17_ConfigPorDefecto(t *testing.T) {
+func TestConfigWithDefaults_CB17(t *testing.T) {
 	def := Config{Failures: 3, OpenFor: 10 * time.Second, CallTimeout: 800 * time.Millisecond, MaxConcurrent: 32}
 	testCases := []struct {
 		name     string
 		input    Config
 		expected Config
 	}{
-		{name: "CB-17a should apply the defaults when every value is zero", input: Config{}, expected: def},
-		{name: "CB-17b should apply the defaults when every value is negative", input: Config{Failures: -1, OpenFor: -time.Second, CallTimeout: -time.Second, MaxConcurrent: -5}, expected: def},
+		{
+			name:     "CB-17a should apply the defaults when every value is zero",
+			input:    Config{},
+			expected: def,
+		},
+		{
+			name:     "CB-17b should apply the defaults when every value is negative",
+			input:    Config{Failures: -1, OpenFor: -time.Second, CallTimeout: -time.Second, MaxConcurrent: -5},
+			expected: def,
+		},
 		{
 			name:     "CB-17c should keep the values when they are at the lowest valid bound",
 			input:    Config{Failures: 1, OpenFor: time.Nanosecond, CallTimeout: time.Nanosecond, MaxConcurrent: 1},
@@ -137,7 +146,7 @@ func TestCB17_ConfigPorDefecto(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Debe hacer / esperado: "qr system unavailable (TIMEOUT)"; Is(ErrUnavailable) true, Is(otro)
 // false
-func TestCB18_UnavailableErrorYEstados(t *testing.T) {
+func TestUnavailableError_CB18(t *testing.T) {
 	e := &UnavailableError{Cause: CauseTimeout}
 
 	t.Run("error and matching", func(t *testing.T) {
@@ -176,10 +185,26 @@ func TestCB18_UnavailableErrorYEstados(t *testing.T) {
 			state    State
 			expected string
 		}{
-			{name: "should print CLOSED when the state is Closed", state: Closed, expected: "CLOSED"},
-			{name: "should print OPEN when the state is Open", state: Open, expected: "OPEN"},
-			{name: "should print HALF_OPEN when the state is HalfOpen", state: HalfOpen, expected: "HALF_OPEN"},
-			{name: "should print CLOSED when the state is unknown", state: State(99), expected: "CLOSED"},
+			{
+				name:     "should print CLOSED when the state is Closed",
+				state:    Closed,
+				expected: "CLOSED",
+			},
+			{
+				name:     "should print OPEN when the state is Open",
+				state:    Open,
+				expected: "OPEN",
+			},
+			{
+				name:     "should print HALF_OPEN when the state is HalfOpen",
+				state:    HalfOpen,
+				expected: "HALF_OPEN",
+			},
+			{
+				name:     "should print CLOSED when the state is unknown",
+				state:    State(99),
+				expected: "CLOSED",
+			},
 		}
 		for _, tc := range testCases {
 			t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.expected, tc.state.String()) })
@@ -191,7 +216,7 @@ func TestCB18_UnavailableErrorYEstados(t *testing.T) {
 // Técnica: Valores límite.
 // Debe hacer / esperado: 2/2/2/1/1/1 en Availability y Detail; 0 si no OPEN
 // en Detail (system.go:128 y :143): 2 s→2, 1,5 s→2, 1 s+1 ns→2, 1 s→1, 1 ms→1; 0 si no está OPEN.
-func TestCB19_RedondeoDeRetryAfterSeconds(t *testing.T) {
+func TestSystemAvailability_CB19(t *testing.T) {
 	const openFor = 10 * time.Second
 	testCases := []struct {
 		name              string
@@ -205,14 +230,82 @@ func TestCB19_RedondeoDeRetryAfterSeconds(t *testing.T) {
 		expectedSeconds   int
 		expectedFallback  string
 	}{
-		{name: "CB-19a should round up to 2 seconds when 2s are left", client: stubClient{issueErr: errBoom}, cfg: Config{Failures: 1, OpenFor: openFor}, failFirst: true, advance: openFor - 2*time.Second, expectedState: "OPEN", expectedSeconds: 2, expectedFallback: "PRE_AUTH"},
-		{name: "CB-19b should round up to 2 seconds when 1.5s are left", client: stubClient{issueErr: errBoom}, cfg: Config{Failures: 1, OpenFor: openFor}, failFirst: true, advance: openFor - 1500*time.Millisecond, expectedState: "OPEN", expectedSeconds: 2, expectedFallback: "PRE_AUTH"},
-		{name: "CB-19c should round up to 2 seconds when 1s plus 1ns are left", client: stubClient{issueErr: errBoom}, cfg: Config{Failures: 1, OpenFor: openFor}, failFirst: true, advance: openFor - (time.Second + 1), expectedState: "OPEN", expectedSeconds: 2, expectedFallback: "PRE_AUTH"},
-		{name: "CB-19d should report 1 second when exactly 1s is left", client: stubClient{issueErr: errBoom}, cfg: Config{Failures: 1, OpenFor: openFor}, failFirst: true, advance: openFor - time.Second, expectedState: "OPEN", expectedSeconds: 1, expectedFallback: "PRE_AUTH"},
-		{name: "CB-19e should report 1 second when 1ms is left", client: stubClient{issueErr: errBoom}, cfg: Config{Failures: 1, OpenFor: openFor}, failFirst: true, advance: openFor - time.Millisecond, expectedState: "OPEN", expectedSeconds: 1, expectedFallback: "PRE_AUTH"},
-		{name: "CB-19f should report 1 second when 1ns is left", client: stubClient{issueErr: errBoom}, cfg: Config{Failures: 1, OpenFor: openFor}, failFirst: true, advance: openFor - 1, expectedState: "OPEN", expectedSeconds: 1, expectedFallback: "PRE_AUTH"},
-		{name: "CB-19g should report no wait when the circuit is CLOSED", client: stubClient{}, cfg: Config{Failures: 1}, expectedAvailable: true, expectedState: "CLOSED"},
-		{name: "CB-19h should report HALF_OPEN available without wait when the cool-down is over", client: stubClient{issueErr: errBoom}, cfg: Config{Failures: 1, OpenFor: openFor}, failFirst: true, advance: openFor, expectedAvailable: true, expectedState: "HALF_OPEN"},
+		{
+			name:             "CB-19a should round up to 2 seconds when 2s are left",
+			client:           stubClient{issueErr: errBoom},
+			cfg:              Config{Failures: 1, OpenFor: openFor},
+			failFirst:        true,
+			advance:          openFor - 2*time.Second,
+			expectedState:    "OPEN",
+			expectedSeconds:  2,
+			expectedFallback: "PRE_AUTH",
+		},
+		{
+			name:             "CB-19b should round up to 2 seconds when 1.5s are left",
+			client:           stubClient{issueErr: errBoom},
+			cfg:              Config{Failures: 1, OpenFor: openFor},
+			failFirst:        true,
+			advance:          openFor - 1500*time.Millisecond,
+			expectedState:    "OPEN",
+			expectedSeconds:  2,
+			expectedFallback: "PRE_AUTH",
+		},
+		{
+			name:             "CB-19c should round up to 2 seconds when 1s plus 1ns are left",
+			client:           stubClient{issueErr: errBoom},
+			cfg:              Config{Failures: 1, OpenFor: openFor},
+			failFirst:        true,
+			advance:          openFor - (time.Second + 1),
+			expectedState:    "OPEN",
+			expectedSeconds:  2,
+			expectedFallback: "PRE_AUTH",
+		},
+		{
+			name:             "CB-19d should report 1 second when exactly 1s is left",
+			client:           stubClient{issueErr: errBoom},
+			cfg:              Config{Failures: 1, OpenFor: openFor},
+			failFirst:        true,
+			advance:          openFor - time.Second,
+			expectedState:    "OPEN",
+			expectedSeconds:  1,
+			expectedFallback: "PRE_AUTH",
+		},
+		{
+			name:             "CB-19e should report 1 second when 1ms is left",
+			client:           stubClient{issueErr: errBoom},
+			cfg:              Config{Failures: 1, OpenFor: openFor},
+			failFirst:        true,
+			advance:          openFor - time.Millisecond,
+			expectedState:    "OPEN",
+			expectedSeconds:  1,
+			expectedFallback: "PRE_AUTH",
+		},
+		{
+			name:             "CB-19f should report 1 second when 1ns is left",
+			client:           stubClient{issueErr: errBoom},
+			cfg:              Config{Failures: 1, OpenFor: openFor},
+			failFirst:        true,
+			advance:          openFor - 1,
+			expectedState:    "OPEN",
+			expectedSeconds:  1,
+			expectedFallback: "PRE_AUTH",
+		},
+		{
+			name:              "CB-19g should report no wait when the circuit is CLOSED",
+			client:            stubClient{},
+			cfg:               Config{Failures: 1},
+			expectedAvailable: true,
+			expectedState:     "CLOSED",
+		},
+		{
+			name:              "CB-19h should report HALF_OPEN available without wait when the cool-down is over",
+			client:            stubClient{issueErr: errBoom},
+			cfg:               Config{Failures: 1, OpenFor: openFor},
+			failFirst:         true,
+			advance:           openFor,
+			expectedAvailable: true,
+			expectedState:     "HALF_OPEN",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -240,7 +333,7 @@ func TestCB19_RedondeoDeRetryAfterSeconds(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Debe hacer / esperado: Simulated, Mode, Simulator()
 // Simulator() solo devuelve el simulador cuando el cliente lo es; Failures se refleja.
-func TestCB20_Detail(t *testing.T) {
+func TestSystemDetail_CB20(t *testing.T) {
 	down := &Simulator{}
 	down.SetMode(ModeDown)
 	testCases := []struct {
@@ -252,10 +345,30 @@ func TestCB20_Detail(t *testing.T) {
 		expectedFailures  int
 		expectedSimulator bool
 	}{
-		{name: "CB-20a should report a simulated UP mode and expose the simulator when the client is a Simulator", client: &Simulator{}, expectedSimulated: true, expectedMode: ModeUp, expectedSimulator: true},
-		{name: "CB-20b should report a simulated DOWN mode when the Simulator is down", client: down, expectedSimulated: true, expectedMode: ModeDown, expectedSimulator: true},
-		{name: "CB-20c should report neither simulation nor simulator when the client is Local", client: Local{}},
-		{name: "CB-20d should reflect the accumulated failures when scans fail", client: stubClient{scanErr: errBoom}, scans: 2, expectedFailures: 2},
+		{
+			name:              "CB-20a should report a simulated UP mode and expose the simulator when the client is a Simulator",
+			client:            &Simulator{},
+			expectedSimulated: true,
+			expectedMode:      ModeUp,
+			expectedSimulator: true,
+		},
+		{
+			name:              "CB-20b should report a simulated DOWN mode when the Simulator is down",
+			client:            down,
+			expectedSimulated: true,
+			expectedMode:      ModeDown,
+			expectedSimulator: true,
+		},
+		{
+			name:   "CB-20c should report neither simulation nor simulator when the client is Local",
+			client: Local{},
+		},
+		{
+			name:             "CB-20d should reflect the accumulated failures when scans fail",
+			client:           stubClient{scanErr: errBoom},
+			scans:            2,
+			expectedFailures: 2,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -282,7 +395,7 @@ func TestCB20_Detail(t *testing.T) {
 // Técnica: Transición de estados, Adivinación de errores.
 // Debe hacer / esperado: no cuenta fallo; el siguiente llamado es probe y cierra
 // `probing`: el siguiente llamado vuelve a ser probe (se ejecuta), no se rechaza como CIRCUIT_OPEN.
-func TestCB21_CancelacionDelProbeLiberaElProbing(t *testing.T) {
+func TestBreaker_CB21(t *testing.T) {
 	testCases := []struct {
 		name                string
 		expectedTransitions []string
@@ -323,14 +436,20 @@ func TestCB21_CancelacionDelProbeLiberaElProbing(t *testing.T) {
 // OVERLOADED
 // exitoso el contador inflight vuelve a 0: una llamada bloqueada ocupa el único cupo y la 2.ª es OVERLOADED.
 // Si el probe no incrementara inflight, release() lo dejaría en -1 y la 2.ª pasaría.
-func TestCB22_InflightDelProbe(t *testing.T) {
+func TestBreaker_CB22(t *testing.T) {
 	testCases := []struct {
 		name          string
 		cancelFirst   bool
 		checkInflight bool
 	}{
-		{name: "CB-22a should leave inflight at 0 and then reject the 2nd call as OVERLOADED when the probe starts from OPEN", checkInflight: true},
-		{name: "CB-22b should reject the 2nd call as OVERLOADED when the probe starts from HALF_OPEN after a cancellation", cancelFirst: true},
+		{
+			name:          "CB-22a should leave inflight at 0 and then reject the 2nd call as OVERLOADED when the probe starts from OPEN",
+			checkInflight: true,
+		},
+		{
+			name:        "CB-22b should reject the 2nd call as OVERLOADED when the probe starts from HALF_OPEN after a cancellation",
+			cancelFirst: true,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -377,12 +496,15 @@ func TestCB22_InflightDelProbe(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Debe hacer / esperado: ^[0-9a-f]{64}$, dos llamadas distintas, Scan nil
 // producen códigos distintos (el aleatorio se verifica por propiedad, no por valor); Local.Scan es nil.
-func TestCB23_LocalIssueEsAleatorioYBienFormado(t *testing.T) {
+func TestLocalIssue_CB23(t *testing.T) {
 	testCases := []struct {
 		name  string
 		codes int
 	}{
-		{name: "should issue distinct well-formed 64-hex codes and scan without error when Local is used", codes: 2},
+		{
+			name:  "should issue distinct well-formed 64-hex codes and scan without error when Local is used",
+			codes: 2,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -407,7 +529,7 @@ func TestCB23_LocalIssueEsAleatorioYBienFormado(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Debe hacer / esperado: sin bloqueo; DOWN se libera con ctx cancelado (Canceled)
 // Mode refleja SetMode y un modo desconocido equivale a UP; DOWN se libera al cancelar el contexto del llamador.
-func TestCB24_Simulador(t *testing.T) {
+func TestSimulator_CB24(t *testing.T) {
 	testCases := []struct {
 		name string
 		run  func(t *testing.T)
@@ -417,7 +539,7 @@ func TestCB24_Simulador(t *testing.T) {
 			run: func(t *testing.T) {
 				sim := &Simulator{}
 				assert.Equal(t, ModeUp, sim.Mode())
-				within(t, func() {
+				testutil.Within(t, 2*time.Second, func() {
 					code, err := sim.Issue(context.Background())
 					assert.NoError(t, err)
 					assert.Regexp(t, hex64, code)
@@ -477,7 +599,7 @@ func TestCB24_Simulador(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Debe hacer / esperado: código emitido; error → UnavailableError{ERROR, RetryAfter=OpenFor}
 // el código emitido y los errores se traducen en *UnavailableError{ERROR}.
-func TestCB25_SystemDelegaEnElClient(t *testing.T) {
+func TestSystem_CB25(t *testing.T) {
 	testCases := []struct {
 		name               string
 		client             Client
@@ -602,15 +724,3 @@ func (l *logSpy) msgs() []string {
 }
 
 var hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-// within ejecuta f y falla si no termina a tiempo (cota de fallo, no espera fija).
-func within(t *testing.T, f func()) {
-	t.Helper()
-	done := make(chan struct{})
-	go func() { f(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		assert.Fail(t, "el simulador UP no debe bloquear")
-	}
-}

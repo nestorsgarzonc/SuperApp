@@ -66,7 +66,7 @@ func TestRegister(t *testing.T) {
 	}
 }
 
-func TestCheckPermissionValidation(t *testing.T) {
+func TestCheckPermission(t *testing.T) {
 	testCases := []struct {
 		name           string
 		permissionCode string
@@ -182,7 +182,7 @@ func TestRefresh(t *testing.T) {
 	}
 }
 
-func TestCreateRoleValidation(t *testing.T) {
+func TestCreateRole(t *testing.T) {
 	testCases := []struct {
 		name        string
 		requester   roleusecase.CreateRequester
@@ -206,7 +206,7 @@ func TestCreateRoleValidation(t *testing.T) {
 	}
 }
 
-func TestCreatePermissionValidation(t *testing.T) {
+func TestCreatePermission(t *testing.T) {
 	testCases := []struct {
 		name        string
 		code        string
@@ -235,7 +235,10 @@ func TestLogout(t *testing.T) {
 		name  string
 		token string
 	}{
-		{name: "should pass a one-way hash of the refresh token to the repository when logging out", token: "opaque-refresh-token"},
+		{
+			name:  "should pass a one-way hash of the refresh token to the repository when logging out",
+			token: "opaque-refresh-token",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -258,7 +261,11 @@ func TestLogoutAll(t *testing.T) {
 		userID         string
 		expectedUserID string
 	}{
-		{name: "should revoke every session of the caller when logging out of all devices", userID: "user-123", expectedUserID: "user-123"},
+		{
+			name:           "should revoke every session of the caller when logging out of all devices",
+			userID:         "user-123",
+			expectedUserID: "user-123",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -315,7 +322,7 @@ func TestUpdateUser(t *testing.T) {
 	}
 }
 
-func TestRolePermissionManagementAndAuthorizationDelegation(t *testing.T) {
+func TestManagement(t *testing.T) {
 	tenant := "tenant-1"
 	updatedName, updatedCode := "Resident Updated", "homes.write"
 	testCases := []struct {

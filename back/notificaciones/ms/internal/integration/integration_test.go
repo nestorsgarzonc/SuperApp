@@ -21,7 +21,7 @@ import (
 	"superapp/notificaciones/internal/platform/apperr"
 )
 
-func TestNotificationsRepo_BulkInsertAndIdempotency(t *testing.T) {
+func TestNotificationsRepo_CreateNotifications(t *testing.T) {
 	db := openDB(t)
 	repo := notifications.NewPostgresRepository(db)
 	ctx := context.Background()
@@ -51,7 +51,7 @@ func TestNotificationsRepo_BulkInsertAndIdempotency(t *testing.T) {
 	assert.Equal(t, 3, rows, "the duplicate event must not insert rows")
 }
 
-func TestNotificationsRepo_InboxIncludesAccountLevelRows(t *testing.T) {
+func TestNotificationsRepo_Inbox(t *testing.T) {
 	repo := notifications.NewPostgresRepository(openDB(t))
 	ctx := context.Background()
 	user := uuid.New()
@@ -87,7 +87,7 @@ func TestNotificationsRepo_InboxIncludesAccountLevelRows(t *testing.T) {
 	assert.Equal(t, 1, count, "complex B still has its own unread row; the account row was read")
 }
 
-func TestNotificationsRepo_MarkAsReadIsScopedToOwner(t *testing.T) {
+func TestNotificationsRepo_MarkAsRead(t *testing.T) {
 	repo := notifications.NewPostgresRepository(openDB(t))
 	ctx := context.Background()
 	complexID, owner := uuid.New(), uuid.New()
@@ -123,7 +123,7 @@ func TestNotificationsRepo_UpdateDelivery(t *testing.T) {
 	assert.NotNil(t, inbox[0].DeliveredAt)
 }
 
-func TestPreferencesRepo_SaveAndMutedUsers(t *testing.T) {
+func TestPreferencesRepo(t *testing.T) {
 	repo := preferences.NewPostgresRepository(openDB(t))
 	ctx := context.Background()
 	muted, enabled, untouched := uuid.New(), uuid.New(), uuid.New()
@@ -141,7 +141,7 @@ func TestPreferencesRepo_SaveAndMutedUsers(t *testing.T) {
 	assert.Equal(t, map[string]bool{"VOTES": false, "COMMUNITY": false}, prefs)
 }
 
-func TestNotificationsRepo_InboxFiltersByType(t *testing.T) {
+func TestNotificationsRepo_InboxByType(t *testing.T) {
 	repo := notifications.NewPostgresRepository(openDB(t))
 	ctx := context.Background()
 	complexID, user := uuid.New(), uuid.New()
@@ -161,7 +161,7 @@ func TestNotificationsRepo_InboxFiltersByType(t *testing.T) {
 	assert.ElementsMatch(t, []string{"VOTE", "ASSEMBLY"}, titles)
 }
 
-func TestDevicesRepo_TokenLifecycle(t *testing.T) {
+func TestDevicesRepo(t *testing.T) {
 	repo := devices.NewPostgresRepository(openDB(t))
 	ctx := context.Background()
 	alice, bob := uuid.New(), uuid.New()
@@ -190,7 +190,7 @@ func TestDevicesRepo_TokenLifecycle(t *testing.T) {
 
 // Mismo flujo que POST /internal/notifications: un evento repetido se guarda una
 // sola vez y uno inválido se rechaza con error de validación.
-func TestDispatch_IdempotentAndValidated(t *testing.T) {
+func TestService_Dispatch(t *testing.T) {
 	db := openDB(t)
 	svc := notifications.NewService(notifications.NewPostgresRepository(db), nil, nil,
 		preferences.NewChecker(preferences.NewPostgresRepository(db)), logger)

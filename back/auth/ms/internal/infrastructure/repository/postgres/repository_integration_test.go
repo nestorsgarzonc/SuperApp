@@ -12,9 +12,10 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"superapp/auth/internal/core/domain"
 	coreRepository "superapp/auth/internal/core/ports/repository"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // TestRepositoryPostgresIntegration is opt-in because it runs the real setup

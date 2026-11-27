@@ -23,6 +23,7 @@ import (
 
 	apperr "controldeaccesos/internal/platform/errors"
 	"controldeaccesos/internal/qrsystem"
+	"controldeaccesos/internal/testutil"
 )
 
 // Caso AH-01 · mapeo de errores en Validate (a–g)
@@ -31,7 +32,7 @@ import (
 // malformado; request al servicio
 // Debe hacer / esperado: 422 con X-Complex-ID / body; 500 sin filtrar la causa; 400 sin llamar al
 // servicio; request decodificado llega al servicio
-func TestAH01_MapeoDeErroresEnValidate(t *testing.T) {
+func TestValidateAccessGrant_AH01(t *testing.T) {
 	testCases := []struct {
 		name            string
 		body            string
@@ -43,12 +44,61 @@ func TestAH01_MapeoDeErroresEnValidate(t *testing.T) {
 		expectedAbsent  []string
 		expectedService int
 	}{
-		{name: "AH-01a should return 422 on X-Complex-ID when the complex id is required", body: `{"method":"QR"}`, serviceErr: ErrComplexIDRequired, expectedStatus: 422, expectedCode: apperr.ErrCodeValidationFailed, expectedField: "X-Complex-ID", expectedInMsg: "Missing or invalid complex ID", expectedService: 1},
-		{name: "AH-01b should return 422 on body when the QR code is required", body: `{"method":"QR"}`, serviceErr: ErrQRCodeRequired, expectedStatus: 422, expectedCode: apperr.ErrCodeValidationFailed, expectedField: "body", expectedInMsg: ErrQRCodeRequired.Error(), expectedService: 1},
-		{name: "AH-01c should return 422 on body when the visitor id is required", body: `{"method":"QR"}`, serviceErr: ErrVisitorIDRequired, expectedStatus: 422, expectedCode: apperr.ErrCodeValidationFailed, expectedField: "body", expectedInMsg: ErrVisitorIDRequired.Error(), expectedService: 1},
-		{name: "AH-01d should return 422 on body when the unsupported method error is wrapped", body: `{"method":"QR"}`, serviceErr: fmt.Errorf("%w: FACE", ErrUnsupportedMethod), expectedStatus: 422, expectedCode: apperr.ErrCodeValidationFailed, expectedField: "body", expectedInMsg: "FACE", expectedService: 1},
-		{name: "AH-01e should return a generic 500 without the cause when the error is unknown", body: `{}`, serviceErr: errors.New("pq: connection refused to 10.0.0.5"), expectedStatus: 500, expectedCode: apperr.ErrCodeInternalError, expectedAbsent: []string{"pq:", "10.0.0.5"}, expectedService: 1},
-		{name: "AH-01f should return 400 and not call the service when the json is malformed", body: `{"method":`, expectedStatus: 400, expectedCode: apperr.ErrCodeBadRequest},
+		{
+			name:            "AH-01a should return 422 on X-Complex-ID when the complex id is required",
+			body:            `{"method":"QR"}`,
+			serviceErr:      ErrComplexIDRequired,
+			expectedStatus:  422,
+			expectedCode:    apperr.ErrCodeValidationFailed,
+			expectedField:   "X-Complex-ID",
+			expectedInMsg:   "Missing or invalid complex ID",
+			expectedService: 1,
+		},
+		{
+			name:            "AH-01b should return 422 on body when the QR code is required",
+			body:            `{"method":"QR"}`,
+			serviceErr:      ErrQRCodeRequired,
+			expectedStatus:  422,
+			expectedCode:    apperr.ErrCodeValidationFailed,
+			expectedField:   "body",
+			expectedInMsg:   ErrQRCodeRequired.Error(),
+			expectedService: 1,
+		},
+		{
+			name:            "AH-01c should return 422 on body when the visitor id is required",
+			body:            `{"method":"QR"}`,
+			serviceErr:      ErrVisitorIDRequired,
+			expectedStatus:  422,
+			expectedCode:    apperr.ErrCodeValidationFailed,
+			expectedField:   "body",
+			expectedInMsg:   ErrVisitorIDRequired.Error(),
+			expectedService: 1,
+		},
+		{
+			name:            "AH-01d should return 422 on body when the unsupported method error is wrapped",
+			body:            `{"method":"QR"}`,
+			serviceErr:      fmt.Errorf("%w: FACE", ErrUnsupportedMethod),
+			expectedStatus:  422,
+			expectedCode:    apperr.ErrCodeValidationFailed,
+			expectedField:   "body",
+			expectedInMsg:   "FACE",
+			expectedService: 1,
+		},
+		{
+			name:            "AH-01e should return a generic 500 without the cause when the error is unknown",
+			body:            `{}`,
+			serviceErr:      errors.New("pq: connection refused to 10.0.0.5"),
+			expectedStatus:  500,
+			expectedCode:    apperr.ErrCodeInternalError,
+			expectedAbsent:  []string{"pq:", "10.0.0.5"},
+			expectedService: 1,
+		},
+		{
+			name:           "AH-01f should return 400 and not call the service when the json is malformed",
+			body:           `{"method":`,
+			expectedStatus: 400,
+			expectedCode:   apperr.ErrCodeBadRequest,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -75,7 +125,7 @@ func TestAH01_MapeoDeErroresEnValidate(t *testing.T) {
 }
 
 // Caso AH-01g · el request decodificado llega al servicio
-func TestAH01g_ElRequestDecodificadoLlegaAlServicio(t *testing.T) {
+func TestValidateAccessGrant_AH01g(t *testing.T) {
 	testCases := []struct {
 		name              string
 		body              string
@@ -113,19 +163,49 @@ func TestAH01g_ElRequestDecodificadoLlegaAlServicio(t *testing.T) {
 // Técnica: Valores límite.
 // Entrada: RetryAfter 1,5 s/1 s/1 ms/0/sin UnavailableError/envuelto 3 s; ruta de escritura
 // Debe hacer / esperado: Retry-After 2/1/1/10/10/3; code QR_001; fallback: PRE_AUTH; causa
-func TestAH02_QRCaidoDevuelve503ConRetryAfter(t *testing.T) {
+func TestValidateAccessGrant_AH02(t *testing.T) {
 	testCases := []struct {
 		name          string
 		err           error
 		expectedRetry string
 		expectedCause string
 	}{
-		{name: "AH-02a should send Retry-After 2 when 1.5s are left", err: &qrsystem.UnavailableError{Cause: qrsystem.CauseCircuitOpen, RetryAfter: 1500 * time.Millisecond}, expectedRetry: "2", expectedCause: qrsystem.CauseCircuitOpen},
-		{name: "AH-02b should send Retry-After 1 when 1s is left", err: &qrsystem.UnavailableError{Cause: qrsystem.CauseTimeout, RetryAfter: time.Second}, expectedRetry: "1", expectedCause: qrsystem.CauseTimeout},
-		{name: "AH-02c should send Retry-After 1 when 1ms is left", err: &qrsystem.UnavailableError{Cause: qrsystem.CauseOverloaded, RetryAfter: time.Millisecond}, expectedRetry: "1", expectedCause: qrsystem.CauseOverloaded},
-		{name: "AH-02d should default Retry-After to 10 when RetryAfter is zero", err: &qrsystem.UnavailableError{Cause: qrsystem.CauseError}, expectedRetry: "10", expectedCause: qrsystem.CauseError},
-		{name: "AH-02e should default to 10 and cause ERROR when the error is a bare ErrUnavailable", err: qrsystem.ErrUnavailable, expectedRetry: "10", expectedCause: qrsystem.CauseError},
-		{name: "AH-02f should unwrap the UnavailableError when it is wrapped with %w", err: fmt.Errorf("issue: %w", &qrsystem.UnavailableError{Cause: qrsystem.CauseTimeout, RetryAfter: 3 * time.Second}), expectedRetry: "3", expectedCause: qrsystem.CauseTimeout},
+		{
+			name:          "AH-02a should send Retry-After 2 when 1.5s are left",
+			err:           &qrsystem.UnavailableError{Cause: qrsystem.CauseCircuitOpen, RetryAfter: 1500 * time.Millisecond},
+			expectedRetry: "2",
+			expectedCause: qrsystem.CauseCircuitOpen,
+		},
+		{
+			name:          "AH-02b should send Retry-After 1 when 1s is left",
+			err:           &qrsystem.UnavailableError{Cause: qrsystem.CauseTimeout, RetryAfter: time.Second},
+			expectedRetry: "1",
+			expectedCause: qrsystem.CauseTimeout,
+		},
+		{
+			name:          "AH-02c should send Retry-After 1 when 1ms is left",
+			err:           &qrsystem.UnavailableError{Cause: qrsystem.CauseOverloaded, RetryAfter: time.Millisecond},
+			expectedRetry: "1",
+			expectedCause: qrsystem.CauseOverloaded,
+		},
+		{
+			name:          "AH-02d should default Retry-After to 10 when RetryAfter is zero",
+			err:           &qrsystem.UnavailableError{Cause: qrsystem.CauseError},
+			expectedRetry: "10",
+			expectedCause: qrsystem.CauseError,
+		},
+		{
+			name:          "AH-02e should default to 10 and cause ERROR when the error is a bare ErrUnavailable",
+			err:           qrsystem.ErrUnavailable,
+			expectedRetry: "10",
+			expectedCause: qrsystem.CauseError,
+		},
+		{
+			name:          "AH-02f should unwrap the UnavailableError when it is wrapped with %w",
+			err:           fmt.Errorf("issue: %w", &qrsystem.UnavailableError{Cause: qrsystem.CauseTimeout, RetryAfter: 3 * time.Second}),
+			expectedRetry: "3",
+			expectedCause: qrsystem.CauseTimeout,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -148,7 +228,10 @@ func TestAH02_QRCaidoDevuelve503ConRetryAfter(t *testing.T) {
 		name string
 		down error
 	}{
-		{name: "AH-02g should return 503 QR_001 on the write routes when the QR system is down", down: &qrsystem.UnavailableError{Cause: qrsystem.CauseCircuitOpen, RetryAfter: time.Second}},
+		{
+			name: "AH-02g should return 503 QR_001 on the write routes when the QR system is down",
+			down: &qrsystem.UnavailableError{Cause: qrsystem.CauseCircuitOpen, RetryAfter: time.Second},
+		},
 	}
 	for _, tc := range writeCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -168,7 +251,7 @@ func TestAH02_QRCaidoDevuelve503ConRetryAfter(t *testing.T) {
 // Técnica: Tabla de decisión.
 // Entrada: Denied, Denied envuelto, UnitNotFound, Mismatch, error con "pq:"
 // Debe hacer / esperado: 403; 403; 404; 422 (unit_id); 500 sin "pq:" ni nombres de constraint
-func TestAH04_RespondGrantWriteError(t *testing.T) {
+func TestRespondGrantWriteError(t *testing.T) {
 	testCases := []struct {
 		name           string
 		err            error
@@ -176,11 +259,37 @@ func TestAH04_RespondGrantWriteError(t *testing.T) {
 		expectedCode   apperr.ErrorCode
 		expectedAbsent []string
 	}{
-		{name: "AH-04a should return 403 when the access is denied", err: ErrUnitAccessDenied, expectedStatus: 403, expectedCode: apperr.ErrCodePermissionDenied},
-		{name: "AH-04b should return 403 when the denial is wrapped", err: fmt.Errorf("x: %w", ErrUnitAccessDenied), expectedStatus: 403, expectedCode: apperr.ErrCodePermissionDenied},
-		{name: "AH-04c should return 404 when the unit does not exist", err: ErrUnitNotFound, expectedStatus: 404, expectedCode: apperr.ErrCodeResourceNotFound},
-		{name: "AH-04d should return 422 on unit_id when the unit belongs to another complex", err: ErrUnitComplexMismatch, expectedStatus: 422, expectedCode: apperr.ErrCodeValidationFailed},
-		{name: "AH-04e should return 500 without leaking the cause when the error is unknown", err: errors.New("pq: duplicate key value violates constraint access_grants_pkey"), expectedStatus: 500, expectedCode: apperr.ErrCodeInternalError, expectedAbsent: []string{"pq:", "access_grants_pkey"}},
+		{
+			name:           "AH-04a should return 403 when the access is denied",
+			err:            ErrUnitAccessDenied,
+			expectedStatus: 403,
+			expectedCode:   apperr.ErrCodePermissionDenied,
+		},
+		{
+			name:           "AH-04b should return 403 when the denial is wrapped",
+			err:            fmt.Errorf("x: %w", ErrUnitAccessDenied),
+			expectedStatus: 403,
+			expectedCode:   apperr.ErrCodePermissionDenied,
+		},
+		{
+			name:           "AH-04c should return 404 when the unit does not exist",
+			err:            ErrUnitNotFound,
+			expectedStatus: 404,
+			expectedCode:   apperr.ErrCodeResourceNotFound,
+		},
+		{
+			name:           "AH-04d should return 422 on unit_id when the unit belongs to another complex",
+			err:            ErrUnitComplexMismatch,
+			expectedStatus: 422,
+			expectedCode:   apperr.ErrCodeValidationFailed,
+		},
+		{
+			name:           "AH-04e should return 500 without leaking the cause when the error is unknown",
+			err:            errors.New("pq: duplicate key value violates constraint access_grants_pkey"),
+			expectedStatus: 500,
+			expectedCode:   apperr.ErrCodeInternalError,
+			expectedAbsent: []string{"pq:", "access_grants_pkey"},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -205,7 +314,7 @@ func TestAH04_RespondGrantWriteError(t *testing.T) {
 // Entrada: id no UUID; Denied; NotFound; otro; feliz; sin complejo/usuario
 // Debe hacer / esperado: 400 sin servicio; 404 con cuerpo idéntico para Denied y NotFound; 500;
 // 200 con args correctos; 422 / 401
-func TestAH05_GetAccessGrant(t *testing.T) {
+func TestGetAccessGrant_AH05(t *testing.T) {
 	user, cx, id := uuid.New(), uuid.New(), uuid.New()
 	idParams := map[string]string{"id": id.String()}
 	testCases := []struct {
@@ -217,12 +326,51 @@ func TestAH05_GetAccessGrant(t *testing.T) {
 		expectedCode    apperr.ErrorCode
 		expectedService int
 	}{
-		{name: "AH-05a should return 400 without calling the service when the id is not a uuid", ctx: ctxWith(user, cx), params: map[string]string{"id": "abc"}, expectedStatus: 400, expectedCode: apperr.ErrCodeBadRequest},
-		{name: "AH-05b1 should return 404 when the access is denied (anti-enumeration)", ctx: ctxWith(user, cx), params: idParams, serviceErr: ErrUnitAccessDenied, expectedStatus: 404, expectedService: 1},
-		{name: "AH-05b2 should return 404 when the grant does not exist", ctx: ctxWith(user, cx), params: idParams, serviceErr: ErrAccessGrantNotFound, expectedStatus: 404, expectedService: 1},
-		{name: "AH-05b3 should return 500 when the service fails", ctx: ctxWith(user, cx), params: idParams, serviceErr: errors.New("db down"), expectedStatus: 500, expectedService: 1},
-		{name: "AH-05e1 should return 422 without calling the service when the complex is missing", ctx: ctxWith(user, uuid.Nil), params: idParams, expectedStatus: 422, expectedCode: apperr.ErrCodeValidationFailed},
-		{name: "AH-05e2 should return 401 without calling the service when the user is missing", ctx: ctxWith(uuid.Nil, cx), params: idParams, expectedStatus: 401, expectedCode: apperr.ErrCodeAuthFailed},
+		{
+			name:           "AH-05a should return 400 without calling the service when the id is not a uuid",
+			ctx:            ctxWith(user, cx),
+			params:         map[string]string{"id": "abc"},
+			expectedStatus: 400,
+			expectedCode:   apperr.ErrCodeBadRequest,
+		},
+		{
+			name:            "AH-05b1 should return 404 when the access is denied (anti-enumeration)",
+			ctx:             ctxWith(user, cx),
+			params:          idParams,
+			serviceErr:      ErrUnitAccessDenied,
+			expectedStatus:  404,
+			expectedService: 1,
+		},
+		{
+			name:            "AH-05b2 should return 404 when the grant does not exist",
+			ctx:             ctxWith(user, cx),
+			params:          idParams,
+			serviceErr:      ErrAccessGrantNotFound,
+			expectedStatus:  404,
+			expectedService: 1,
+		},
+		{
+			name:            "AH-05b3 should return 500 when the service fails",
+			ctx:             ctxWith(user, cx),
+			params:          idParams,
+			serviceErr:      errors.New("db down"),
+			expectedStatus:  500,
+			expectedService: 1,
+		},
+		{
+			name:           "AH-05e1 should return 422 without calling the service when the complex is missing",
+			ctx:            ctxWith(user, uuid.Nil),
+			params:         idParams,
+			expectedStatus: 422,
+			expectedCode:   apperr.ErrCodeValidationFailed,
+		},
+		{
+			name:           "AH-05e2 should return 401 without calling the service when the user is missing",
+			ctx:            ctxWith(uuid.Nil, cx),
+			params:         idParams,
+			expectedStatus: 401,
+			expectedCode:   apperr.ErrCodeAuthFailed,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -280,7 +428,7 @@ func TestAH05_GetAccessGrant(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Entrada: igual
 // Debe hacer / esperado: 400; 404/404/500; 200 con mensaje; 422/401
-func TestAH06_CancelAccessGrant(t *testing.T) {
+func TestCancelAccessGrant_AH06(t *testing.T) {
 	user, cx, id := uuid.New(), uuid.New(), uuid.New()
 	idParams := map[string]string{"id": id.String()}
 	testCases := []struct {
@@ -293,13 +441,59 @@ func TestAH06_CancelAccessGrant(t *testing.T) {
 		expectedService int
 		expectedBody    string
 	}{
-		{name: "AH-06a should return 400 without calling the service when the id is not a uuid", ctx: ctxWith(user, cx), params: map[string]string{"id": "x"}, expectedStatus: 400, expectedCode: apperr.ErrCodeBadRequest},
-		{name: "AH-06b1 should return 404 when the access is denied", ctx: ctxWith(user, cx), params: idParams, serviceErr: ErrUnitAccessDenied, expectedStatus: 404, expectedService: 1},
-		{name: "AH-06b2 should return 404 when the grant does not exist", ctx: ctxWith(user, cx), params: idParams, serviceErr: ErrAccessGrantNotFound, expectedStatus: 404, expectedService: 1},
-		{name: "AH-06b3 should return 500 when the service fails", ctx: ctxWith(user, cx), params: idParams, serviceErr: errors.New("db down"), expectedStatus: 500, expectedService: 1},
-		{name: "AH-06d should return 200 with a message when the grant is cancelled", ctx: ctxWith(user, cx), params: idParams, expectedStatus: 200, expectedService: 1, expectedBody: "Access grant cancelled successfully"},
-		{name: "AH-06e1 should return 422 without calling the service when the complex is missing", ctx: ctxWith(user, uuid.Nil), params: idParams, expectedStatus: 422, expectedCode: apperr.ErrCodeValidationFailed},
-		{name: "AH-06e2 should return 401 without calling the service when the user is missing", ctx: ctxWith(uuid.Nil, cx), params: idParams, expectedStatus: 401, expectedCode: apperr.ErrCodeAuthFailed},
+		{
+			name:           "AH-06a should return 400 without calling the service when the id is not a uuid",
+			ctx:            ctxWith(user, cx),
+			params:         map[string]string{"id": "x"},
+			expectedStatus: 400,
+			expectedCode:   apperr.ErrCodeBadRequest,
+		},
+		{
+			name:            "AH-06b1 should return 404 when the access is denied",
+			ctx:             ctxWith(user, cx),
+			params:          idParams,
+			serviceErr:      ErrUnitAccessDenied,
+			expectedStatus:  404,
+			expectedService: 1,
+		},
+		{
+			name:            "AH-06b2 should return 404 when the grant does not exist",
+			ctx:             ctxWith(user, cx),
+			params:          idParams,
+			serviceErr:      ErrAccessGrantNotFound,
+			expectedStatus:  404,
+			expectedService: 1,
+		},
+		{
+			name:            "AH-06b3 should return 500 when the service fails",
+			ctx:             ctxWith(user, cx),
+			params:          idParams,
+			serviceErr:      errors.New("db down"),
+			expectedStatus:  500,
+			expectedService: 1,
+		},
+		{
+			name:            "AH-06d should return 200 with a message when the grant is cancelled",
+			ctx:             ctxWith(user, cx),
+			params:          idParams,
+			expectedStatus:  200,
+			expectedService: 1,
+			expectedBody:    "Access grant cancelled successfully",
+		},
+		{
+			name:           "AH-06e1 should return 422 without calling the service when the complex is missing",
+			ctx:            ctxWith(user, uuid.Nil),
+			params:         idParams,
+			expectedStatus: 422,
+			expectedCode:   apperr.ErrCodeValidationFailed,
+		},
+		{
+			name:           "AH-06e2 should return 401 without calling the service when the user is missing",
+			ctx:            ctxWith(uuid.Nil, cx),
+			params:         idParams,
+			expectedStatus: 401,
+			expectedCode:   apperr.ErrCodeAuthFailed,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -331,7 +525,7 @@ func TestAH06_CancelAccessGrant(t *testing.T) {
 // errores del servicio
 // Debe hacer / esperado: 422; 401; 400; 422 con campos y servicio 0 llamadas; 413; traducción de
 // errores
-func TestAH07_PrecondicionesDeEscritura(t *testing.T) {
+func TestWriteHandlers_AH07(t *testing.T) {
 	user, cx := uuid.New(), uuid.New()
 	writes := map[string]func(h *Handler) http.HandlerFunc{
 		"CreateQRCode":      func(h *Handler) http.HandlerFunc { return h.CreateQRCode },
@@ -350,11 +544,42 @@ func TestAH07_PrecondicionesDeEscritura(t *testing.T) {
 		expectDetails  bool
 	}
 	preconditions := []preconditionCase{
-		{name: "AH-07a should return 422 when the complex is missing", ctx: ctxWith(user, uuid.Nil), body: validQRBody(), expectedStatus: 422, expectedCode: apperr.ErrCodeValidationFailed},
-		{name: "AH-07b should return 401 when the user is missing", ctx: ctxWith(uuid.Nil, cx), body: validQRBody(), expectedStatus: 401, expectedCode: apperr.ErrCodeAuthFailed},
-		{name: "AH-07c should return 400 when the json is malformed", ctx: ctxWith(user, cx), body: `{"unit_id":`, expectedStatus: 400, expectedCode: apperr.ErrCodeBadRequest},
-		{name: "AH-07d should return 422 with the invalid fields when the request is invalid", ctx: ctxWith(user, cx), body: invalid, expectedStatus: 422, expectedCode: apperr.ErrCodeValidationFailed, expectDetails: true},
-		{name: "AH-07e should return 413 when the body exceeds the limit", ctx: ctxWith(user, cx), body: big, expectedStatus: 413, expectedCode: apperr.ErrCodePayloadTooLarge},
+		{
+			name:           "AH-07a should return 422 when the complex is missing",
+			ctx:            ctxWith(user, uuid.Nil),
+			body:           validQRBody(),
+			expectedStatus: 422,
+			expectedCode:   apperr.ErrCodeValidationFailed,
+		},
+		{
+			name:           "AH-07b should return 401 when the user is missing",
+			ctx:            ctxWith(uuid.Nil, cx),
+			body:           validQRBody(),
+			expectedStatus: 401,
+			expectedCode:   apperr.ErrCodeAuthFailed,
+		},
+		{
+			name:           "AH-07c should return 400 when the json is malformed",
+			ctx:            ctxWith(user, cx),
+			body:           `{"unit_id":`,
+			expectedStatus: 400,
+			expectedCode:   apperr.ErrCodeBadRequest,
+		},
+		{
+			name:           "AH-07d should return 422 with the invalid fields when the request is invalid",
+			ctx:            ctxWith(user, cx),
+			body:           invalid,
+			expectedStatus: 422,
+			expectedCode:   apperr.ErrCodeValidationFailed,
+			expectDetails:  true,
+		},
+		{
+			name:           "AH-07e should return 413 when the body exceeds the limit",
+			ctx:            ctxWith(user, cx),
+			body:           big,
+			expectedStatus: 413,
+			expectedCode:   apperr.ErrCodePayloadTooLarge,
+		},
 	}
 
 	for _, pc := range preconditions {
@@ -385,8 +610,18 @@ func TestAH07_PrecondicionesDeEscritura(t *testing.T) {
 		expectedStatus int
 		expectedCode   apperr.ErrorCode
 	}{
-		{name: "AH-07f should return 422 when a read has no complex", ctx: ctxWith(user, uuid.Nil), expectedStatus: 422, expectedCode: apperr.ErrCodeValidationFailed},
-		{name: "AH-07f should return 401 when a read has no user", ctx: ctxWith(uuid.Nil, cx), expectedStatus: 401, expectedCode: apperr.ErrCodeAuthFailed},
+		{
+			name:           "AH-07f should return 422 when a read has no complex",
+			ctx:            ctxWith(user, uuid.Nil),
+			expectedStatus: 422,
+			expectedCode:   apperr.ErrCodeValidationFailed,
+		},
+		{
+			name:           "AH-07f should return 401 when a read has no user",
+			ctx:            ctxWith(uuid.Nil, cx),
+			expectedStatus: 401,
+			expectedCode:   apperr.ErrCodeAuthFailed,
+		},
 	}
 	for _, rc := range readCases {
 		for name, pick := range reads {
@@ -464,7 +699,7 @@ func TestAH07_PrecondicionesDeEscritura(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Entrada: unitId inválido; con/sin status; error
 // Debe hacer / esperado: 400; puntero/nil; 500
-func TestAH08_GetUnitAccessGrants(t *testing.T) {
+func TestGetUnitAccessGrants_AH08(t *testing.T) {
 	unit := uuid.New()
 	testCases := []struct {
 		name            string
@@ -476,10 +711,37 @@ func TestAH08_GetUnitAccessGrants(t *testing.T) {
 		expectedStatusQ *string
 		expectedService int
 	}{
-		{name: "AH-08a should return 400 without calling the service when unitId is invalid", unitParam: "no-uuid", target: "/x", expectedStatus: 400, expectedCode: apperr.ErrCodeBadRequest},
-		{name: "AH-08b should pass a nil status to the service when no status is given", unitParam: unit.String(), target: "/x", expectedStatus: 200, expectedService: 1},
-		{name: "AH-08b should pass a status pointer to the service when status is given", unitParam: unit.String(), target: "/x?status=ACTIVE", expectedStatus: 200, expectedStatusQ: strp("ACTIVE"), expectedService: 1},
-		{name: "AH-08c should return 500 when the service fails", unitParam: unit.String(), target: "/x", serviceErr: errors.New("db"), expectedStatus: 500, expectedCode: apperr.ErrCodeInternalError, expectedService: 1},
+		{
+			name:           "AH-08a should return 400 without calling the service when unitId is invalid",
+			unitParam:      "no-uuid",
+			target:         "/x",
+			expectedStatus: 400,
+			expectedCode:   apperr.ErrCodeBadRequest,
+		},
+		{
+			name:            "AH-08b should pass a nil status to the service when no status is given",
+			unitParam:       unit.String(),
+			target:          "/x",
+			expectedStatus:  200,
+			expectedService: 1,
+		},
+		{
+			name:            "AH-08b should pass a status pointer to the service when status is given",
+			unitParam:       unit.String(),
+			target:          "/x?status=ACTIVE",
+			expectedStatus:  200,
+			expectedStatusQ: testutil.Ptr("ACTIVE"),
+			expectedService: 1,
+		},
+		{
+			name:            "AH-08c should return 500 when the service fails",
+			unitParam:       unit.String(),
+			target:          "/x",
+			serviceErr:      errors.New("db"),
+			expectedStatus:  500,
+			expectedCode:    apperr.ErrCodeInternalError,
+			expectedService: 1,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -511,7 +773,7 @@ func TestAH08_GetUnitAccessGrants(t *testing.T) {
 // Entrada: las 4 creaciones, validate, listados, summary, qr-system
 // Debe hacer / esperado: 201 / 200 con el cuerpo del stub; validate de negocio denegado = 200;
 // listados con error = 500
-func TestAH09_CasosFelices(t *testing.T) {
+func TestHandler_AH09(t *testing.T) {
 	user, cx := uuid.New(), uuid.New()
 	ctx := ctxWith(user, cx)
 	id := uuid.New()

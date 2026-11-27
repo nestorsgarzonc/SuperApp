@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRS256TokensAndJWKS(t *testing.T) {
+func TestTokens_Verify(t *testing.T) {
 	testCases := []struct {
 		name            string
 		verifyWithOther bool
@@ -56,12 +56,15 @@ func TestRS256TokensAndJWKS(t *testing.T) {
 	}
 }
 
-func TestExpiredTokenRejected(t *testing.T) {
+func TestTokens_Expiry(t *testing.T) {
 	testCases := []struct {
 		name string
 		ttl  time.Duration
 	}{
-		{name: "should reject the token when its TTL is already in the past", ttl: -time.Minute},
+		{
+			name: "should reject the token when its TTL is already in the past",
+			ttl:  -time.Minute,
+		},
 	}
 
 	for _, tc := range testCases {

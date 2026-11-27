@@ -12,7 +12,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,12 +26,13 @@ import (
 	"superapp/api-gateway/internal/config"
 	"superapp/api-gateway/internal/membership"
 	"superapp/api-gateway/internal/ratelimit"
+	"superapp/api-gateway/internal/testutil"
 )
 
 // requestHeaders builds the headers of a case once the test environment exists.
 type requestHeaders func(e *env) map[string]string
 
-func TestForwardedIdentityHeaders(t *testing.T) {
+func TestGateway_IdentityHeaders(t *testing.T) {
 	testCases := []struct {
 		name            string
 		expectedHeaders map[string]string
@@ -76,7 +76,7 @@ func TestForwardedIdentityHeaders(t *testing.T) {
 	}
 }
 
-func TestComplexRoleResolution(t *testing.T) {
+func TestGateway_ComplexRole(t *testing.T) {
 	testCases := []struct {
 		name             string
 		extraHeaders     []string
@@ -115,7 +115,7 @@ func TestComplexRoleResolution(t *testing.T) {
 	}
 }
 
-func TestComplexValidation(t *testing.T) {
+func TestGateway_ComplexValidation(t *testing.T) {
 	testCases := []struct {
 		name           string
 		complexID      string
@@ -151,7 +151,7 @@ func TestComplexValidation(t *testing.T) {
 	}
 }
 
-func TestBadTokens(t *testing.T) {
+func TestGateway_Tokens(t *testing.T) {
 	testCases := []struct {
 		name    string
 		headers requestHeaders
@@ -205,20 +205,47 @@ func TestBadTokens(t *testing.T) {
 	}
 }
 
-func TestInternalAndTraversalPathsAreNotRouted(t *testing.T) {
+func TestGateway_Routing(t *testing.T) {
 	testCases := []struct {
 		name string
 		path string
 	}{
-		{name: "should return 404 when requesting /api/v1/internal", path: "/api/v1/internal/users"},
-		{name: "should return 404 when requesting the internal membership endpoint", path: "/internal/users/" + resident + "/complexes/" + complexOne + "/role"},
-		{name: "should return 404 when internal is behind the notifications prefix", path: "/api/v1/notifications/internal/notifications"},
-		{name: "should return 404 when internal is percent-encoded", path: "/api/v1/notifications/%69nternal/notifications"},
-		{name: "should return 404 when dot-segments are percent-encoded", path: "/api/v1/notifications/x/%2e%2e/internal/notifications"},
-		{name: "should return 404 when slashes are percent-encoded", path: "/api/v1/notifications/x%2f..%2finternal/notifications"},
-		{name: "should return 404 when the route is unknown", path: "/api/v1/unknown"},
-		{name: "should return 404 when the prefix only partially matches a route", path: "/api/v1/accessories"},
-		{name: "should return 404 when requesting the JWKS through the gateway", path: "/.well-known/jwks.json"},
+		{
+			name: "should return 404 when requesting /api/v1/internal",
+			path: "/api/v1/internal/users",
+		},
+		{
+			name: "should return 404 when requesting the internal membership endpoint",
+			path: "/internal/users/" + resident + "/complexes/" + complexOne + "/role",
+		},
+		{
+			name: "should return 404 when internal is behind the notifications prefix",
+			path: "/api/v1/notifications/internal/notifications",
+		},
+		{
+			name: "should return 404 when internal is percent-encoded",
+			path: "/api/v1/notifications/%69nternal/notifications",
+		},
+		{
+			name: "should return 404 when dot-segments are percent-encoded",
+			path: "/api/v1/notifications/x/%2e%2e/internal/notifications",
+		},
+		{
+			name: "should return 404 when slashes are percent-encoded",
+			path: "/api/v1/notifications/x%2f..%2finternal/notifications",
+		},
+		{
+			name: "should return 404 when the route is unknown",
+			path: "/api/v1/unknown",
+		},
+		{
+			name: "should return 404 when the prefix only partially matches a route",
+			path: "/api/v1/accessories",
+		},
+		{
+			name: "should return 404 when requesting the JWKS through the gateway",
+			path: "/.well-known/jwks.json",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -236,7 +263,7 @@ func TestInternalAndTraversalPathsAreNotRouted(t *testing.T) {
 	}
 }
 
-func TestMembershipOutage(t *testing.T) {
+func TestGateway_MembershipOutage(t *testing.T) {
 	testCases := []struct {
 		name           string
 		expectedStatus int
@@ -265,14 +292,22 @@ func TestMembershipOutage(t *testing.T) {
 	}
 }
 
-func TestUserRateLimit(t *testing.T) {
+func TestGateway_UserRateLimit(t *testing.T) {
 	testCases := []struct {
 		name            string
 		limit           int
 		expectedAllowed int
 	}{
-		{name: "should return 429 with Retry-After when the per-user limit is 3 and a 4th request arrives", limit: 3, expectedAllowed: 3},
-		{name: "should return 429 with Retry-After when the per-user limit is 1 and a 2nd request arrives", limit: 1, expectedAllowed: 1},
+		{
+			name:            "should return 429 with Retry-After when the per-user limit is 3 and a 4th request arrives",
+			limit:           3,
+			expectedAllowed: 3,
+		},
+		{
+			name:            "should return 429 with Retry-After when the per-user limit is 1 and a 2nd request arrives",
+			limit:           1,
+			expectedAllowed: 1,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -293,7 +328,7 @@ func TestUserRateLimit(t *testing.T) {
 	}
 }
 
-func TestPublicAuthRoutes(t *testing.T) {
+func TestGateway_PublicRoutes(t *testing.T) {
 	testCases := []struct {
 		name  string
 		run   func(t *testing.T, e *env)
@@ -347,11 +382,13 @@ func TestPublicAuthRoutes(t *testing.T) {
 	}
 }
 
-func TestAuthReceivesSignedTenant(t *testing.T) {
+func TestGateway_TenantSigning(t *testing.T) {
 	testCases := []struct {
 		name string
 	}{
-		{name: "should sign the validated complex as tenant context when client sends a different X-Tenant-ID"},
+		{
+			name: "should sign the validated complex as tenant context when client sends a different X-Tenant-ID",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -372,7 +409,7 @@ func TestAuthReceivesSignedTenant(t *testing.T) {
 	}
 }
 
-func TestNotificacionesPrefixIsStripped(t *testing.T) {
+func TestGateway_NotificacionesProxy(t *testing.T) {
 	testCases := []struct {
 		name           string
 		expectedPath   string
@@ -403,7 +440,7 @@ func TestNotificacionesPrefixIsStripped(t *testing.T) {
 	}
 }
 
-func TestBodyLimit(t *testing.T) {
+func TestGateway_BodyLimit(t *testing.T) {
 	testCases := []struct {
 		name           string
 		body           string
@@ -437,7 +474,7 @@ func TestBodyLimit(t *testing.T) {
 	}
 }
 
-func TestDevTokens(t *testing.T) {
+func TestGateway_DevTokens(t *testing.T) {
 	disableDev := func(c *config.Config) { c.DevHS256Secret, c.ExposeDevRoutes = "", false }
 	testCases := []struct {
 		name           string
@@ -500,7 +537,7 @@ func TestDevTokens(t *testing.T) {
 	}
 }
 
-func TestCORS(t *testing.T) {
+func TestGateway_CORS(t *testing.T) {
 	testCases := []struct {
 		name                 string
 		method               string
@@ -554,7 +591,7 @@ func TestCORS(t *testing.T) {
 	}
 }
 
-func TestUpstreamDown(t *testing.T) {
+func TestGateway_UpstreamDown(t *testing.T) {
 	testCases := []struct {
 		name           string
 		expectedStatus int
@@ -580,7 +617,7 @@ func TestUpstreamDown(t *testing.T) {
 	}
 }
 
-func TestRequestIDPropagation(t *testing.T) {
+func TestGateway_RequestID(t *testing.T) {
 	testCases := []struct {
 		name             string
 		path             string
@@ -631,7 +668,7 @@ func TestRequestIDPropagation(t *testing.T) {
 	}
 }
 
-func TestSessionRevocation(t *testing.T) {
+func TestGateway_SessionRevocation(t *testing.T) {
 	testCases := []struct {
 		name           string
 		sid            string
@@ -786,9 +823,9 @@ func setup(t *testing.T, mutate ...func(*config.Config)) *env {
 
 	cfg := config.Config{
 		Env:                "development",
-		Auth:               config.Upstream{URL: mustURL(e.auth.URL)},
-		ControlDeAccesos:   config.Upstream{URL: mustURL(e.ca.URL), Secret: caSecret},
-		Notificaciones:     config.Upstream{URL: mustURL(e.notif.URL), Secret: notifSecret},
+		Auth:               config.Upstream{URL: testutil.MustParseURL(e.auth.URL)},
+		ControlDeAccesos:   config.Upstream{URL: testutil.MustParseURL(e.ca.URL), Secret: caSecret},
+		Notificaciones:     config.Upstream{URL: testutil.MustParseURL(e.notif.URL), Secret: notifSecret},
 		AuthJWKSURL:        jwks.URL,
 		AuthIssuer:         issuer,
 		AuthAudience:       audience,
@@ -809,19 +846,11 @@ func setup(t *testing.T, mutate ...func(*config.Config)) *env {
 	verifier := authn.NewVerifier(authn.Config{JWKSURL: cfg.AuthJWKSURL, Issuer: issuer, Audience: audience, DevHS256Secret: cfg.DevHS256Secret})
 	// The real resolver, pointed at the fake internal endpoint. The cache is
 	// disabled (1ns TTL) so "control-de-accesos down" is observable at once.
-	roles := membership.NewResolver(mustURL(internal.URL), "internal", time.Nanosecond, nil)
+	roles := membership.NewResolver(testutil.MustParseURL(internal.URL), "internal", time.Nanosecond, nil)
 	e.gw = New(cfg, verifier, roles, e.revoke, ratelimit.NewMemory(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e.srv = httptest.NewServer(e.gw)
 	t.Cleanup(e.srv.Close)
 	return e
-}
-
-func mustURL(raw string) *url.URL {
-	u, err := url.Parse(raw)
-	if err != nil {
-		panic(err)
-	}
-	return u
 }
 
 func (e *env) token(sub string, exp time.Time) string { return e.tokenWithSID(sub, "s1", exp) }

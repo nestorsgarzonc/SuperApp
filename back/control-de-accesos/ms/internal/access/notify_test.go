@@ -18,7 +18,7 @@ import (
 // Técnica: Partición en clases de equivalencia.
 // Entrada: —
 // Debe hacer / esperado: solo el vecino
-func TestGSE4_NotifyAddressesTheUnitResidentsExceptTheActor(t *testing.T) {
+func TestNotify_GSE4(t *testing.T) {
 	complexID, unitID := uuid.New(), uuid.New()
 	actor, neighbour := uuid.New(), uuid.New()
 	testCases := []struct {
@@ -56,7 +56,7 @@ func TestGSE4_NotifyAddressesTheUnitResidentsExceptTheActor(t *testing.T) {
 // Técnica: Partición en clases de equivalencia.
 // Entrada: —
 // Debe hacer / esperado: categoría VISITOR, 2 destinatarios
-func TestGSE5_NotifyValidatedUsesTheVisitorCategoryForEveryResident(t *testing.T) {
+func TestNotify_GSE5(t *testing.T) {
 	complexID := uuid.New()
 	a, b := uuid.New(), uuid.New()
 	testCases := []struct {
@@ -91,7 +91,7 @@ func TestGSE5_NotifyValidatedUsesTheVisitorCategoryForEveryResident(t *testing.T
 // Técnica: Partición en clases de equivalencia.
 // Entrada: —
 // Debe hacer / esperado: no se envía
-func TestGSE6_NotifySkipsWhenThereIsNobodyToTell(t *testing.T) {
+func TestNotify_GSE6(t *testing.T) {
 	complexID := uuid.New()
 	actor := uuid.New()
 	testCases := []struct {

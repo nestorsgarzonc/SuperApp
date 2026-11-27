@@ -6,8 +6,6 @@ package access
 
 import (
 	"context"
-	"io"
-	"log/slog"
 	"sort"
 	"sync"
 	"testing"
@@ -19,10 +17,8 @@ import (
 	"controldeaccesos/internal/notifier"
 	authmw "controldeaccesos/internal/platform/middleware"
 	"controldeaccesos/internal/qrsystem"
+	"controldeaccesos/internal/testutil"
 )
-
-// discardLogger es un DUMMY: llena la firma de NewService; nunca se verifica.
-func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 // ctxWith arma el contexto que deja el middleware de autenticacion. uuid.Nil
 // significa "no poner esa clave" (usuario o complejo ausente).
@@ -480,7 +476,7 @@ func (w *world) build() {
 		unitChecker: w.mem,
 		qr:          w.qr,
 		auditor:     w.aud,
-		logger:      discardLogger(),
+		logger:      testutil.DiscardLogger(),
 	}
 	if w.notif != nil {
 		w.svc.notifier = *w.notif
@@ -514,5 +510,3 @@ func (w *world) grant(mod func(*AccessGrant)) AccessGrant {
 	w.repo.put(g)
 	return g
 }
-
-func strp(s string) *string { return &s }
