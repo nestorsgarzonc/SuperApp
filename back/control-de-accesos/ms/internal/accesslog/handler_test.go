@@ -16,6 +16,7 @@ import (
 
 	"controldeaccesos/internal/audit"
 	"controldeaccesos/internal/platform/middleware"
+	"controldeaccesos/internal/testdoubles/spy"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -60,8 +61,8 @@ func TestCreate_AL05a(t *testing.T) {
 
 			require.Equal(t, tc.expectedStatus, rec.Code, rec.Body.String())
 			assert.True(t, decode(t, rec).Success)
-			require.Len(t, f.aud.entries, 1)
-			e := f.aud.entries[0]
+			require.Len(t, f.aud.All(), 1)
+			e := f.aud.All()[0]
 			assert.Equal(t, tc.expectedAction, e.Action)
 			assert.Equal(t, audit.ResultAllowed, e.Result)
 			assert.Equal(t, "access_log", e.ResourceType)
@@ -105,9 +106,9 @@ func TestCreate_AL05b(t *testing.T) {
 			rec := f.do(t, f.ctx(), f.h.Create, http.MethodPost, "/x", createBody(uuid.New(), tc.movement, tc.result))
 
 			require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-			require.Len(t, f.aud.entries, 1)
-			assert.Equal(t, tc.expectedResult, f.aud.entries[0].Result)
-			assert.Equal(t, tc.expectedAction, f.aud.entries[0].Action)
+			require.Len(t, f.aud.All(), 1)
+			assert.Equal(t, tc.expectedResult, f.aud.All()[0].Result)
+			assert.Equal(t, tc.expectedAction, f.aud.All()[0].Action)
 		})
 	}
 }
@@ -141,7 +142,7 @@ func TestCreate_AL05c(t *testing.T) {
 			var got AccessLog
 			require.NoError(t, json.Unmarshal(decode(t, rec).Data, &got))
 			assert.Equal(t, orig.ID, got.ID, "debe devolver el registro original")
-			assert.Len(t, f.aud.entries, tc.expectedAudits, "un reintento idempotente no debe auditar")
+			assert.Len(t, f.aud.All(), tc.expectedAudits, "un reintento idempotente no debe auditar")
 		})
 	}
 }
@@ -240,7 +241,7 @@ func TestCreate_AL05e(t *testing.T) {
 
 			assert.Equal(t, tc.expectedStatus, rec.Code, rec.Body.String())
 			assert.Zero(t, f.repo.createCalls, "no debia llamarse al repo")
-			assert.Empty(t, f.aud.entries, "no debia auditar")
+			assert.Empty(t, f.aud.All(), "no debia auditar")
 		})
 	}
 }
@@ -250,7 +251,7 @@ func TestCreate_AL05e(t *testing.T) {
 func TestCreate_AL05fg(t *testing.T) {
 	testCases := []struct {
 		name             string
-		setup            func(f *fixture, spy *logSpy)
+		setup            func(f *fixture, logs *logSpy)
 		expectedStatus   int
 		expectedLogCount int
 		expectedLogMsg   string
@@ -262,9 +263,9 @@ func TestCreate_AL05fg(t *testing.T) {
 		},
 		{
 			name: "AL-05g should return 201 and log the failure when the audit write fails",
-			setup: func(f *fixture, spy *logSpy) {
-				f.aud.err = errors.New("db caida")
-				f.h.logger = slog.New(spy)
+			setup: func(f *fixture, logs *logSpy) {
+				f.aud.Err = errors.New("db caida")
+				f.h.logger = slog.New(logs)
 			},
 			expectedStatus:   http.StatusCreated,
 			expectedLogCount: 1,
@@ -275,16 +276,16 @@ func TestCreate_AL05fg(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture()
-			spy := &logSpy{}
-			tc.setup(f, spy)
+			logs := &logSpy{}
+			tc.setup(f, logs)
 			f.repo.createLog, f.repo.createCreated = sampleLog(MovementEntry, ResultAuthorized), true
 
 			rec := f.do(t, f.ctx(), f.h.Create, http.MethodPost, "/x", createBody(uuid.New(), MovementEntry, ResultAuthorized))
 
 			assert.Equal(t, tc.expectedStatus, rec.Code)
-			require.Len(t, spy.msgs, tc.expectedLogCount)
+			require.Len(t, logs.msgs, tc.expectedLogCount)
 			if tc.expectedLogMsg != "" {
-				assert.Equal(t, tc.expectedLogMsg, spy.msgs[0])
+				assert.Equal(t, tc.expectedLogMsg, logs.msgs[0])
 			}
 		})
 	}
@@ -322,7 +323,7 @@ func TestCreate_AL06(t *testing.T) {
 				assert.NotContains(t, rec.Body.String(), absent)
 			}
 			assert.Equal(t, tc.expectedMessage, decode(t, rec).Error.Message)
-			assert.Empty(t, f.aud.entries, "no debe auditar si el repo falla")
+			assert.Empty(t, f.aud.All(), "no debe auditar si el repo falla")
 		})
 	}
 }
@@ -574,7 +575,7 @@ type stubLogRepo struct {
 	presenceOut   []*Presence
 	presenceErr   error
 
-	// capturas (spy)
+	// capturas (logs)
 	createCalls   int
 	gotComplexID  uuid.UUID
 	gotRegistered uuid.UUID
@@ -620,18 +621,6 @@ func (s *stubLogRepo) Presence(_ context.Context, complexID uuid.UUID) ([]*Prese
 	return s.presenceOut, s.presenceErr
 }
 
-// spyAuditor es un SPY de Auditor: registra cada entrada escrita y puede devolver
-// un error fijo (para probar que la auditoria es "best effort").
-type spyAuditor struct {
-	entries []audit.Entry
-	err     error
-}
-
-func (a *spyAuditor) Write(_ context.Context, e audit.Entry) error {
-	a.entries = append(a.entries, e)
-	return a.err
-}
-
 // logSpy es un slog.Handler SPY que captura los mensajes registrados.
 type logSpy struct{ msgs []string }
 
@@ -649,14 +638,14 @@ func dummyLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard
 type fixture struct {
 	h         *Handler
 	repo      *stubLogRepo
-	aud       *spyAuditor
+	aud       *spy.Auditor
 	complexID uuid.UUID
 	userID    uuid.UUID
 }
 
 func newFixture() *fixture {
 	repo := &stubLogRepo{}
-	aud := &spyAuditor{}
+	aud := &spy.Auditor{}
 	h := NewHandler(repo, aud, dummyLogger())
 	h.now = func() time.Time { return t0 }
 	return &fixture{h: h, repo: repo, aud: aud, complexID: uuid.New(), userID: uuid.New()}

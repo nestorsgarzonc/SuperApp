@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,9 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"superapp/auth/internal/core/domain"
-	"superapp/auth/internal/core/usecases/auth/login"
 	shared "superapp/auth/internal/presentation/shared"
+	"superapp/auth/internal/testdoubles/stub"
 )
 
 func TestAPI_Login(t *testing.T) {
@@ -33,7 +31,7 @@ func TestAPI_Login(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			api := New(shared.Services{Login: loginFailureUseCase{}}, nil)
+			api := New(shared.Services{Login: stub.LoginFailure{}}, nil)
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(tc.body))
 			w := httptest.NewRecorder()
 
@@ -44,10 +42,4 @@ func TestAPI_Login(t *testing.T) {
 			assert.Contains(t, w.Body.String(), tc.expectedContains)
 		})
 	}
-}
-
-type loginFailureUseCase struct{}
-
-func (loginFailureUseCase) Execute(context.Context, login.Requester) (login.Presenter, error) {
-	return login.Presenter{}, domain.ErrInvalidCredentials
 }

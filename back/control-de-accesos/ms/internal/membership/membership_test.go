@@ -1,7 +1,6 @@
 package membership
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,6 +8,7 @@ import (
 	"testing"
 
 	"controldeaccesos/internal/directory"
+	"controldeaccesos/internal/testdoubles/stub"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -24,7 +24,7 @@ func TestMeMemberships_ME01(t *testing.T) {
 	unitName := "A-101"
 	testCases := []struct {
 		name                string
-		dir                 fakeDir
+		dir                 stub.MembershipDirectory
 		expectedStatus      int
 		expectedName        string
 		expectedMemberships int
@@ -32,7 +32,7 @@ func TestMeMemberships_ME01(t *testing.T) {
 	}{
 		{
 			name: "should return 200 with the caller memberships when the user is authenticated",
-			dir: fakeDir{memberships: []directory.Membership{
+			dir: stub.MembershipDirectory{Memberships: []directory.Membership{
 				{ComplexID: cx, ComplexName: "Parques", Role: "RESIDENT", UnitName: &unitName},
 			}},
 			expectedStatus:      http.StatusOK,
@@ -96,7 +96,7 @@ func TestMeMemberships_ME02_ME03(t *testing.T) {
 			t.Setenv("ENV", tc.env)
 			rec := httptest.NewRecorder()
 
-			router(fakeDir{}, "").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/me/memberships", nil))
+			router(stub.MembershipDirectory{}, "").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/me/memberships", nil))
 
 			assert.Equal(t, tc.expectedStatus, rec.Code)
 		})
@@ -113,49 +113,49 @@ func TestInternalRole_ME04(t *testing.T) {
 	testCases := []struct {
 		name           string
 		secret         string
-		dir            fakeDir
+		dir            stub.MembershipDirectory
 		path           string
 		expectedStatus int
 	}{
 		{
 			name:           "should return 200 when the user is a member and the secret is correct",
 			secret:         "s3cret",
-			dir:            fakeDir{role: "GUARD", found: true},
+			dir:            stub.MembershipDirectory{Role: "GUARD", Found: true},
 			path:           path,
 			expectedStatus: http.StatusOK,
 		},
 		{
 			name:           "should return 404 when the user is not a member",
 			secret:         "s3cret",
-			dir:            fakeDir{},
+			dir:            stub.MembershipDirectory{},
 			path:           path,
 			expectedStatus: http.StatusNotFound,
 		},
 		{
 			name:           "should return 401 when the secret is wrong",
 			secret:         "bad",
-			dir:            fakeDir{role: "GUARD", found: true},
+			dir:            stub.MembershipDirectory{Role: "GUARD", Found: true},
 			path:           path,
 			expectedStatus: http.StatusUnauthorized,
 		},
 		{
 			name:           "should return 401 when the secret header is missing",
 			secret:         "",
-			dir:            fakeDir{role: "GUARD", found: true},
+			dir:            stub.MembershipDirectory{Role: "GUARD", Found: true},
 			path:           path,
 			expectedStatus: http.StatusUnauthorized,
 		},
 		{
 			name:           "should return 422 when the user id is not a uuid",
 			secret:         "s3cret",
-			dir:            fakeDir{},
+			dir:            stub.MembershipDirectory{},
 			path:           "/internal/users/x/complexes/" + cx.String() + "/role",
 			expectedStatus: http.StatusUnprocessableEntity,
 		},
 		{
 			name:           "should return 500 when the directory lookup fails",
 			secret:         "s3cret",
-			dir:            fakeDir{err: errors.New("db down")},
+			dir:            stub.MembershipDirectory{Err: errors.New("db down")},
 			path:           path,
 			expectedStatus: http.StatusInternalServerError,
 		},
@@ -201,27 +201,12 @@ func TestInternalRoutes_ME05(t *testing.T) {
 			req.Header.Set(HeaderInternalSecret, "")
 			rec := httptest.NewRecorder()
 
-			router(fakeDir{role: "ADMIN", found: true}, tc.configured).ServeHTTP(rec, req)
+			router(stub.MembershipDirectory{Role: "ADMIN", Found: true}, tc.configured).ServeHTTP(rec, req)
 
 			assert.Equal(t, tc.expectedStatus, rec.Code, "must fail closed")
 		})
 	}
 }
-
-type fakeDir struct {
-	memberships []directory.Membership
-	role        string
-	found       bool
-	err         error
-}
-
-func (f fakeDir) ListMemberships(context.Context, uuid.UUID) ([]directory.Membership, error) {
-	return f.memberships, f.err
-}
-func (f fakeDir) GetUserComplexRole(context.Context, uuid.UUID, uuid.UUID) (string, bool, error) {
-	return f.role, f.found, f.err
-}
-func (f fakeDir) GetUserDisplayName(context.Context, uuid.UUID) (string, error) { return "Ana", nil }
 
 func router(dir Directory, internalSecret string) http.Handler {
 	r := chi.NewRouter()

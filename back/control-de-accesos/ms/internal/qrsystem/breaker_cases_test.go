@@ -17,7 +17,7 @@ import (
 // Caso CB-16a-d · Reset desde OPEN / CLOSED con fallos / con probe en vuelo / vía
 // System.ResetBreaker
 // Técnica: Transición de estados.
-// Debe hacer / esperado: CLOSED, failures=0, transición OPEN>CLOSED (spy), sin transición
+// Debe hacer / esperado: CLOSED, failures=0, transición OPEN>CLOSED (logs), sin transición
 // CLOSED>CLOSED, probe liberado, aviso en logger
 // de onChange registra OPEN>CLOSED; Reset en CLOSED no emite transición; ResetBreaker de System delega.
 func TestBreakerReset_CB16(t *testing.T) {
@@ -81,14 +81,14 @@ func TestBreakerReset_CB16(t *testing.T) {
 		{
 			name: "CB-16d should log both transitions when System.ResetBreaker resets an open circuit",
 			run: func(t *testing.T) {
-				spy := &logSpy{}
-				sys := New(stubClient{issueErr: errBoom}, Config{Failures: 1, OpenFor: time.Minute, CallTimeout: time.Second}, slog.New(spy))
+				logs := &logSpy{}
+				sys := New(stubClient{issueErr: errBoom}, Config{Failures: 1, OpenFor: time.Minute, CallTimeout: time.Second}, slog.New(logs))
 				_, _ = sys.Issue(context.Background())
 
 				sys.ResetBreaker()
 
 				assert.Equal(t, "CLOSED", sys.Availability().State)
-				assert.Len(t, spy.msgs(), 2, "esperaba avisos CLOSED>OPEN y OPEN>CLOSED")
+				assert.Len(t, logs.msgs(), 2, "esperaba avisos CLOSED>OPEN y OPEN>CLOSED")
 			},
 		},
 	}

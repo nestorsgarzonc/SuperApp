@@ -3,9 +3,10 @@ package postgres
 import (
 	"errors"
 
+	"superapp/auth/internal/core/domain"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
-	"superapp/auth/internal/core/domain"
 )
 
 func newUUID() (string, error) {

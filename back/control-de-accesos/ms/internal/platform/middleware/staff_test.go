@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"controldeaccesos/internal/testdoubles/fake"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,7 @@ import (
 // Debe hacer / esperado: —
 func TestRequireStaffMiddleware_MWE5(t *testing.T) {
 	user, complex1, complex2 := uuid.New(), uuid.New(), uuid.New()
-	checker := fakeStaff{staff: map[string]bool{
+	checker := fake.Staff{Members: map[string]bool{
 		user.String() + "|" + complex1.String() + "|GUARD": true,
 	}}
 
@@ -25,7 +26,7 @@ func TestRequireStaffMiddleware_MWE5(t *testing.T) {
 		name           string
 		role           string
 		complex        uuid.UUID
-		checker        fakeStaff
+		checker        fake.Staff
 		expectedStatus int
 	}{
 		{
@@ -67,7 +68,7 @@ func TestRequireStaffMiddleware_MWE5(t *testing.T) {
 			name:           "should fail closed with 500 when the staff lookup fails",
 			role:           "GUARD",
 			complex:        complex1,
-			checker:        fakeStaff{err: errors.New("db down")},
+			checker:        fake.Staff{Err: errors.New("db down")},
 			expectedStatus: http.StatusInternalServerError,
 		},
 	}
@@ -111,7 +112,7 @@ func TestRequireStaffMiddleware_MWE6(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
-			h := RequireStaffMiddleware(fakeStaff{}, "GUARD")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			h := RequireStaffMiddleware(fake.Staff{}, "GUARD")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				called = true
 			}))
 			ctx := context.WithValue(context.Background(), UserIDKey, uuid.NewString())
@@ -160,14 +161,4 @@ func TestRespondWithError_MWE7(t *testing.T) {
 			}
 		})
 	}
-}
-
-type fakeStaff struct {
-	// key: userID|complexID|role
-	staff map[string]bool
-	err   error
-}
-
-func (f fakeStaff) IsStaffOfComplex(_ context.Context, u, c uuid.UUID, role string) (bool, error) {
-	return f.staff[u.String()+"|"+c.String()+"|"+role], f.err
 }

@@ -11,8 +11,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"superapp/auth/internal/core/ports/security"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 type claims struct {

@@ -1,7 +1,7 @@
 package access
 
 // C1 — service.ValidateAccess. Dobles: memRepo (fake), noCallsRepo (mock
-// estricto), stubQR, stubDirectory, spyAuditor, chanNotifier. El reloj es el
+// estricto), stub.QR, stub.Directory, spy.Auditor, chanNotifier. El reloj es el
 // real: las ventanas usan fechas relativas (margen de +-1 h respecto de now),
 // por lo que los limites exactos (VA-13 b/c, VA-14) quedan sin probar (sin R1).
 
@@ -19,6 +19,7 @@ import (
 	"controldeaccesos/internal/audit"
 	"controldeaccesos/internal/notifier"
 	"controldeaccesos/internal/qrsystem"
+	"controldeaccesos/internal/testdoubles/spy"
 	"controldeaccesos/internal/testutil"
 )
 
@@ -47,7 +48,7 @@ func TestVA01_ContextoSinComplejoEsComplexIDRequired(t *testing.T) {
 
 			assert.ErrorIs(t, err, tc.expectedErr)
 			assert.Nil(t, resp)
-			e := w.aud.only(t)
+			e := w.aud.Only(t)
 			assert.Equal(t, audit.ResultDenied, e.Result)
 			assert.Nil(t, e.ComplexID)
 			assert.Equal(t, ActionValidateGrant, e.Action)
@@ -89,7 +90,7 @@ func TestVA02_MetodoNoSoportado(t *testing.T) {
 
 			assert.ErrorIs(t, err, ErrUnsupportedMethod)
 			assert.Nil(t, resp)
-			e := w.aud.only(t)
+			e := w.aud.Only(t)
 			assert.Equal(t, audit.ResultDenied, e.Result)
 			require.NotNil(t, e.ComplexID)
 			assert.Equal(t, w.complexID, *e.ComplexID)
@@ -126,9 +127,9 @@ func TestVA03_QRSinCodigo(t *testing.T) {
 
 			assert.ErrorIs(t, err, ErrQRCodeRequired)
 			assert.Nil(t, resp)
-			_, scanned := w.qr.counts()
+			_, scanned := w.qr.Counts()
 			assert.Zero(t, scanned, "el lector QR no debe consultarse sin codigo")
-			assert.Equal(t, audit.ResultDenied, w.aud.only(t).Result)
+			assert.Equal(t, audit.ResultDenied, w.aud.Only(t).Result)
 		})
 	}
 }
@@ -154,13 +155,13 @@ func TestVA04_LectorQRCaido(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
 			w.svc.repo = noCallsRepo{t}
-			w.qr.scanErr = tc.scanErr
+			w.qr.ScanErr = tc.scanErr
 
 			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq("x"))
 
 			assert.ErrorIs(t, err, qrsystem.ErrUnavailable)
 			assert.Nil(t, resp)
-			e := w.aud.only(t)
+			e := w.aud.Only(t)
 			assert.Equal(t, audit.ResultDenied, e.Result)
 			assert.Equal(t, tc.expectedReason, e.Reason)
 		})
@@ -192,7 +193,7 @@ func TestVA05_QRInexistenteEsNotFound(t *testing.T) {
 
 			assertDenied(t, resp, err, tc.expectedReason)
 			assert.Nil(t, resp.AccessGrant, "no debe devolver ningun pase")
-			e := w.aud.only(t)
+			e := w.aud.Only(t)
 			assert.Equal(t, audit.ResultDenied, e.Result)
 			assert.Equal(t, ErrAccessGrantNotFound.Error(), e.Reason)
 		})
@@ -230,7 +231,7 @@ func TestVA06_QRDeOtroConjuntoEsNotFound(t *testing.T) {
 			assert.Equal(t, unknown, other, "la respuesta debe ser indistinguible")
 			assert.Zero(t, w.repo.count("TryMarkGrantUsed"))
 			assert.Equal(t, StatusActive, w.repo.snapshot(g.ID).Status, "un pase ajeno no debe consumirse")
-			es := w.aud.all()
+			es := w.aud.All()
 			require.Len(t, es, tc.expectedAudits)
 			assert.Equal(t, tc.expectedReason, es[0].Reason, "la auditoria debe guardar la razon real")
 			assert.Equal(t, audit.ResultDenied, es[0].Result)
@@ -298,7 +299,7 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.dir.members = []uuid.UUID{member}
+			w.dir.Members = []uuid.UUID{member}
 			n := w.withNotifier()
 			if !tc.withQR {
 				w.svc.qr = nil
@@ -324,7 +325,7 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 			assert.Equal(t, StatusUsed, s.Status)
 			require.NotNil(t, s.UsedBy)
 			assert.Equal(t, w.userID, *s.UsedBy)
-			e := w.aud.only(t)
+			e := w.aud.Only(t)
 			assert.Equal(t, audit.ResultAllowed, e.Result)
 			require.NotNil(t, e.ResourceID)
 			assert.Equal(t, g.ID, *e.ResourceID)
@@ -405,7 +406,7 @@ func TestVA09_PaseUsadoEsAlreadyUsed(t *testing.T) {
 
 			assertDenied(t, resp, err, ReasonAlreadyUsed)
 			assert.Zero(t, w.repo.count("TryMarkGrantUsed"))
-			e := w.aud.only(t)
+			e := w.aud.Only(t)
 			assert.Equal(t, "status USED", e.Reason)
 			assert.Equal(t, audit.ResultDenied, e.Result)
 		})
@@ -480,7 +481,7 @@ func TestVA13_AntesDeValidFromEsNotYetValid(t *testing.T) {
 			assert.True(t, resp.ValidUntil.Equal(until))
 			assert.Zero(t, w.repo.count("TryMarkGrantUsed"))
 			assert.Equal(t, StatusActive, w.repo.snapshot(g.ID).Status, "un pase aun no vigente no debe consumirse")
-			assert.Equal(t, tc.expectedAudit, w.aud.only(t).Reason)
+			assert.Equal(t, tc.expectedAudit, w.aud.Only(t).Reason)
 		})
 	}
 }
@@ -520,7 +521,7 @@ func TestVA14_DespuesDeValidUntilEsExpiredYNoSeEscribe(t *testing.T) {
 			assert.True(t, resp.ValidUntil.Equal(until))
 			assert.Equal(t, StatusActive, w.repo.snapshot(g.ID).Status, "EXPIRED es calculado: no se escribe en BD")
 			assert.Zero(t, w.repo.count("TryMarkGrantUsed"))
-			assert.Equal(t, tc.expectedAudit, w.aud.only(t).Reason)
+			assert.Equal(t, tc.expectedAudit, w.aud.Only(t).Reason)
 		})
 	}
 }
@@ -642,7 +643,7 @@ func TestVA16b_TryMarkPierdeEsAlreadyUsed(t *testing.T) {
 			assertDenied(t, resp, err, tc.expectedReason)
 			assert.Nil(t, resp.AccessGrant, "no debe revelar datos del pase")
 			assert.Nil(t, resp.UnitName)
-			e := w.aud.only(t)
+			e := w.aud.Only(t)
 			assert.Equal(t, tc.expectedAudit, e.Reason)
 			assert.Equal(t, audit.ResultDenied, e.Result)
 		})
@@ -678,7 +679,7 @@ func TestVA17_ErrorAlConsumirNoPermiteElAcceso(t *testing.T) {
 			assert.Nil(t, resp)
 			assert.ErrorIs(t, err, tc.err)
 			assert.ErrorContains(t, err, tc.expectedMsg)
-			for _, e := range w.aud.all() {
+			for _, e := range w.aud.All() {
 				assert.NotEqual(t, audit.ResultAllowed, e.Result, "no debe auditarse ALLOWED")
 			}
 		})
@@ -749,7 +750,7 @@ func TestVA19_PreAuthSinCedula(t *testing.T) {
 
 			assert.ErrorIs(t, err, ErrVisitorIDRequired)
 			assert.Nil(t, resp)
-			assert.Equal(t, audit.ResultDenied, w.aud.only(t).Result)
+			assert.Equal(t, audit.ResultDenied, w.aud.Only(t).Result)
 		})
 	}
 }
@@ -785,7 +786,7 @@ func TestVA20_CedulaSinPaseEsNoAuthorization(t *testing.T) {
 			resp, err := w.svc.ValidateAccess(w.ctx(), preReq("123"))
 
 			assertDenied(t, resp, err, tc.expectedReason)
-			assert.Equal(t, tc.expectedAudit, w.aud.only(t).Reason)
+			assert.Equal(t, tc.expectedAudit, w.aud.Only(t).Reason)
 		})
 	}
 }
@@ -871,7 +872,7 @@ func TestVA25_FallaElNombreDeLaUnidadNoBloqueaElAcceso(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.dir.unitErr = tc.unitErr
+			w.dir.UnitErr = tc.unitErr
 			w.build()
 			g := w.grant(nil)
 
@@ -905,9 +906,9 @@ func TestVA26_FalloDelAuditorNoAfectaLaRespuesta(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			run := func(auditErr error) (*ValidateAccessResponse, *spyAuditor) {
+			run := func(auditErr error) (*ValidateAccessResponse, *spy.Auditor) {
 				w := newWorld()
-				w.aud.err = auditErr
+				w.aud.Err = auditErr
 				g := w.grant(func(g *AccessGrant) {
 					g.ID = uuid.MustParse("00000000-0000-0000-0000-0000000000aa")
 					hash := "qr-fijo"
@@ -925,7 +926,7 @@ func TestVA26_FalloDelAuditorNoAfectaLaRespuesta(t *testing.T) {
 			base, _ := run(nil)
 			failing, aud := run(tc.auditErr)
 
-			assert.Len(t, aud.all(), tc.expectedAudits, "el auditor debia intentarse una vez")
+			assert.Len(t, aud.All(), tc.expectedAudits, "el auditor debia intentarse una vez")
 			assert.True(t, base.Valid)
 			assert.Equal(t, signature(base), signature(failing), "la respuesta debe ser identica")
 		})

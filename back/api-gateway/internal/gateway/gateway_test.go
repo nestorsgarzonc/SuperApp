@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -13,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,6 +24,8 @@ import (
 	"superapp/api-gateway/internal/config"
 	"superapp/api-gateway/internal/membership"
 	"superapp/api-gateway/internal/ratelimit"
+	"superapp/api-gateway/internal/testdoubles/fake"
+	"superapp/api-gateway/internal/testdoubles/spy"
 	"superapp/api-gateway/internal/testutil"
 )
 
@@ -65,7 +65,7 @@ func TestGateway_IdentityHeaders(t *testing.T) {
 			resp := e.do("GET", "/api/v1/access/qr-codes", headers, "")
 
 			require.Equal(t, http.StatusOK, resp.StatusCode)
-			got, _ := e.ca.got()
+			got, _ := e.ca.Got()
 			for header, expected := range tc.expectedHeaders {
 				assert.Equal(t, expected, got.Header.Get(header), header)
 			}
@@ -107,7 +107,7 @@ func TestGateway_ComplexRole(t *testing.T) {
 
 			e.do("GET", "/api/v1/access/qr-codes", headers, "")
 
-			got, hits := e.ca.got()
+			got, hits := e.ca.Got()
 			require.Equal(t, tc.expectedUpstream, hits)
 			assert.Equal(t, tc.expectedRole, got.Header.Get("X-Complex-Role"))
 			assert.Equal(t, tc.expectedComplex, got.Header.Get("X-Complex-ID"))
@@ -145,7 +145,7 @@ func TestGateway_ComplexValidation(t *testing.T) {
 
 			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
 			assert.Equal(t, tc.expectedCode, errorCode(t, resp))
-			_, hits := e.ca.got()
+			_, hits := e.ca.Got()
 			assert.Zero(t, hits, "service must not be called")
 		})
 	}
@@ -199,7 +199,7 @@ func TestGateway_Tokens(t *testing.T) {
 
 			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 			assert.Equal(t, "AUTH_001", errorCode(t, resp))
-			_, hits := e.notif.got()
+			_, hits := e.notif.Got()
 			assert.Zero(t, hits, "service must not be called")
 		})
 	}
@@ -255,9 +255,9 @@ func TestGateway_Routing(t *testing.T) {
 			resp := e.do("POST", tc.path, bearer(e.token(resident, time.Now().Add(time.Hour))), "{}")
 
 			assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-			_, authHits := e.auth.got()
-			_, caHits := e.ca.got()
-			_, notifHits := e.notif.got()
+			_, authHits := e.auth.Got()
+			_, caHits := e.ca.Got()
+			_, notifHits := e.notif.Got()
 			assert.Zero(t, authHits+caHits+notifHits, "no service must be called")
 		})
 	}
@@ -286,7 +286,7 @@ func TestGateway_MembershipOutage(t *testing.T) {
 
 			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
 			assert.Equal(t, tc.expectedCode, errorCode(t, resp))
-			_, hits := e.notif.got()
+			_, hits := e.notif.Got()
 			assert.Zero(t, hits, "request must never be forwarded without a role")
 		})
 	}
@@ -343,7 +343,7 @@ func TestGateway_PublicRoutes(t *testing.T) {
 				resp := e.do("POST", "/api/v1/auth/login", headers, `{"email":"a@b.c"}`)
 
 				require.Equal(t, http.StatusOK, resp.StatusCode)
-				got, _ := e.auth.got()
+				got, _ := e.auth.Got()
 				assert.Equal(t, "/api/v1/auth/login", got.URL.Path)
 				assert.Empty(t, got.Header.Get("X-User-ID"))
 				assert.Empty(t, got.Header.Get("X-Gateway-Secret"))
@@ -399,7 +399,7 @@ func TestGateway_TenantSigning(t *testing.T) {
 
 			e.do("GET", "/api/v1/users/me", headers, "")
 
-			got, _ := e.auth.got()
+			got, _ := e.auth.Got()
 			timestamp := got.Header.Get(HeaderTenantTimestamp)
 			assert.Equal(t, complexOne, got.Header.Get(HeaderTenantID))
 			assert.Equal(t, SignTenant(tenantKey, resident, complexOne, timestamp), got.Header.Get(HeaderTenantSignature))
@@ -432,7 +432,7 @@ func TestGateway_NotificacionesProxy(t *testing.T) {
 			resp := e.do("PATCH", "/api/v1/notifications/notifications/abc/read?x=1", headers, "")
 
 			require.Equal(t, http.StatusOK, resp.StatusCode)
-			got, _ := e.notif.got()
+			got, _ := e.notif.Got()
 			assert.Equal(t, tc.expectedPath, got.URL.Path)
 			assert.Equal(t, tc.expectedQuery, got.URL.RawQuery)
 			assert.Equal(t, tc.expectedSecret, got.Header.Get("X-Gateway-Secret"))
@@ -530,7 +530,7 @@ func TestGateway_DevTokens(t *testing.T) {
 
 			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
 			if tc.expectedRole != "" {
-				got, _ := e.ca.got()
+				got, _ := e.ca.Got()
 				assert.Equal(t, tc.expectedRole, got.Header.Get("X-Complex-Role"), "role claim of the dev token must not be trusted")
 			}
 		})
@@ -660,7 +660,7 @@ func TestGateway_RequestID(t *testing.T) {
 				assert.NotEqual(t, tc.requestID, resp.Header.Get("X-Request-ID"))
 			}
 			if tc.expectedUpstream {
-				got, _ := e.ca.got()
+				got, _ := e.ca.Got()
 				assert.Equal(t, tc.expectedRequest, got.Header.Get("X-Request-ID"))
 				assert.Equal(t, tc.expectedRequest, got.Header.Get("X-Correlation-ID"))
 			}
@@ -706,9 +706,9 @@ func TestGateway_SessionRevocation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := setup(t)
 			for _, sid := range tc.revoked {
-				e.revoke.revoked[sid] = true
+				e.revoke.Sessions[sid] = true
 			}
-			e.revoke.err = tc.revocationErr
+			e.revoke.Err = tc.revocationErr
 			token := e.tokenWithSID(resident, tc.sid, time.Now().Add(time.Hour))
 
 			resp := e.do("GET", "/api/v1/me/memberships", bearer(token), "")
@@ -735,64 +735,23 @@ const (
 	notifSecret = "notif-gateway-secret"
 )
 
-// upstream records what a fake microservice received.
-type upstream struct {
-	*httptest.Server
-	mu   sync.Mutex
-	last *http.Request
-	hits int
-}
-
-func newUpstream(t *testing.T) *upstream {
-	u := &upstream{}
-	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u.mu.Lock()
-		u.last, u.hits = r.Clone(r.Context()), u.hits+1
-		u.mu.Unlock()
-		_, _ = io.Copy(io.Discard, r.Body)
-		w.Header().Set("Access-Control-Allow-Origin", "*") // must be stripped by the gateway
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
-	}))
-	t.Cleanup(u.Close)
-	return u
-}
-
-func (u *upstream) got() (*http.Request, int) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return u.last, u.hits
-}
-
 type env struct {
 	t      *testing.T
 	key    *rsa.PrivateKey
 	gw     *Gateway
 	srv    *httptest.Server
-	auth   *upstream
-	ca     *upstream
-	notif  *upstream
+	auth   *spy.Upstream
+	ca     *spy.Upstream
+	notif  *spy.Upstream
 	caDown atomic.Bool
-	revoke *fakeRevocations
-}
-
-type fakeRevocations struct {
-	mu      sync.Mutex
-	revoked map[string]bool
-	err     error
-}
-
-func (f *fakeRevocations) Revoked(_ context.Context, sid string) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.revoked[sid], f.err
+	revoke *fake.Revocations
 }
 
 func setup(t *testing.T, mutate ...func(*config.Config)) *env {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
-	e := &env{t: t, key: key, auth: newUpstream(t), ca: newUpstream(t), notif: newUpstream(t), revoke: &fakeRevocations{revoked: map[string]bool{}}}
+	e := &env{t: t, key: key, auth: spy.NewUpstream(t), ca: spy.NewUpstream(t), notif: spy.NewUpstream(t), revoke: fake.NewRevocations()}
 
 	jwks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{

@@ -112,17 +112,13 @@ func TestNotify_GSE6(t *testing.T) {
 			svc.notify(context.Background(), eventGrantCancelled, grant, &actor)
 
 			select {
-			case e := <-n.events:
+			case e := <-n.Events:
 				assert.Fail(t, "no notification expected", "got %+v", e)
 			case <-time.After(200 * time.Millisecond):
 			}
 		})
 	}
 }
-
-type chanNotifier struct{ events chan notifier.Event }
-
-func (n chanNotifier) Notify(_ context.Context, e notifier.Event) { n.events <- e }
 
 type membersDirectory struct {
 	fakeDirectory
@@ -134,7 +130,7 @@ func (d membersDirectory) GetUnitMemberIDs(context.Context, uuid.UUID) ([]uuid.U
 }
 
 func newNotifyService(members []uuid.UUID, complexID uuid.UUID) (*service, chanNotifier) {
-	n := chanNotifier{events: make(chan notifier.Event, 4)}
+	n := chanNotifier{Events: make(chan notifier.Event, 4)}
 	svc := &service{
 		directory: membersDirectory{fakeDirectory{complexID: complexID}, members},
 		notifier:  n,
@@ -146,10 +142,15 @@ func newNotifyService(members []uuid.UUID, complexID uuid.UUID) (*service, chanN
 func waitEvent(t *testing.T, n chanNotifier) notifier.Event {
 	t.Helper()
 	select {
-	case e := <-n.events:
+	case e := <-n.Events:
 		return e
 	case <-time.After(2 * time.Second):
 		require.FailNow(t, "expected a notification, got none")
 		return notifier.Event{}
 	}
 }
+
+// chanNotifier publica los eventos en un canal (depende de notifier.Event, por eso vive aquí).
+type chanNotifier struct{ Events chan notifier.Event }
+
+func (n chanNotifier) Notify(_ context.Context, e notifier.Event) { n.Events <- e }

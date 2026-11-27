@@ -13,11 +13,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"controldeaccesos/internal/audit"
 	"controldeaccesos/internal/notifier"
 	authmw "controldeaccesos/internal/platform/middleware"
 	"controldeaccesos/internal/qrsystem"
-	"controldeaccesos/internal/testutil"
+	"controldeaccesos/internal/testdoubles/dummy"
+	"controldeaccesos/internal/testdoubles/spy"
+	"controldeaccesos/internal/testdoubles/stub"
 )
 
 // ctxWith arma el contexto que deja el middleware de autenticacion. uuid.Nil
@@ -314,143 +315,20 @@ func (r noCallsRepo) TryMarkGrantUsed(context.Context, uuid.UUID, uuid.UUID) (bo
 	return false, nil
 }
 
-// ── stubDirectory: STUB del DirectoryRepository ──────────────────────────────
+// ── stub.Directory: STUB del DirectoryRepository ──────────────────────────────
 //
 // Respuestas fijas (controla entradas indirectas). Inmutable => seguro entre
 // goroutines (el notificador lo consulta en segundo plano). Valor cero:
 // la unidad existe y pertenece a complexID.
-type stubDirectory struct {
-	complexID   uuid.UUID
-	missing     bool  // GetUnitComplexID -> found=false
-	lookupErr   error // GetUnitComplexID -> error
-	unitName    string
-	unitErr     error
-	displayName string
-	displayErr  error
-	members     []uuid.UUID
-	membersErr  error
-}
-
-func (d stubDirectory) GetUnitComplexID(context.Context, uuid.UUID) (uuid.UUID, bool, error) {
-	if d.lookupErr != nil {
-		return uuid.Nil, false, d.lookupErr
-	}
-	return d.complexID, !d.missing, nil
-}
-func (d stubDirectory) GetUnitName(context.Context, uuid.UUID) (string, error) {
-	return d.unitName, d.unitErr
-}
-func (d stubDirectory) GetUserDisplayName(context.Context, uuid.UUID) (string, error) {
-	return d.displayName, d.displayErr
-}
-func (d stubDirectory) GetUnitMemberIDs(context.Context, uuid.UUID) ([]uuid.UUID, error) {
-	return d.members, d.membersErr
-}
-
-// ── stubMembership: STUB + SPY del UnitMembershipChecker ─────────────────────
-type stubMembership struct {
-	mu    sync.Mutex
-	ok    bool
-	err   error
-	calls []membershipCall
-}
-
-type membershipCall struct{ user, unit uuid.UUID }
-
-func (m *stubMembership) IsUserAssociatedWithUnit(_ context.Context, user, unit uuid.UUID) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.calls = append(m.calls, membershipCall{user, unit})
-	return m.ok, m.err
-}
-
-func (m *stubMembership) callCount() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.calls)
-}
-
-// ── stubQR: STUB + SPY del QRSystem ──────────────────────────────────────────
-//
-// Entrega los codigos de `codes` en orden (luego uuid aleatorio). issueErr /
-// scanErr simulan el sistema caido. No reemplaza al breaker real (C6).
-type stubQR struct {
-	mu       sync.Mutex
-	codes    []string
-	issueErr error
-	scanErr  error
-	avail    qrsystem.Public
-	issued   int
-	scanned  int
-}
-
-func (q *stubQR) Issue(context.Context) (string, error) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.issueErr != nil {
-		return "", q.issueErr
-	}
-	i := q.issued
-	q.issued++
-	if i < len(q.codes) {
-		return q.codes[i], nil
-	}
-	return uuid.NewString(), nil
-}
-func (q *stubQR) Scan(context.Context) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.scanned++
-	return q.scanErr
-}
-func (q *stubQR) Availability() qrsystem.Public { return q.avail }
-
-func (q *stubQR) counts() (issued, scanned int) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.issued, q.scanned
-}
-
-// ── spyAuditor: SPY del Auditor ──────────────────────────────────────────────
-//
-// Registra cada entrada; err simula un fallo de escritura (best-effort).
-type spyAuditor struct {
-	mu      sync.Mutex
-	entries []audit.Entry
-	err     error
-}
-
-func (a *spyAuditor) Write(_ context.Context, e audit.Entry) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.entries = append(a.entries, e)
-	return a.err
-}
-
-func (a *spyAuditor) all() []audit.Entry {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]audit.Entry(nil), a.entries...)
-}
-
-// only exige exactamente una entrada y la devuelve.
-func (a *spyAuditor) only(t *testing.T) audit.Entry {
-	t.Helper()
-	es := a.all()
-	if len(es) != 1 {
-		t.Fatalf("se esperaba 1 entrada de auditoria, hubo %d: %+v", len(es), es)
-	}
-	return es[0]
-}
 
 // ── world: ensamblado comun del SUT ──────────────────────────────────────────
 type world struct {
 	complexID, userID, unitID uuid.UUID
 	repo                      *memRepo
-	dir                       stubDirectory
-	mem                       *stubMembership
-	qr                        *stubQR
-	aud                       *spyAuditor
+	dir                       stub.Directory
+	mem                       *stub.Membership
+	qr                        *stub.QR
+	aud                       *spy.Auditor
 	notif                     *chanNotifier
 	svc                       *service
 }
@@ -459,11 +337,11 @@ func newWorld() *world {
 	w := &world{
 		complexID: uuid.New(), userID: uuid.New(), unitID: uuid.New(),
 		repo: newMemRepo(),
-		mem:  &stubMembership{ok: true},
-		qr:   &stubQR{avail: qrsystem.Public{Available: true, State: "CLOSED"}},
-		aud:  &spyAuditor{},
+		mem:  &stub.Membership{OK: true},
+		qr:   &stub.QR{Avail: qrsystem.Public{Available: true, State: "CLOSED"}},
+		aud:  &spy.Auditor{},
 	}
-	w.dir = stubDirectory{complexID: w.complexID, unitName: "A-101", displayName: "Ana"}
+	w.dir = stub.Directory{ComplexID: w.complexID, UnitName: "A-101", DisplayName: "Ana"}
 	w.build()
 	return w
 }
@@ -476,7 +354,7 @@ func (w *world) build() {
 		unitChecker: w.mem,
 		qr:          w.qr,
 		auditor:     w.aud,
-		logger:      testutil.DiscardLogger(),
+		logger:      dummy.Logger(),
 	}
 	if w.notif != nil {
 		w.svc.notifier = *w.notif
@@ -484,7 +362,7 @@ func (w *world) build() {
 }
 
 func (w *world) withNotifier() *chanNotifier {
-	n := chanNotifier{events: make(chan notifier.Event, 8)}
+	n := chanNotifier{Events: make(chan notifier.Event, 8)}
 	w.notif = &n
 	w.build()
 	return w.notif

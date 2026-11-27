@@ -16,6 +16,8 @@ import (
 
 	"superapp/notificaciones/internal/platform/apperr"
 	"superapp/notificaciones/internal/platform/push"
+	"superapp/notificaciones/internal/testdoubles/spy"
+	"superapp/notificaciones/internal/testdoubles/stub"
 )
 
 func TestDispatch_Validation(t *testing.T) {
@@ -55,20 +57,20 @@ func TestDispatch_Recipients(t *testing.T) {
 	testCases := []struct {
 		name             string
 		event            func() DispatchInput
-		muted            mutedChecker
+		muted            stub.MutedChecker
 		expectedUsers    []uuid.UUID
 		expectedNoComplx bool
 	}{
 		{
 			name:          "should filter muted recipients and dedupe when the event has repeated and muted users",
 			event:         func() DispatchInput { return eventFor(a, b, a, muted) },
-			muted:         mutedChecker{muted: true},
+			muted:         stub.MutedChecker{muted: true},
 			expectedUsers: []uuid.UUID{a, b},
 		},
 		{
 			name:          "should record the event without rows when everyone is muted",
 			event:         func() DispatchInput { return eventFor(muted) },
-			muted:         mutedChecker{muted: true},
+			muted:         stub.MutedChecker{muted: true},
 			expectedUsers: []uuid.UUID{},
 		},
 		{
@@ -117,12 +119,12 @@ func TestDispatch_Delivery(t *testing.T) {
 			run: func(t *testing.T) {
 				ok, partial, failed, noDevice := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 				repo := newFakeRepo()
-				tokens := &fakeTokens{byUser: map[uuid.UUID][]string{
+				tokens := &spy.Tokens{ByUser: map[uuid.UUID][]string{
 					ok:      {"ok-1"},
 					partial: {"partial-good", "partial-stale"},
 					failed:  {"failed-1"},
 				}}
-				pusher := &fakePusher{result: func(m push.Message) (push.Result, error) {
+				pusher := &spy.Pusher{Result: func(m push.Message) (push.Result, error) {
 					switch m.Tokens[0] {
 					case "partial-good":
 						return push.Result{Failed: []string{"partial-stale"}, Unregistered: []string{"partial-stale"}}, nil
@@ -136,12 +138,12 @@ func TestDispatch_Delivery(t *testing.T) {
 				require.NoError(t, svc.Dispatch(context.Background(), eventFor(ok, partial, failed, noDevice)))
 				svc.Wait()
 
-				assert.Len(t, pusher.sent, 3, "users without devices are not pushed")
+				assert.Len(t, pusher.Sent, 3, "users without devices are not pushed")
 				assert.Len(t, repo.deliveries, 3, "users without devices stay INBOX_ONLY")
 				assert.ElementsMatch(t,
 					[]string{DeliveryStatusPushSent, DeliveryStatusPushPartial, DeliveryStatusPushFailed},
 					values(repo.deliveries))
-				assert.Equal(t, []string{"partial-stale"}, tokens.deleted, "unregistered tokens are pruned")
+				assert.Equal(t, []string{"partial-stale"}, tokens.Deleted, "unregistered tokens are pruned")
 			},
 		},
 		{
@@ -161,8 +163,8 @@ func TestDispatch_Delivery(t *testing.T) {
 			name: "should push with high priority when the category is critical",
 			run: func(t *testing.T) {
 				u := uuid.New()
-				pusher := &fakePusher{}
-				svc := newTestService(newFakeRepo(), &fakeTokens{byUser: map[uuid.UUID][]string{u: {"t"}}}, pusher, nil)
+				pusher := &spy.Pusher{}
+				svc := newTestService(newFakeRepo(), &spy.Tokens{ByUser: map[uuid.UUID][]string{u: {"t"}}}, pusher, nil)
 				ev := validEvent()
 				ev.UserIDs = []uuid.UUID{u}
 				ev.Category = "SOS"
@@ -170,8 +172,8 @@ func TestDispatch_Delivery(t *testing.T) {
 				require.NoError(t, svc.Dispatch(context.Background(), ev))
 				svc.Wait()
 
-				require.Len(t, pusher.sent, 1)
-				assert.True(t, pusher.sent[0].Critical)
+				require.Len(t, pusher.Sent, 1)
+				assert.True(t, pusher.Sent[0].Critical)
 			},
 		},
 		{
@@ -193,11 +195,11 @@ func TestDispatch_Delivery(t *testing.T) {
 				u := uuid.New()
 				repo := newFakeRepo()
 				release := make(chan struct{})
-				pusher := &fakePusher{result: func(push.Message) (push.Result, error) {
+				pusher := &spy.Pusher{Result: func(push.Message) (push.Result, error) {
 					<-release
 					return push.Result{}, nil
 				}}
-				svc := newTestService(repo, &fakeTokens{byUser: map[uuid.UUID][]string{u: {"t"}}}, pusher, nil)
+				svc := newTestService(repo, &spy.Tokens{ByUser: map[uuid.UUID][]string{u: {"t"}}}, pusher, nil)
 				ctx, cancel := context.WithCancel(context.Background())
 
 				require.NoError(t, svc.Dispatch(ctx, eventFor(u)), "Dispatch returns once the inbox is written, before push completes")
@@ -213,7 +215,7 @@ func TestDispatch_Delivery(t *testing.T) {
 			run: func(t *testing.T) {
 				block := make(chan struct{})
 				criticalSent := make(chan struct{})
-				pusher := &fakePusher{result: func(m push.Message) (push.Result, error) {
+				pusher := &spy.Pusher{Result: func(m push.Message) (push.Result, error) {
 					if m.Critical {
 						close(criticalSent)
 						return push.Result{}, nil
@@ -229,7 +231,7 @@ func TestDispatch_Delivery(t *testing.T) {
 				}
 				sosUser := uuid.New()
 				tokens[sosUser] = []string{"sos"}
-				svc := newTestService(newFakeRepo(), &fakeTokens{byUser: tokens}, pusher, nil)
+				svc := newTestService(newFakeRepo(), &spy.Tokens{ByUser: tokens}, pusher, nil)
 				defer func() { close(block); svc.Wait() }()
 				require.NoError(t, svc.Dispatch(context.Background(), eventFor(broadcast...)))
 				ev := validEvent()
@@ -341,51 +343,6 @@ func (f *fakeRepo) UpdateDelivery(_ context.Context, id uuid.UUID, status string
 	defer f.mu.Unlock()
 	f.deliveries[id] = status
 	return nil
-}
-
-type fakeTokens struct {
-	mu      sync.Mutex
-	byUser  map[uuid.UUID][]string
-	deleted []string
-}
-
-func (f *fakeTokens) TokensByUserIDs(context.Context, []uuid.UUID) (map[uuid.UUID][]string, error) {
-	return f.byUser, nil
-}
-
-func (f *fakeTokens) DeleteTokens(_ context.Context, tokens []string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.deleted = append(f.deleted, tokens...)
-	return nil
-}
-
-type fakePusher struct {
-	mu     sync.Mutex
-	sent   []push.Message
-	result func(push.Message) (push.Result, error)
-}
-
-func (f *fakePusher) Send(_ context.Context, msg push.Message) (push.Result, error) {
-	f.mu.Lock()
-	f.sent = append(f.sent, msg)
-	f.mu.Unlock()
-	if f.result != nil {
-		return f.result(msg)
-	}
-	return push.Result{}, nil
-}
-
-type mutedChecker map[uuid.UUID]bool
-
-func (m mutedChecker) FilterRecipients(_ context.Context, userIDs []uuid.UUID, _ string) []uuid.UUID {
-	out := []uuid.UUID{}
-	for _, id := range userIDs {
-		if !m[id] {
-			out = append(out, id)
-		}
-	}
-	return out
 }
 
 func newTestService(repo *fakeRepo, tokens TokenStore, pusher push.Sender, checker DeliveryChecker) Service {

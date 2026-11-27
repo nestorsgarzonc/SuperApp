@@ -5,8 +5,8 @@ package middleware
 // Aislamiento (sin t.Parallel en este paquete: JWT_SECRET, GATEWAY_SECRET y ENV
 // son estado global del proceso):
 //   - entorno        -> fixture controlado con t.Setenv (no hay costura sin refactor).
-//   - checkers       -> stubs con spy (stubComplexChecker, stubUnitChecker, stubStaffChecker).
-//   - siguiente handler -> spy (spyNext) que captura el contexto recibido.
+//   - checkers       -> stubs con logs (stub.ComplexChecker, stub.UnitChecker, stub.StaffChecker).
+//   - siguiente handler -> logs (spy.Next) que captura el contexto recibido.
 //   - respuesta HTTP -> httptest.NewRecorder (sin red ni sockets).
 //   - reloj          -> tokens con expiración relativa (±60 s); nunca se prueba la igualdad
 //     exacta exp==now porque auth.go lee time.Now() sin costura.
@@ -25,6 +25,8 @@ import (
 	"time"
 
 	apperrors "controldeaccesos/internal/platform/errors"
+	"controldeaccesos/internal/testdoubles/spy"
+	"controldeaccesos/internal/testdoubles/stub"
 	"controldeaccesos/internal/testutil"
 
 	"github.com/go-chi/chi/v5"
@@ -73,7 +75,7 @@ func TestValidateJWT_MW01(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			claims, validateErr := ValidateJWT(tc.token)
-			next := &spyNext{}
+			next := &spy.Next{}
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer "+tc.token)
 
@@ -83,12 +85,12 @@ func TestValidateJWT_MW01(t *testing.T) {
 				require.NoError(t, validateErr)
 				assert.Equal(t, user, claims.UserID)
 				assert.Equal(t, http.StatusOK, rec.Code)
-				assert.Equal(t, 1, next.calls)
+				assert.Equal(t, 1, next.Calls)
 				return
 			}
 			assert.EqualError(t, validateErr, tc.expectedErr)
 			assert.Equal(t, http.StatusUnauthorized, rec.Code)
-			assert.Zero(t, next.calls)
+			assert.Zero(t, next.Calls)
 			assert.Contains(t, errorMessage(t, rec), tc.expectedErr)
 		})
 	}
@@ -321,7 +323,7 @@ func TestValidateJWT_MW05(t *testing.T) {
 			user := uuid.NewString()
 			// Token firmado con la clave vacía: el atacante supone que "sin secreto" valida cualquier cosa.
 			forged := testutil.ForgeHS256Token(map[string]any{"alg": "HS256", "typ": "JWT"}, hsClaims(user, time.Now().Add(time.Hour)), "")
-			next := &spyNext{}
+			next := &spy.Next{}
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer "+forged)
 
@@ -333,7 +335,7 @@ func TestValidateJWT_MW05(t *testing.T) {
 			assert.EqualError(t, generateErr, tc.expectedErr)
 			assert.Empty(t, token)
 			assert.Equal(t, http.StatusUnauthorized, rec.Code)
-			assert.Zero(t, next.calls)
+			assert.Zero(t, next.Calls)
 		})
 	}
 }
@@ -405,7 +407,7 @@ func TestAuthMiddleware_MW06(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
+			next := &spy.Next{}
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			if tc.setHeader {
 				req.Header.Set("Authorization", tc.header)
@@ -415,15 +417,15 @@ func TestAuthMiddleware_MW06(t *testing.T) {
 
 			require.Equal(t, tc.expectedStatus, rec.Code)
 			if tc.expectedStatus != 200 {
-				assert.Zero(t, next.calls, "next no debe ejecutarse")
+				assert.Zero(t, next.Calls, "next no debe ejecutarse")
 				assert.Contains(t, errorMessage(t, rec), tc.expectedMsg)
 				return
 			}
-			require.Equal(t, 1, next.calls)
-			assert.Equal(t, user, GetUserID(next.ctx))
-			assert.Equal(t, cx, GetComplexID(next.ctx))
-			assert.Equal(t, "GUARD", GetUserRole(next.ctx))
-			email, _ := next.ctx.Value(EmailKey).(string)
+			require.Equal(t, 1, next.Calls)
+			assert.Equal(t, user, GetUserID(next.Ctx))
+			assert.Equal(t, cx, GetComplexID(next.Ctx))
+			assert.Equal(t, "GUARD", GetUserRole(next.Ctx))
+			email, _ := next.Ctx.Value(EmailKey).(string)
 			assert.Equal(t, "u@x.co", email)
 		})
 	}
@@ -510,7 +512,7 @@ func TestAuthMiddleware_MW07(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
+			next := &spy.Next{}
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			for k, v := range tc.headers {
 				req.Header.Set(k, v)
@@ -520,14 +522,14 @@ func TestAuthMiddleware_MW07(t *testing.T) {
 
 			require.Equal(t, tc.expectedStatus, rec.Code)
 			if tc.expectedStatus != 200 {
-				assert.Zero(t, next.calls, "next no debe ejecutarse")
+				assert.Zero(t, next.Calls, "next no debe ejecutarse")
 				assert.Equal(t, tc.expectedMsg, errorMessage(t, rec))
 				return
 			}
-			require.Equal(t, 1, next.calls)
-			assert.Equal(t, tc.expectedUser, GetUserID(next.ctx))
-			assert.Equal(t, tc.expectedComplex, GetComplexID(next.ctx))
-			assert.Equal(t, tc.expectedRole, GetUserRole(next.ctx))
+			require.Equal(t, 1, next.Calls)
+			assert.Equal(t, tc.expectedUser, GetUserID(next.Ctx))
+			assert.Equal(t, tc.expectedComplex, GetComplexID(next.Ctx))
+			assert.Equal(t, tc.expectedRole, GetUserRole(next.Ctx))
 		})
 	}
 }
@@ -550,7 +552,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 		name           string
 		ctxUser        string
 		complexHeader  string
-		checker        *stubComplexChecker
+		checker        *stub.ComplexChecker
 		expectedStatus int
 		expectedMsg    string
 		expectedCalls  int
@@ -558,7 +560,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 		{
 			name:           "MW-08a should return 401 when there is no user",
 			complexHeader:  cx.String(),
-			checker:        &stubComplexChecker{ok: true},
+			checker:        &stub.ComplexChecker{OK: true},
 			expectedStatus: 401,
 			expectedMsg:    "authentication required",
 		},
@@ -566,14 +568,14 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			name:           "MW-08b should return 401 when the user is not a uuid",
 			ctxUser:        "admin",
 			complexHeader:  cx.String(),
-			checker:        &stubComplexChecker{ok: true},
+			checker:        &stub.ComplexChecker{OK: true},
 			expectedStatus: 401,
 			expectedMsg:    "invalid user ID",
 		},
 		{
 			name:           "MW-08c should return 400 when there is no complex",
 			ctxUser:        user.String(),
-			checker:        &stubComplexChecker{ok: true},
+			checker:        &stub.ComplexChecker{OK: true},
 			expectedStatus: 400,
 			expectedMsg:    "complex ID is required",
 		},
@@ -581,7 +583,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			name:           "MW-08d should return 400 when the complex is invalid",
 			ctxUser:        user.String(),
 			complexHeader:  "xyz",
-			checker:        &stubComplexChecker{ok: true},
+			checker:        &stub.ComplexChecker{OK: true},
 			expectedStatus: 400,
 			expectedMsg:    "invalid complex ID format",
 		},
@@ -589,7 +591,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			name:           "MW-08e should return 500 when the checker fails",
 			ctxUser:        user.String(),
 			complexHeader:  cx.String(),
-			checker:        &stubComplexChecker{err: boom},
+			checker:        &stub.ComplexChecker{Err: boom},
 			expectedStatus: 500,
 			expectedMsg:    "failed to verify complex access",
 			expectedCalls:  1,
@@ -598,7 +600,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			name:           "MW-08f should still return 500 when the checker fails even with ok=true",
 			ctxUser:        user.String(),
 			complexHeader:  cx.String(),
-			checker:        &stubComplexChecker{ok: true, err: boom},
+			checker:        &stub.ComplexChecker{OK: true, Err: boom},
 			expectedStatus: 500,
 			expectedMsg:    "failed to verify complex access",
 			expectedCalls:  1,
@@ -607,7 +609,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			name:           "MW-08g should return 403 when the user does not belong to the complex",
 			ctxUser:        user.String(),
 			complexHeader:  cx.String(),
-			checker:        &stubComplexChecker{ok: false},
+			checker:        &stub.ComplexChecker{OK: false},
 			expectedStatus: 403,
 			expectedMsg:    "you do not have access to this complex",
 			expectedCalls:  1,
@@ -616,7 +618,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			name:           "MW-08h should run the handler when the user belongs to the complex",
 			ctxUser:        user.String(),
 			complexHeader:  cx.String(),
-			checker:        &stubComplexChecker{ok: true},
+			checker:        &stub.ComplexChecker{OK: true},
 			expectedStatus: 200,
 			expectedCalls:  1,
 		},
@@ -624,7 +626,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
+			next := &spy.Next{}
 			req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctxWithUser(tc.ctxUser, "", ""))
 			if tc.complexHeader != "" {
 				req.Header.Set("X-Complex-ID", tc.complexHeader)
@@ -633,17 +635,17 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			rec := serve(RequireComplexAccessMiddleware(tc.checker)(next), req)
 
 			require.Equal(t, tc.expectedStatus, rec.Code)
-			assert.Equal(t, tc.expectedCalls, tc.checker.calls)
+			assert.Equal(t, tc.expectedCalls, tc.checker.Calls)
 			if tc.expectedStatus != 200 {
-				assert.Zero(t, next.calls, "next no debe ejecutarse")
+				assert.Zero(t, next.Calls, "next no debe ejecutarse")
 				assert.Equal(t, tc.expectedMsg, errorMessage(t, rec))
 				return
 			}
-			assert.Equal(t, 1, next.calls)
-			assert.Equal(t, cx.String(), GetComplexID(next.ctx))
-			assert.Equal(t, user, tc.checker.gotUser)
-			assert.Equal(t, cx, tc.checker.gotComplex)
-			assert.Equal(t, user.String(), GetUserID(next.ctx), "el usuario debe conservarse en el contexto")
+			assert.Equal(t, 1, next.Calls)
+			assert.Equal(t, cx.String(), GetComplexID(next.Ctx))
+			assert.Equal(t, user, tc.checker.GotUser)
+			assert.Equal(t, cx, tc.checker.GotComplex)
+			assert.Equal(t, user.String(), GetUserID(next.Ctx), "el usuario debe conservarse en el contexto")
 		})
 	}
 }
@@ -729,8 +731,8 @@ func TestRequireComplexAccessMiddleware_MW08b(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			checker := &stubComplexChecker{ok: true}
-			next := &spyNext{}
+			checker := &stub.ComplexChecker{OK: true}
+			next := &spy.Next{}
 			query := url.Values{}
 			if tc.in.qComplex_id != "" {
 				query.Set("complex_id", tc.in.qComplex_id)
@@ -756,14 +758,14 @@ func TestRequireComplexAccessMiddleware_MW08b(t *testing.T) {
 
 			if tc.expectedComplex == "" {
 				assert.Equal(t, http.StatusBadRequest, rec.Code)
-				assert.Zero(t, checker.calls)
-				assert.Zero(t, next.calls)
+				assert.Zero(t, checker.Calls)
+				assert.Zero(t, next.Calls)
 				assert.Equal(t, tc.expectedMsg, errorMessage(t, rec))
 				return
 			}
 			assert.Equal(t, 200, rec.Code)
-			assert.Equal(t, tc.expectedComplex, checker.gotComplex.String())
-			assert.Equal(t, tc.expectedComplex, GetComplexID(next.ctx))
+			assert.Equal(t, tc.expectedComplex, checker.GotComplex.String())
+			assert.Equal(t, tc.expectedComplex, GetComplexID(next.Ctx))
 		})
 	}
 }
@@ -787,7 +789,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 		urlUnit_id     string // param "unit_id"
 		qUnit_id       string // query unit_id
 		qUnitId        string // query unitId
-		checker        *stubUnitChecker
+		checker        *stub.UnitChecker
 		expectedStatus int
 		expectedMsg    string
 		expectedCalls  int
@@ -796,7 +798,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 		{
 			name:           "MW-09a should return 401 when there is no user",
 			urlUnitId:      unit.String(),
-			checker:        &stubUnitChecker{ok: true},
+			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 401,
 			expectedMsg:    "authentication required",
 		},
@@ -804,14 +806,14 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			name:           "MW-09b should return 401 when the user is not a uuid",
 			ctxUser:        "admin",
 			urlUnitId:      unit.String(),
-			checker:        &stubUnitChecker{ok: true},
+			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 401,
 			expectedMsg:    "authentication required",
 		},
 		{
 			name:           "MW-09c should return 400 when there is no unit",
 			ctxUser:        user.String(),
-			checker:        &stubUnitChecker{ok: true},
+			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 400,
 			expectedMsg:    "unit ID is required",
 		},
@@ -819,7 +821,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			name:           "MW-09d should return 400 when the unit is invalid",
 			ctxUser:        user.String(),
 			urlUnitId:      "xyz",
-			checker:        &stubUnitChecker{ok: true},
+			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 400,
 			expectedMsg:    "invalid unit ID format",
 		},
@@ -827,7 +829,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			name:           "MW-09e should return 500 when the checker fails",
 			ctxUser:        user.String(),
 			urlUnitId:      unit.String(),
-			checker:        &stubUnitChecker{err: boom},
+			checker:        &stub.UnitChecker{Err: boom},
 			expectedStatus: 500,
 			expectedMsg:    "failed to verify unit access",
 			expectedCalls:  1,
@@ -837,7 +839,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			name:           "MW-09f should return 403 when the user does not belong to the unit",
 			ctxUser:        user.String(),
 			urlUnitId:      unit.String(),
-			checker:        &stubUnitChecker{ok: false},
+			checker:        &stub.UnitChecker{OK: false},
 			expectedStatus: 403,
 			expectedMsg:    "you do not have access to this unit",
 			expectedCalls:  1,
@@ -847,7 +849,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			name:           "MW-09g should run the handler when the unitId url param belongs to the user",
 			ctxUser:        user.String(),
 			urlUnitId:      unit.String(),
-			checker:        &stubUnitChecker{ok: true},
+			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 200,
 			expectedCalls:  1,
 			expectedUnit:   unit,
@@ -856,7 +858,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			name:           "MW-09h should read the unit_id url param when it is the only source",
 			ctxUser:        user.String(),
 			urlUnit_id:     unit.String(),
-			checker:        &stubUnitChecker{ok: true},
+			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 200,
 			expectedCalls:  1,
 			expectedUnit:   unit,
@@ -865,7 +867,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			name:           "MW-09i should read the unit_id query when it is the only source",
 			ctxUser:        user.String(),
 			qUnit_id:       unit.String(),
-			checker:        &stubUnitChecker{ok: true},
+			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 200,
 			expectedCalls:  1,
 			expectedUnit:   unit,
@@ -874,7 +876,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			name:           "MW-09j should read the unitId query when it is the only source",
 			ctxUser:        user.String(),
 			qUnitId:        unit.String(),
-			checker:        &stubUnitChecker{ok: true},
+			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 200,
 			expectedCalls:  1,
 			expectedUnit:   unit,
@@ -884,7 +886,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			ctxUser:        user.String(),
 			urlUnitId:      unit.String(),
 			qUnit_id:       other.String(),
-			checker:        &stubUnitChecker{ok: true},
+			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 200,
 			expectedCalls:  1,
 			expectedUnit:   unit,
@@ -894,7 +896,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			ctxUser:        user.String(),
 			urlUnitId:      "basura",
 			qUnit_id:       unit.String(),
-			checker:        &stubUnitChecker{ok: true},
+			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 400,
 			expectedMsg:    "invalid unit ID format",
 		},
@@ -902,7 +904,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
+			next := &spy.Next{}
 			query := url.Values{}
 			if tc.qUnit_id != "" {
 				query.Set("unit_id", tc.qUnit_id)
@@ -923,17 +925,17 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			rec := serve(RequireUnitAccessMiddleware(tc.checker)(next), req)
 
 			require.Equal(t, tc.expectedStatus, rec.Code)
-			assert.Equal(t, tc.expectedCalls, tc.checker.calls)
+			assert.Equal(t, tc.expectedCalls, tc.checker.Calls)
 			if tc.expectedCalls > 0 {
-				assert.Equal(t, tc.expectedUnit, tc.checker.gotUnit)
-				assert.Equal(t, user, tc.checker.gotUser)
+				assert.Equal(t, tc.expectedUnit, tc.checker.GotUnit)
+				assert.Equal(t, user, tc.checker.GotUser)
 			}
 			if tc.expectedStatus != 200 {
-				assert.Zero(t, next.calls, "next no debe ejecutarse")
+				assert.Zero(t, next.Calls, "next no debe ejecutarse")
 				assert.Equal(t, tc.expectedMsg, errorMessage(t, rec))
 				return
 			}
-			assert.Equal(t, 1, next.calls)
+			assert.Equal(t, 1, next.Calls)
 		})
 	}
 }
@@ -993,17 +995,17 @@ func TestRequireRoleMiddleware_MW10(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
+			next := &spy.Next{}
 			req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctxWithUser("", "", tc.role))
 
 			rec := serve(RequireRoleMiddleware(tc.allowed...)(next), req)
 
 			require.Equal(t, tc.expectedStatus, rec.Code)
 			if tc.expectedStatus == 200 {
-				assert.Equal(t, 1, next.calls)
+				assert.Equal(t, 1, next.Calls)
 				return
 			}
-			assert.Zero(t, next.calls, "next no debe ejecutarse")
+			assert.Zero(t, next.Calls, "next no debe ejecutarse")
 			assert.Equal(t, "your role does not have access to this operation", errorMessage(t, rec))
 		})
 	}
@@ -1070,7 +1072,7 @@ func TestOptionalAuthMiddleware_MW11(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
+			next := &spy.Next{}
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			if tc.setHeader {
 				req.Header.Set("Authorization", tc.header)
@@ -1079,15 +1081,15 @@ func TestOptionalAuthMiddleware_MW11(t *testing.T) {
 			rec := serve(OptionalAuthMiddleware(next), req)
 
 			assert.Equal(t, http.StatusOK, rec.Code)
-			require.Equal(t, 1, next.calls)
-			assert.Equal(t, tc.expectedUser, GetUserID(next.ctx))
+			require.Equal(t, 1, next.Calls)
+			assert.Equal(t, tc.expectedUser, GetUserID(next.Ctx))
 			if tc.expectedUser != "" {
-				assert.Equal(t, cx, GetComplexID(next.ctx))
-				assert.Equal(t, "GUARD", GetUserRole(next.ctx))
+				assert.Equal(t, cx, GetComplexID(next.Ctx))
+				assert.Equal(t, "GUARD", GetUserRole(next.Ctx))
 				return
 			}
-			assert.Empty(t, GetComplexID(next.ctx), "no debe haber identidad parcial")
-			assert.Empty(t, GetUserRole(next.ctx), "no debe haber identidad parcial")
+			assert.Empty(t, GetComplexID(next.Ctx), "no debe haber identidad parcial")
+			assert.Empty(t, GetUserRole(next.Ctx), "no debe haber identidad parcial")
 		})
 	}
 }
@@ -1170,7 +1172,7 @@ func TestApplyEnvironmentAuth_MW12(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("ENV", tc.env)
-			next := &spyNext{}
+			next := &spy.Next{}
 			r := chi.NewRouter()
 			ApplyEnvironmentAuth(r)
 			r.Get("/", next.ServeHTTP)
@@ -1182,9 +1184,9 @@ func TestApplyEnvironmentAuth_MW12(t *testing.T) {
 			rec := serve(r, req)
 
 			assert.Equal(t, tc.expectedStatus, rec.Code)
-			assert.Equal(t, tc.expectedCalled, next.calls == 1)
+			assert.Equal(t, tc.expectedCalled, next.Calls == 1)
 			if tc.expectedCalled {
-				assert.Equal(t, tc.expectedUser, GetUserID(next.ctx))
+				assert.Equal(t, tc.expectedUser, GetUserID(next.Ctx))
 			}
 		})
 	}
@@ -1299,39 +1301,39 @@ func TestRequireStaffMiddleware_MW14(t *testing.T) {
 	testCases := []struct {
 		name           string
 		ctx            context.Context
-		checker        *stubStaffChecker
+		checker        *stub.StaffChecker
 		expectedStatus int
 		expectedCalls  int
 	}{
 		{
 			name:           "MW-14a should return 401 when there is no user",
 			ctx:            ctxWithUser("", cx, "GUARD"),
-			checker:        &stubStaffChecker{ok: true},
+			checker:        &stub.StaffChecker{OK: true},
 			expectedStatus: 401,
 		},
 		{
 			name:           "MW-14b should return 401 when the user is not a uuid",
 			ctx:            ctxWithUser("x", cx, "GUARD"),
-			checker:        &stubStaffChecker{ok: true},
+			checker:        &stub.StaffChecker{OK: true},
 			expectedStatus: 401,
 		},
 		{
 			name:           "MW-14c should return 400 when the complex in the context is not a uuid",
 			ctx:            ctxWithUser(user, "x", "GUARD"),
-			checker:        &stubStaffChecker{ok: true},
+			checker:        &stub.StaffChecker{OK: true},
 			expectedStatus: 400,
 		},
 		{
 			name:           "MW-14d should return 403 when the user is not staff of the complex",
 			ctx:            ctxWithUser(user, cx, "GUARD"),
-			checker:        &stubStaffChecker{ok: false},
+			checker:        &stub.StaffChecker{OK: false},
 			expectedStatus: 403,
 			expectedCalls:  1,
 		},
 		{
 			name:           "MW-14e should run the handler when the user is staff of the complex",
 			ctx:            ctxWithUser(user, cx, "ADMIN"),
-			checker:        &stubStaffChecker{ok: true},
+			checker:        &stub.StaffChecker{OK: true},
 			expectedStatus: 200,
 			expectedCalls:  1,
 		},
@@ -1339,15 +1341,15 @@ func TestRequireStaffMiddleware_MW14(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
+			next := &spy.Next{}
 
 			rec := serve(RequireStaffMiddleware(tc.checker, "GUARD", "ADMIN")(next), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(tc.ctx))
 
 			assert.Equal(t, tc.expectedStatus, rec.Code)
-			assert.Equal(t, tc.expectedCalls, tc.checker.calls)
-			assert.Equal(t, tc.expectedStatus == 200, next.calls == 1)
+			assert.Equal(t, tc.expectedCalls, tc.checker.Calls)
+			assert.Equal(t, tc.expectedStatus == 200, next.Calls == 1)
 			if tc.expectedCalls == 1 {
-				assert.Equal(t, GetUserRole(tc.ctx), tc.checker.gotRole, "el checker debe recibir el rol del claim")
+				assert.Equal(t, GetUserRole(tc.ctx), tc.checker.GotRole, "el checker debe recibir el rol del claim")
 			}
 			if tc.expectedStatus == 403 {
 				assert.Equal(t, "you are not GUARD of this complex", errorMessage(t, rec))
@@ -1361,64 +1363,6 @@ const unitSecret = "unit-test-secret"
 // ---------------------------------------------------------------------------
 // Dobles
 // ---------------------------------------------------------------------------
-
-// spyNext es un SPY del handler siguiente: registra si se invocó y el contexto
-// con el que se invocó.
-type spyNext struct {
-	calls int
-	ctx   context.Context
-}
-
-func (s *spyNext) ServeHTTP(_ http.ResponseWriter, r *http.Request) {
-	s.calls++
-	s.ctx = r.Context()
-}
-
-// stubComplexChecker es un STUB (respuesta fija) con SPY de argumentos. Supone
-// que el middleware llama a IsUserAssociatedWithComplex exactamente con el
-// usuario y el complejo ya parseados.
-type stubComplexChecker struct {
-	ok         bool
-	err        error
-	calls      int
-	gotUser    uuid.UUID
-	gotComplex uuid.UUID
-}
-
-func (s *stubComplexChecker) IsUserAssociatedWithComplex(_ context.Context, u, c uuid.UUID) (bool, error) {
-	s.calls++
-	s.gotUser, s.gotComplex = u, c
-	return s.ok, s.err
-}
-
-// stubUnitChecker: igual que el anterior, para unidades.
-type stubUnitChecker struct {
-	ok      bool
-	err     error
-	calls   int
-	gotUser uuid.UUID
-	gotUnit uuid.UUID
-}
-
-func (s *stubUnitChecker) IsUserAssociatedWithUnit(_ context.Context, u, unit uuid.UUID) (bool, error) {
-	s.calls++
-	s.gotUser, s.gotUnit = u, unit
-	return s.ok, s.err
-}
-
-// stubStaffChecker: STUB + SPY para RequireStaffMiddleware (ramas que no cubren
-// los casos existentes MW-E5..E7).
-type stubStaffChecker struct {
-	ok      bool
-	calls   int
-	gotRole string
-}
-
-func (s *stubStaffChecker) IsStaffOfComplex(_ context.Context, _, _ uuid.UUID, role string) (bool, error) {
-	s.calls++
-	s.gotRole = role
-	return s.ok, nil
-}
 
 // ---------------------------------------------------------------------------
 // Utilidades

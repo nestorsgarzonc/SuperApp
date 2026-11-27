@@ -1,6 +1,6 @@
 package access
 
-// C4 — Handler HTTP de pases. Dobles: stubService (stub + spy: un campo func
+// C4 — Handler HTTP de pases. Dobles: stubService (stub + logs: un campo func
 // por método y contador de llamadas). Reales: platform/errors, getters de
 // middleware y chi (funciones puras sin E/S). Peticiones con httptest.
 

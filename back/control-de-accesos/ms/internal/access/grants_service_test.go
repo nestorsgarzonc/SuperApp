@@ -1,7 +1,7 @@
 package access
 
 // C2 — gestión de pases (service). Dobles: memRepo (fake), noCallsRepo (mock
-// estricto), stubDirectory, stubMembership (stub+spy), stubQR, spyAuditor y
+// estricto), stub.Directory, stub.Membership (stub+logs), stub.QR, spy.Auditor y
 // chanNotifier. Sin reloj ni aleatoriedad relevantes.
 
 import (
@@ -54,14 +54,14 @@ func TestCheckUnitOwnership_GS01(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.dir.missing = true
+			w.dir.Missing = true
 			w.build()
 			w.svc.repo = noCallsRepo{t}
 
 			err := w.createOps()[tc.operation]()
 
 			assert.ErrorIs(t, err, ErrUnitNotFound)
-			assert.Zero(t, w.mem.callCount(), "no debe consultarse la membresia de una unidad inexistente")
+			assert.Zero(t, w.mem.CallCount(), "no debe consultarse la membresia de una unidad inexistente")
 			assertDeniedGuard(t, w, err)
 		})
 	}
@@ -97,14 +97,14 @@ func TestCheckUnitOwnership_GS02(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.dir.complexID = uuid.New()
+			w.dir.ComplexID = uuid.New()
 			w.build()
 			w.svc.repo = noCallsRepo{t}
 
 			err := w.createOps()[tc.operation]()
 
 			assert.ErrorIs(t, err, ErrUnitComplexMismatch)
-			assert.Zero(t, w.mem.callCount(), "no debe consultarse la membresia si la unidad es de otro conjunto")
+			assert.Zero(t, w.mem.CallCount(), "no debe consultarse la membresia si la unidad es de otro conjunto")
 			assertDeniedGuard(t, w, err)
 		})
 	}
@@ -140,15 +140,15 @@ func TestCheckUnitOwnership_GS03(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.mem.ok = false
+			w.mem.OK = false
 			w.svc.repo = noCallsRepo{t}
 
 			err := w.createOps()[tc.operation]()
 
 			assert.ErrorIs(t, err, ErrUnitAccessDenied)
-			require.Len(t, w.mem.calls, 1, "la membresia debe consultarse una vez")
-			assert.Equal(t, w.userID, w.mem.calls[0].user)
-			assert.Equal(t, w.unitID, w.mem.calls[0].unit)
+			require.Len(t, w.mem.Calls, 1, "la membresia debe consultarse una vez")
+			assert.Equal(t, w.userID, w.mem.Calls[0].User)
+			assert.Equal(t, w.unitID, w.mem.Calls[0].Unit)
 			assertDeniedGuard(t, w, err)
 		})
 	}
@@ -175,7 +175,7 @@ func TestCheckUnitOwnership_GS04(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.mem.err = tc.checkErr
+			w.mem.Err = tc.checkErr
 			w.svc.repo = noCallsRepo{t}
 
 			err := w.createOps()[tc.operation]()
@@ -239,7 +239,7 @@ func TestCheckUnitOwnership_GS06(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.dir.lookupErr = tc.lookupErr
+			w.dir.LookupErr = tc.lookupErr
 			w.build()
 			w.svc.repo = noCallsRepo{t}
 
@@ -295,7 +295,7 @@ func TestCreateAccessGrant_GS07(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.qr.codes = tc.qrCodes
+			w.qr.Codes = tc.qrCodes
 			if tc.repoErr != nil {
 				w.repo.errOn["CreateAccessGrant"] = tc.repoErr
 			}
@@ -308,19 +308,19 @@ func TestCreateAccessGrant_GS07(t *testing.T) {
 
 			if tc.expectedErr != nil {
 				assert.ErrorIs(t, err, tc.expectedErr)
-				assert.Empty(t, w.aud.all())
+				assert.Empty(t, w.aud.All())
 				return
 			}
 			require.NoError(t, err)
 			require.Len(t, w.repo.createReqs, 1)
 			assert.Equal(t, tc.expectedQRCode, w.repo.createReqs[0].qrCode)
-			issued, _ := w.qr.counts()
+			issued, _ := w.qr.Counts()
 			assert.Equal(t, tc.expectedIssued, issued)
-			assert.Len(t, w.aud.all(), tc.expectedAudits)
+			assert.Len(t, w.aud.All(), tc.expectedAudits)
 			if tc.method == MethodQR {
 				require.NotNil(t, g.QRCodeHash)
 				assert.Equal(t, tc.expectedQRCode, *g.QRCodeHash)
-				e := w.aud.only(t)
+				e := w.aud.Only(t)
 				assert.Equal(t, audit.ResultAllowed, e.Result)
 				require.NotNil(t, e.ResourceID)
 				assert.Equal(t, g.ID, *e.ResourceID)
@@ -352,13 +352,13 @@ func TestCreateQRCode_GS08(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.qr.issueErr = down
+			w.qr.IssueErr = down
 			w.svc.repo = noCallsRepo{t}
 
 			err := w.createOps()[tc.operation]()
 
 			assert.ErrorIs(t, err, qrsystem.ErrUnavailable)
-			e := w.aud.only(t)
+			e := w.aud.Only(t)
 			assert.Equal(t, audit.ResultDenied, e.Result)
 			assert.Equal(t, "qr system unavailable", e.Reason)
 			assert.Equal(t, ActionCreateGrant, e.Action)
@@ -383,7 +383,7 @@ func TestCreateQRCode_GS09(t *testing.T) {
 	}{
 		{
 			name:  "GS-09a should default to Guest and return a valid PNG data URL when no visitor name is given",
-			setup: func(w *world) { w.qr.codes = []string{"ABC123"} },
+			setup: func(w *world) { w.qr.Codes = []string{"ABC123"} },
 			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
 				require.NoError(t, err)
 				assert.Equal(t, "Guest", w.repo.createReqs[0].VisitorName)
@@ -397,7 +397,7 @@ func TestCreateQRCode_GS09(t *testing.T) {
 				assert.True(t, bytes.HasPrefix(png, []byte("\x89PNG")), "la imagen debe ser un PNG valido")
 				assert.Equal(t, "A-101", resp.UnitName)
 				assert.Equal(t, "Ana", resp.CreatorName)
-				assert.Equal(t, audit.ResultAllowed, w.aud.only(t).Result)
+				assert.Equal(t, audit.ResultAllowed, w.aud.Only(t).Result)
 			},
 		},
 		{
@@ -410,7 +410,7 @@ func TestCreateQRCode_GS09(t *testing.T) {
 		},
 		{
 			name:  "GS-09c should use Unknown Unit when the unit name lookup fails",
-			setup: func(w *world) { w.dir.unitErr = errors.New("x"); w.build() },
+			setup: func(w *world) { w.dir.UnitErr = errors.New("x"); w.build() },
 			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
 				require.NoError(t, err)
 				assert.Equal(t, "Unknown Unit", resp.UnitName)
@@ -418,7 +418,7 @@ func TestCreateQRCode_GS09(t *testing.T) {
 		},
 		{
 			name:  "GS-09d should use Self when the creator display name is empty",
-			setup: func(w *world) { w.dir.displayName = ""; w.build() },
+			setup: func(w *world) { w.dir.DisplayName = ""; w.build() },
 			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
 				require.NoError(t, err)
 				assert.Equal(t, "Self", resp.CreatorName)
@@ -426,7 +426,7 @@ func TestCreateQRCode_GS09(t *testing.T) {
 		},
 		{
 			name:  "GS-09d should use Self when the creator display name is blank",
-			setup: func(w *world) { w.dir.displayName = "   "; w.build() },
+			setup: func(w *world) { w.dir.DisplayName = "   "; w.build() },
 			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
 				require.NoError(t, err)
 				assert.Equal(t, "Self", resp.CreatorName)
@@ -434,7 +434,7 @@ func TestCreateQRCode_GS09(t *testing.T) {
 		},
 		{
 			name:  "GS-09d should use Self when the creator display name lookup fails",
-			setup: func(w *world) { w.dir.displayName, w.dir.displayErr = "Ana", errors.New("x"); w.build() },
+			setup: func(w *world) { w.dir.DisplayName, w.dir.DisplayErr = "Ana", errors.New("x"); w.build() },
 			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
 				require.NoError(t, err)
 				assert.Equal(t, "Self", resp.CreatorName)
@@ -442,7 +442,7 @@ func TestCreateQRCode_GS09(t *testing.T) {
 		},
 		{
 			name:  "GS-09e should create the grant without an image when the code is too long",
-			setup: func(w *world) { w.qr.codes = []string{strings.Repeat("A", 4000)} },
+			setup: func(w *world) { w.qr.Codes = []string{strings.Repeat("A", 4000)} },
 			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
 				require.NoError(t, err)
 				assert.Empty(t, resp.QRCodeURL)
@@ -488,7 +488,7 @@ func TestCreatePreAuth_GS10(t *testing.T) {
 			run: func(t *testing.T) {
 				w := newWorld()
 				neighbour := uuid.New()
-				w.dir.members = []uuid.UUID{w.userID, neighbour}
+				w.dir.Members = []uuid.UUID{w.userID, neighbour}
 				n := w.withNotifier()
 				from, until := time.Now(), time.Now().Add(3*time.Hour)
 				detail := "entrega"
@@ -503,10 +503,10 @@ func TestCreatePreAuth_GS10(t *testing.T) {
 				assert.Equal(t, VisitorTypeDelivery, r.VisitorType)
 				require.NotNil(t, r.Details)
 				assert.Equal(t, detail, *r.Details)
-				issued, _ := w.qr.counts()
+				issued, _ := w.qr.Counts()
 				assert.Zero(t, issued, "PRE_AUTH no usa el sistema QR")
 				assert.Nil(t, g.QRCodeHash)
-				e := w.aud.only(t)
+				e := w.aud.Only(t)
 				assert.Equal(t, audit.ResultAllowed, e.Result)
 				assert.Equal(t, ActionCreateGrant, e.Action)
 				ev := waitEvent(t, *n)
@@ -560,8 +560,8 @@ func TestGetAccessGrant_GS11(t *testing.T) {
 
 			assert.ErrorIs(t, err, ErrUnitAccessDenied)
 			assert.Nil(t, got)
-			assert.Zero(t, w.mem.callCount(), "no debe consultarse la membresia de un pase de otro conjunto")
-			e := w.aud.only(t)
+			assert.Zero(t, w.mem.CallCount(), "no debe consultarse la membresia de un pase de otro conjunto")
+			e := w.aud.Only(t)
 			assert.Equal(t, audit.ResultDenied, e.Result)
 			assert.Equal(t, ActionGetGrant, e.Action)
 			assert.Equal(t, tc.expectedReason, e.Reason)
@@ -602,7 +602,7 @@ func TestGetAccessGrant_GS12(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.mem.ok = tc.isMember
+			w.mem.OK = tc.isMember
 			id := uuid.New()
 			if tc.existing {
 				id = w.grant(nil).ID
@@ -611,7 +611,7 @@ func TestGetAccessGrant_GS12(t *testing.T) {
 			got, err := w.svc.GetAccessGrant(w.ctx(), w.complexID, w.userID, id)
 
 			assert.ErrorIs(t, err, tc.expectedErr)
-			assert.Len(t, w.aud.all(), tc.expectedAudits)
+			assert.Len(t, w.aud.All(), tc.expectedAudits)
 			if tc.expectedErr != nil {
 				assert.Nil(t, got)
 			} else {
@@ -619,7 +619,7 @@ func TestGetAccessGrant_GS12(t *testing.T) {
 				assert.Equal(t, id, got.ID)
 			}
 			if tc.expectedAudits == 1 {
-				e := w.aud.only(t)
+				e := w.aud.Only(t)
 				assert.Equal(t, audit.ResultDenied, e.Result)
 				assert.Equal(t, ErrUnitAccessDenied.Error(), e.Reason)
 			}
@@ -643,7 +643,7 @@ func TestCancelAccessGrant_GS13(t *testing.T) {
 		{
 			name: "GS-13b should deny and keep the grant ACTIVE when the user is not a member",
 			setup: func(w *world) AccessGrant {
-				w.mem.ok = false
+				w.mem.OK = false
 				return w.grant(nil)
 			},
 		},
@@ -659,7 +659,7 @@ func TestCancelAccessGrant_GS13(t *testing.T) {
 			assert.ErrorIs(t, err, ErrUnitAccessDenied)
 			assert.Zero(t, w.repo.count("CancelAccessGrant"))
 			assert.Equal(t, StatusActive, w.repo.snapshot(g.ID).Status, "el pase no debe cancelarse")
-			e := w.aud.only(t)
+			e := w.aud.Only(t)
 			assert.Equal(t, audit.ResultDenied, e.Result)
 			assert.Equal(t, ActionCancelGrant, e.Action)
 		})
@@ -682,7 +682,7 @@ func TestCancelAccessGrant_GS14(t *testing.T) {
 			run: func(t *testing.T) {
 				w := newWorld()
 				neighbour := uuid.New()
-				w.dir.members = []uuid.UUID{w.userID, neighbour}
+				w.dir.Members = []uuid.UUID{w.userID, neighbour}
 				n := w.withNotifier()
 				g := w.grant(nil)
 
@@ -690,7 +690,7 @@ func TestCancelAccessGrant_GS14(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.Equal(t, StatusCancelled, w.repo.snapshot(g.ID).Status)
-				e := w.aud.only(t)
+				e := w.aud.Only(t)
 				assert.Equal(t, audit.ResultAllowed, e.Result)
 				assert.Equal(t, ActionCancelGrant, e.Action)
 				require.NotNil(t, e.ResourceID)
@@ -720,7 +720,7 @@ func TestCancelAccessGrant_GS14(t *testing.T) {
 				err := w.svc.CancelAccessGrant(w.ctx(), w.complexID, w.userID, g.ID)
 
 				assert.ErrorIs(t, err, boom)
-				assert.Empty(t, w.aud.all())
+				assert.Empty(t, w.aud.All())
 			},
 		},
 	}
@@ -777,7 +777,7 @@ func TestCreateQRBatch_GS16(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.qr.issueErr = tc.issueErr
+			w.qr.IssueErr = tc.issueErr
 			if tc.issueErr != nil {
 				w.svc.repo = noCallsRepo{t}
 			}
@@ -791,10 +791,10 @@ func TestCreateQRBatch_GS16(t *testing.T) {
 				assert.ErrorIs(t, err, tc.expectedErr)
 				if tc.expectedMsg != "" {
 					assert.ErrorContains(t, err, tc.expectedMsg)
-					assert.Empty(t, w.aud.all())
+					assert.Empty(t, w.aud.All())
 					return
 				}
-				e := w.aud.only(t)
+				e := w.aud.Only(t)
 				assert.Equal(t, audit.ResultDenied, e.Result)
 				assert.Equal(t, tc.expectedReason, e.Reason)
 				return
@@ -804,9 +804,9 @@ func TestCreateQRBatch_GS16(t *testing.T) {
 			assert.Equal(t, 1, w.repo.count("CreateAccessGrantsTx"), "todo debe ir en UNA transaccion")
 			assert.Zero(t, w.repo.count("CreateAccessGrant"))
 			assert.Len(t, w.repo.txReqs[0], tc.quantity)
-			issued, _ := w.qr.counts()
+			issued, _ := w.qr.Counts()
 			assert.Equal(t, tc.quantity, issued)
-			e := w.aud.only(t)
+			e := w.aud.Only(t)
 			assert.Equal(t, audit.ResultAllowed, e.Result)
 			assert.Equal(t, tc.expectedReason, e.Reason)
 		})
@@ -840,7 +840,7 @@ func TestQRSystemStatus_GS17(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.qr.avail = tc.avail
+			w.qr.Avail = tc.avail
 			if !tc.wired {
 				w.svc.qr = nil
 			}
@@ -863,7 +863,7 @@ func TestNotify_GS18(t *testing.T) {
 	expectNothing := func(t *testing.T, n *chanNotifier, wait time.Duration) {
 		t.Helper()
 		select {
-		case ev := <-n.events:
+		case ev := <-n.Events:
 			assert.Fail(t, "no se esperaba notificacion", "%+v", ev)
 		case <-time.After(wait):
 		}
@@ -876,7 +876,7 @@ func TestNotify_GS18(t *testing.T) {
 			name: "GS-18a should use the default texts when the visitor and unit names are blank",
 			run: func(t *testing.T) {
 				w := newWorld()
-				w.dir.members, w.dir.unitName = []uuid.UUID{uuid.New()}, "  "
+				w.dir.Members, w.dir.UnitName = []uuid.UUID{uuid.New()}, "  "
 				n := w.withNotifier()
 
 				w.svc.notify(w.ctx(), eventGrantCreated, grant(w, "  "), nil)
@@ -890,7 +890,7 @@ func TestNotify_GS18(t *testing.T) {
 			name: "GS-18b should include the visitor and unit names in the body when the grant is cancelled",
 			run: func(t *testing.T) {
 				w := newWorld()
-				w.dir.members = []uuid.UUID{uuid.New()}
+				w.dir.Members = []uuid.UUID{uuid.New()}
 				n := w.withNotifier()
 
 				w.svc.notify(w.ctx(), eventGrantCancelled, grant(w, "Juan"), nil)
@@ -905,7 +905,7 @@ func TestNotify_GS18(t *testing.T) {
 			name: "GS-18c should not notify when resolving the members fails",
 			run: func(t *testing.T) {
 				w := newWorld()
-				w.dir.membersErr = errors.New("directory down")
+				w.dir.MembersErr = errors.New("directory down")
 				n := w.withNotifier()
 
 				w.svc.notify(w.ctx(), eventGrantCreated, grant(w, "Juan"), nil)
@@ -917,7 +917,7 @@ func TestNotify_GS18(t *testing.T) {
 			name: "GS-18d should not notify when the event is unknown",
 			run: func(t *testing.T) {
 				w := newWorld()
-				w.dir.members = []uuid.UUID{uuid.New()}
+				w.dir.Members = []uuid.UUID{uuid.New()}
 				n := w.withNotifier()
 
 				w.svc.notify(w.ctx(), "otro_evento", grant(w, "Juan"), nil)
@@ -1032,9 +1032,9 @@ func (w *world) createOps() map[string]func() error {
 // (el mock estricto ya falla si se toca), QR no emitido y auditoría DENIED.
 func assertDeniedGuard(t *testing.T, w *world, err error) {
 	t.Helper()
-	issued, _ := w.qr.counts()
+	issued, _ := w.qr.Counts()
 	assert.Zero(t, issued, "no debe emitirse ningun QR antes de pasar las guardas")
-	e := w.aud.only(t)
+	e := w.aud.Only(t)
 	assert.Equal(t, audit.ResultDenied, e.Result)
 	assert.Equal(t, ActionCreateGrant, e.Action)
 	assert.Equal(t, err.Error(), e.Reason)

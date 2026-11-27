@@ -80,11 +80,11 @@ func TestResidentMovement_AL08a(t *testing.T) {
 			require.Equal(t, tc.expectedStatus, rec.Code, rec.Body.String())
 			assert.Equal(t, tc.expectedCode, decode(t, rec).Error.Code)
 			if tc.expectedAudit == "" {
-				assert.Empty(t, f.aud.entries, "no debia auditar")
+				assert.Empty(t, f.aud.All(), "no debia auditar")
 				return
 			}
-			require.Len(t, f.aud.entries, 1)
-			e := f.aud.entries[0]
+			require.Len(t, f.aud.All(), 1)
+			e := f.aud.All()[0]
 			assert.Equal(t, audit.ResultDenied, e.Result)
 			assert.Equal(t, tc.expectedAudit, e.Action)
 			assert.Nil(t, e.ResourceID)
@@ -129,11 +129,11 @@ func TestResidentMovement_AL08b(t *testing.T) {
 
 			require.Equal(t, tc.expectedStatus, rec.Code, rec.Body.String())
 			if tc.expectedAction == "" {
-				assert.Empty(t, f.aud.entries)
+				assert.Empty(t, f.aud.All())
 				return
 			}
-			require.Len(t, f.aud.entries, 1)
-			e := f.aud.entries[0]
+			require.Len(t, f.aud.All(), 1)
+			e := f.aud.All()[0]
 			assert.Equal(t, audit.ResultAllowed, e.Result)
 			assert.Equal(t, tc.expectedAction, e.Action)
 			require.NotNil(t, e.ResourceID)
@@ -193,7 +193,7 @@ func TestResidentMovement_AL08c(t *testing.T) {
 
 			assert.Equal(t, tc.expectedStatus, rec.Code, rec.Body.String())
 			assert.Zero(t, f.repo.residentCalls, "no debia llamarse al repo")
-			assert.Empty(t, f.aud.entries, "no debia auditar")
+			assert.Empty(t, f.aud.All(), "no debia auditar")
 		})
 	}
 }
@@ -202,7 +202,7 @@ func TestResidentMovement_AL08c(t *testing.T) {
 func TestResidentMovement_AL08d(t *testing.T) {
 	testCases := []struct {
 		name             string
-		setup            func(f *fixture, spy *logSpy)
+		setup            func(f *fixture, logs *logSpy)
 		repoErr          error
 		movement         string
 		expectedStatus   int
@@ -217,9 +217,9 @@ func TestResidentMovement_AL08d(t *testing.T) {
 		},
 		{
 			name: "should keep the 201 response and log the failure when the audit write fails",
-			setup: func(f *fixture, spy *logSpy) {
-				f.aud.err = errors.New("db caida")
-				f.h.logger = slog.New(spy)
+			setup: func(f *fixture, logs *logSpy) {
+				f.aud.Err = errors.New("db caida")
+				f.h.logger = slog.New(logs)
 			},
 			movement:         MovementEntry,
 			expectedStatus:   http.StatusCreated,
@@ -230,15 +230,15 @@ func TestResidentMovement_AL08d(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture()
-			spy := &logSpy{}
-			tc.setup(f, spy)
+			logs := &logSpy{}
+			tc.setup(f, logs)
 			f.repo.residentErr = tc.repoErr
 			f.repo.residentLog, f.repo.residentNew = sampleLog(tc.movement, ResultAuthorized), true
 
 			rec := f.do(t, f.ctx(), f.h.ResidentMovement, http.MethodPost, "/x", residentBody(tc.movement))
 
 			assert.Equal(t, tc.expectedStatus, rec.Code)
-			assert.Len(t, spy.msgs, tc.expectedLogCount, "debia registrar el fallo de auditoria")
+			assert.Len(t, logs.msgs, tc.expectedLogCount, "debia registrar el fallo de auditoria")
 		})
 	}
 }
