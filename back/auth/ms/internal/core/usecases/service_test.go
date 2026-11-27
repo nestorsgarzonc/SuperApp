@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"superapp/auth/internal/core/domain"
 	"superapp/auth/internal/core/ports/repository"
 	"superapp/auth/internal/core/ports/security"
@@ -21,6 +24,448 @@ import (
 	sessions "superapp/auth/internal/core/usecases/sessions"
 	users "superapp/auth/internal/core/usecases/users"
 )
+
+func TestRegister(t *testing.T) {
+	testCases := []struct {
+		name                 string
+		email                string
+		password             string
+		expectedErr          error
+		expectedEmail        string
+		expectedPersistEmail string
+		expectedPersistHash  string
+	}{
+		{
+			name:                 "should normalize the email and store only the hash when registration is valid",
+			email:                "  User@Example.Test ",
+			password:             "a-strong-password",
+			expectedEmail:        "user@example.test",
+			expectedPersistEmail: "user@example.test",
+			expectedPersistHash:  "bcrypt-hash",
+		},
+		{
+			name:        "should return ErrInvalidArgument when password is too weak",
+			email:       "x@y.test",
+			password:    "short",
+			expectedErr: domain.ErrInvalidArgument,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &testRepository{}
+			s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
+
+			user, err := s.Register(context.Background(), tc.email, tc.password, "User")
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedEmail, user.Email)
+			assert.Equal(t, tc.expectedPersistEmail, repo.createdEmail)
+			assert.Equal(t, tc.expectedPersistHash, repo.createdHash)
+		})
+	}
+}
+
+func TestCheckPermissionValidation(t *testing.T) {
+	testCases := []struct {
+		name           string
+		permissionCode string
+		expectedErr    error
+	}{
+		{
+			name:           "should return ErrInvalidArgument when permission code is invalid",
+			permissionCode: "invalid permission code",
+			expectedErr:    domain.ErrInvalidArgument,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			service := authorizationusecase.New(&testRepository{})
+
+			_, err := service.CheckPermission(context.Background(), authorizationusecase.CheckPermissionRequester{
+				UserID: "user-id", PermissionCode: tc.permissionCode,
+			})
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+		})
+	}
+}
+
+func TestLogin(t *testing.T) {
+	activeUser := &domain.User{ID: "u1", Email: "user@example.test", Status: "ACTIVE"}
+	inactiveUser := &domain.User{ID: "u1", Email: "inactive@example.test", Status: "DISABLED"}
+	testCases := []struct {
+		name                  string
+		user                  *domain.User
+		email                 string
+		password              string
+		expectedErr           error
+		expectedBurned        int
+		expectedSessionFlow   bool
+		expectedUserID        string
+		expectedAccessToken   string
+		expectRefreshNotEmpty bool
+	}{
+		{
+			name:           "should return ErrInvalidCredentials and burn a dummy hash when the account does not exist",
+			user:           activeUser,
+			email:          "missing@example.test",
+			password:       "wrong",
+			expectedErr:    domain.ErrInvalidCredentials,
+			expectedBurned: 1,
+		},
+		{
+			name:        "should return ErrInvalidCredentials when the account is inactive",
+			user:        inactiveUser,
+			email:       "inactive@example.test",
+			password:    "correct-password",
+			expectedErr: domain.ErrInvalidCredentials,
+		},
+		{
+			name:                  "should create a session and return tokens when credentials are valid",
+			user:                  activeUser,
+			email:                 " USER@example.test ",
+			password:              "correct-password",
+			expectedSessionFlow:   true,
+			expectedUserID:        "u1",
+			expectedAccessToken:   "signed-access-token",
+			expectRefreshNotEmpty: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			pw := &testPasswords{}
+			repo := &testRepository{user: tc.user, hash: "hash"}
+			s := newTestApplication(repo, pw, testTokens{}, testIDs(), contracts.Config{AccessTTL: time.Minute, RefreshTTL: time.Hour})
+
+			user, pair, err := s.Login(context.Background(), tc.email, tc.password, "phone", "ua", "127.0.0.1")
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedBurned, pw.burned)
+			assert.Equal(t, tc.expectedSessionFlow, repo.loginUpdated)
+			assert.Equal(t, tc.expectedSessionFlow, repo.sessionCreated)
+			assert.Equal(t, tc.expectedUserID, user.ID)
+			assert.Equal(t, tc.expectedAccessToken, pair.AccessToken)
+			assert.Equal(t, tc.expectRefreshNotEmpty, pair.RefreshToken != "")
+		})
+	}
+}
+
+func TestRefresh(t *testing.T) {
+	testCases := []struct {
+		name         string
+		presented    string
+		expectedHash int
+	}{
+		{
+			name:         "should rotate the token and persist only a 64-char hash when refreshing",
+			presented:    "presented-refresh-token",
+			expectedHash: 64,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &testRepository{}
+			s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{RefreshTTL: time.Hour})
+
+			pair, err := s.Refresh(context.Background(), tc.presented)
+
+			require.NoError(t, err)
+			assert.NotEmpty(t, pair.RefreshToken)
+			assert.NotEqual(t, tc.presented, repo.refreshHash)
+			assert.Len(t, repo.rotatedHash, tc.expectedHash)
+			assert.NotEqual(t, pair.RefreshToken, repo.rotatedHash)
+		})
+	}
+}
+
+func TestCreateRoleValidation(t *testing.T) {
+	testCases := []struct {
+		name        string
+		requester   roleusecase.CreateRequester
+		expectedErr error
+	}{
+		{
+			name:        "should return ErrInvalidArgument when a TENANT role has no tenant id",
+			requester:   roleusecase.CreateRequester{Code: "TENANT_MANAGER", Name: "Manager", Scope: "TENANT"},
+			expectedErr: domain.ErrInvalidArgument,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestApplication(&testRepository{}, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
+
+			_, err := s.CreateRole(context.Background(), tc.requester)
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+		})
+	}
+}
+
+func TestCreatePermissionValidation(t *testing.T) {
+	testCases := []struct {
+		name        string
+		code        string
+		expectedErr error
+	}{
+		{
+			name:        "should return ErrInvalidArgument when the permission code is not namespaced",
+			code:        "ADMIN",
+			expectedErr: domain.ErrInvalidArgument,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestApplication(&testRepository{}, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
+
+			_, err := s.CreatePermission(context.Background(), permissionusecase.CreateRequester{Code: tc.code})
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+		})
+	}
+}
+
+func TestLogout(t *testing.T) {
+	testCases := []struct {
+		name  string
+		token string
+	}{
+		{name: "should pass a one-way hash of the refresh token to the repository when logging out", token: "opaque-refresh-token"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &revocationRepository{}
+			s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
+
+			err := s.Logout(context.Background(), tc.token)
+
+			require.NoError(t, err)
+			assert.NotEmpty(t, repo.refreshHash)
+			assert.NotEqual(t, tc.token, repo.refreshHash)
+		})
+	}
+}
+
+func TestLogoutAll(t *testing.T) {
+	testCases := []struct {
+		name           string
+		userID         string
+		expectedUserID string
+	}{
+		{name: "should revoke every session of the caller when logging out of all devices", userID: "user-123", expectedUserID: "user-123"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &revocationRepository{}
+			s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
+
+			_, err := s.LogoutAll(context.Background(), sessions.LogoutAllRequester{UserID: tc.userID})
+
+			require.NoError(t, err)
+			assert.True(t, repo.allCalled)
+			assert.Equal(t, tc.expectedUserID, repo.userID)
+		})
+	}
+}
+
+func TestUpdateUser(t *testing.T) {
+	email, name := " NEW@EXAMPLE.TEST ", " New Name "
+	validStatus, invalidStatus := "LOCKED", "SUPERUSER"
+	testCases := []struct {
+		name                string
+		status              *string
+		expectedErr         error
+		expectedUpdatedID   string
+		expectedStatusID    string
+		expectedStatusValue string
+	}{
+		{
+			name:                "should persist the update and status when the status is valid",
+			status:              &validStatus,
+			expectedUpdatedID:   "user-1",
+			expectedStatusID:    "user-1",
+			expectedStatusValue: "LOCKED",
+		},
+		{
+			name:        "should return ErrInvalidArgument and not reach the repository when the status is invalid",
+			status:      &invalidStatus,
+			expectedErr: domain.ErrInvalidArgument,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &managementRepository{user: &domain.User{ID: "user-1"}}
+			s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
+
+			_, err := s.UpdateUser(context.Background(), users.UpdateRequester{ID: "user-1", Email: &email, FullName: &name, Status: tc.status})
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedUpdatedID, repo.updatedUserID)
+			assert.Equal(t, tc.expectedStatusID, repo.statusUserID)
+			assert.Equal(t, tc.expectedStatusValue, repo.status)
+		})
+	}
+}
+
+func TestRolePermissionManagementAndAuthorizationDelegation(t *testing.T) {
+	tenant := "tenant-1"
+	updatedName, updatedCode := "Resident Updated", "homes.write"
+	testCases := []struct {
+		name string
+		run  func(t *testing.T, s *testApplication, repo *managementRepository)
+	}{
+		{
+			name: "should return the generated role and persist its tenant when creating a role",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				role, err := s.CreateRole(context.Background(), roleusecase.CreateRequester{Code: "TENANT_ADMIN", Name: "Tenant Admin", Scope: "TENANT", TenantID: &tenant})
+
+				require.NoError(t, err)
+				assert.NotEmpty(t, role.ID)
+				assert.True(t, role.Enabled)
+				assert.Equal(t, role.ID, repo.role.ID)
+				require.NotNil(t, repo.role.TenantID)
+				assert.Equal(t, tenant, *repo.role.TenantID)
+			},
+		},
+		{
+			name: "should delegate to the repository when updating a role",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				_, err := s.UpdateRole(context.Background(), roleusecase.UpdateRequester{RoleID: "role-1", Name: &updatedName, TenantID: &tenant})
+
+				require.NoError(t, err)
+				assert.Equal(t, "role-1", repo.updatedRoleID)
+			},
+		},
+		{
+			name: "should delegate to the repository when deleting a role",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				_, err := s.DeleteRole(context.Background(), roleusecase.DeleteRequester{RoleID: "role-1", TenantID: &tenant})
+
+				require.NoError(t, err)
+				assert.Equal(t, "role-1", repo.deletedRoleID)
+			},
+		},
+		{
+			name: "should return the generated permission id when creating a permission",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				permission, err := s.CreatePermission(context.Background(), permissionusecase.CreateRequester{Code: "homes.read", Description: "Read homes"})
+
+				require.NoError(t, err)
+				assert.NotEmpty(t, permission.ID)
+				assert.Equal(t, permission.ID, repo.permission.ID)
+			},
+		},
+		{
+			name: "should delegate to the repository when updating a permission",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				_, err := s.UpdatePermission(context.Background(), permissionusecase.UpdateRequester{PermissionID: "permission-1", Code: &updatedCode})
+
+				require.NoError(t, err)
+				assert.Equal(t, "permission-1", repo.updatedPermissionID)
+			},
+		},
+		{
+			name: "should delegate to the repository when deleting a permission",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				_, err := s.DeletePermission(context.Background(), permissionusecase.DeleteRequester{PermissionID: "permission-1"})
+
+				require.NoError(t, err)
+				assert.Equal(t, "permission-1", repo.deletedPermissionID)
+			},
+		},
+		{
+			name: "should delegate to the repository when granting a permission to a role",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				_, err := s.GrantPermission(context.Background(), authorizationusecase.RolePermissionParams{RoleID: "role-1", PermissionID: "permission-1", TenantID: &tenant})
+
+				require.NoError(t, err)
+				assert.Equal(t, "role-1:permission-1", repo.grantedRole)
+			},
+		},
+		{
+			name: "should delegate to the repository when revoking a permission from a role",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				_, err := s.RevokePermission(context.Background(), authorizationusecase.RolePermissionParams{RoleID: "role-1", PermissionID: "permission-1", TenantID: &tenant})
+
+				require.NoError(t, err)
+				assert.Equal(t, "role-1:permission-1", repo.revokedRole)
+			},
+		},
+		{
+			name: "should keep the actor and tenant context when assigning a role",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				_, err := s.AssignRole(context.Background(), authorizationusecase.AssignRoleParams{UserID: "user-1", RoleID: "role-1", TenantID: &tenant, ActorID: "actor-1"})
+
+				require.NoError(t, err)
+				assert.Equal(t, "user-1", repo.assignedUser)
+				assert.Equal(t, "role-1", repo.assignedRole)
+				assert.Equal(t, "actor-1", repo.assignedActor)
+				require.NotNil(t, repo.assignedTenant)
+				assert.Equal(t, tenant, *repo.assignedTenant)
+			},
+		},
+		{
+			name: "should delegate to the repository when removing a role from a user",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				_, err := s.RevokeRole(context.Background(), authorizationusecase.RevokeRoleParams{UserID: "user-1", RoleID: "role-1", TenantID: &tenant})
+
+				require.NoError(t, err)
+				assert.Equal(t, "user-1", repo.revokedUser)
+				assert.Equal(t, "role-1", repo.revokedAssignedRole)
+			},
+		},
+		{
+			name: "should return every role when the user has multiple effective roles",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				roles, err := s.EffectiveRoles(context.Background(), authorizationusecase.EffectiveRolesRequester{UserID: "user-1", TenantID: &tenant})
+
+				require.NoError(t, err)
+				assert.Len(t, roles.Roles, 2)
+			},
+		},
+		{
+			name: "should return every permission when the user has multiple roles",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				permissions, err := s.EffectivePermissions(context.Background(), authorizationusecase.EffectivePermissionsRequester{UserID: "user-1", TenantID: &tenant})
+
+				require.NoError(t, err)
+				assert.Len(t, permissions.Permissions, 2)
+			},
+		},
+		{
+			name: "should allow the permission when the repository grants it",
+			run: func(t *testing.T, s *testApplication, repo *managementRepository) {
+				result, err := s.CheckPermission(context.Background(), authorizationusecase.CheckPermissionRequester{UserID: "user-1", PermissionCode: "homes.read", TenantID: &tenant})
+
+				require.NoError(t, err)
+				assert.True(t, result.Allowed)
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &managementRepository{
+				role:                 domain.Role{ID: "role-1"},
+				permission:           domain.Permission{ID: "permission-1"},
+				effectiveRoles:       []domain.Role{{ID: "role-1", Code: "RESIDENT"}, {ID: "role-2", Code: "OWNER"}},
+				effectivePermissions: []string{"homes.read", "payments.read"},
+				allowed:              true,
+			}
+			s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
+
+			tc.run(t, s, repo)
+		})
+	}
+}
 
 type testRepository struct {
 	repository.UserRepository
@@ -175,87 +620,6 @@ func (testTokens) JWKS() map[string]any                         { return nil }
 
 func testIDs() security.IDGenerator { return func() string { return "generated-id" } }
 
-func TestRegisterNormalizesEmailAndStoresHash(t *testing.T) {
-	repo := &testRepository{}
-	s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
-	u, err := s.Register(context.Background(), "  User@Example.Test ", "a-strong-password", "User")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if u.Email != "user@example.test" || repo.createdEmail != "user@example.test" || repo.createdHash != "bcrypt-hash" {
-		t.Fatalf("email/hash not normalized or hashed: %#v %#v", u, repo)
-	}
-}
-func TestRegisterRejectsWeakPassword(t *testing.T) {
-	s := newTestApplication(&testRepository{}, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
-	if _, err := s.Register(context.Background(), "x@y.test", "short", "User"); !errors.Is(err, domain.ErrInvalidArgument) {
-		t.Fatalf("expected invalid argument, got %v", err)
-	}
-}
-func TestCheckPermissionRejectsInvalidCode(t *testing.T) {
-	service := authorizationusecase.New(&testRepository{})
-	_, err := service.CheckPermission(context.Background(), authorizationusecase.CheckPermissionRequester{
-		UserID: "user-id", PermissionCode: "invalid permission code",
-	})
-	if !errors.Is(err, domain.ErrInvalidArgument) {
-		t.Fatalf("expected invalid argument, got %v", err)
-	}
-}
-
-func TestLoginGenericCredentialsAndCreatesSession(t *testing.T) {
-	pw := &testPasswords{}
-	repo := &testRepository{user: &domain.User{ID: "u1", Email: "user@example.test", Status: "ACTIVE"}, hash: "hash"}
-	s := newTestApplication(repo, pw, testTokens{}, testIDs(), contracts.Config{AccessTTL: time.Minute, RefreshTTL: time.Hour})
-	if _, _, err := s.Login(context.Background(), "missing@example.test", "wrong", "", "", ""); !errors.Is(err, domain.ErrInvalidCredentials) {
-		t.Fatalf("missing account error: %v", err)
-	}
-	if pw.burned != 1 {
-		t.Fatal("missing email did not take dummy hash path")
-	}
-	u, pair, err := s.Login(context.Background(), " USER@example.test ", "correct-password", "phone", "ua", "127.0.0.1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if u.ID != "u1" || pair.AccessToken != "signed-access-token" || pair.RefreshToken == "" || !repo.loginUpdated || !repo.sessionCreated {
-		t.Fatalf("login did not complete session flow: %#v %#v", u, pair)
-	}
-}
-func TestInactiveAccountUsesGenericCredentialFailure(t *testing.T) {
-	repo := &testRepository{user: &domain.User{ID: "u1", Email: "inactive@example.test", Status: "DISABLED"}, hash: "hash"}
-	s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
-	if _, _, err := s.Login(context.Background(), "inactive@example.test", "correct-password", "", "", ""); !errors.Is(err, domain.ErrInvalidCredentials) {
-		t.Fatalf("expected generic credential error, got %v", err)
-	}
-}
-
-func TestRefreshRotatesAndOnlyPersistsHash(t *testing.T) {
-	repo := &testRepository{}
-	s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{RefreshTTL: time.Hour})
-	pair, err := s.Refresh(context.Background(), "presented-refresh-token")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pair.RefreshToken == "" || repo.refreshHash == "presented-refresh-token" || len(repo.rotatedHash) != 64 || repo.rotatedHash == pair.RefreshToken {
-		t.Fatalf("refresh token was not replaced with a hash-only persistence value: %#v %#v", pair, repo)
-	}
-}
-
-func TestTenantRoleRequiresTenantScope(t *testing.T) {
-	s := newTestApplication(&testRepository{}, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
-	_, err := s.CreateRole(context.Background(), roleusecase.CreateRequester{Code: "TENANT_MANAGER", Name: "Manager", Scope: "TENANT"})
-	if !errors.Is(err, domain.ErrInvalidArgument) {
-		t.Fatalf("expected tenant scope validation, got %v", err)
-	}
-}
-
-func TestPermissionCodeMustBeNamespaced(t *testing.T) {
-	s := newTestApplication(&testRepository{}, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
-	_, err := s.CreatePermission(context.Background(), permissionusecase.CreateRequester{Code: "ADMIN"})
-	if !errors.Is(err, domain.ErrInvalidArgument) {
-		t.Fatalf("expected namespaced permission validation, got %v", err)
-	}
-}
-
 type revocationRepository struct {
 	testRepository
 	refreshHash, userID string
@@ -270,28 +634,6 @@ func (r *revocationRepository) RevokeAllSessions(_ context.Context, userID strin
 	r.userID = userID
 	r.allCalled = true
 	return nil
-}
-
-func TestLogoutRevokesRefreshTokenByHash(t *testing.T) {
-	repo := &revocationRepository{}
-	s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
-	if err := s.Logout(context.Background(), "opaque-refresh-token"); err != nil {
-		t.Fatal(err)
-	}
-	if repo.refreshHash == "" || repo.refreshHash == "opaque-refresh-token" {
-		t.Fatalf("logout did not pass a one-way token hash to repository: %q", repo.refreshHash)
-	}
-}
-
-func TestLogoutAllRevokesSessionsForAuthenticatedUser(t *testing.T) {
-	repo := &revocationRepository{}
-	s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
-	if _, err := s.LogoutAll(context.Background(), sessions.LogoutAllRequester{UserID: "user-123"}); err != nil {
-		t.Fatal(err)
-	}
-	if !repo.allCalled || repo.userID != "user-123" {
-		t.Fatalf("logout-all did not revoke sessions for caller: %+v", repo)
-	}
 }
 
 type managementRepository struct {
@@ -388,89 +730,4 @@ func (r *managementRepository) EffectivePermissions(context.Context, string, *st
 }
 func (r *managementRepository) PermissionAllowed(context.Context, repository.PermissionAllowedParams) (bool, error) {
 	return r.allowed, nil
-}
-
-func TestUserUpdateStatusAndActivationValidation(t *testing.T) {
-	repo := &managementRepository{user: &domain.User{ID: "user-1"}}
-	s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
-	email, name, status := " NEW@EXAMPLE.TEST ", " New Name ", "LOCKED"
-	if _, err := s.UpdateUser(context.Background(), users.UpdateRequester{ID: "user-1", Email: &email, FullName: &name, Status: &status}); err != nil {
-		t.Fatal(err)
-	}
-	if repo.updatedUserID != "user-1" || repo.statusUserID != "user-1" || repo.status != status {
-		t.Fatalf("update did not reach repository: %q", repo.updatedUserID)
-	}
-	repo.updatedUserID = ""
-	invalidStatus := "SUPERUSER"
-	if _, err := s.UpdateUser(context.Background(), users.UpdateRequester{ID: "user-1", Status: &invalidStatus}); !errors.Is(err, domain.ErrInvalidArgument) {
-		t.Fatalf("invalid status accepted: %v", err)
-	}
-	if repo.updatedUserID != "" {
-		t.Fatalf("invalid status reached repository: %#v", repo)
-	}
-}
-
-func TestRolePermissionManagementAndAuthorizationDelegation(t *testing.T) {
-	tenant := "tenant-1"
-	repo := &managementRepository{
-		effectiveRoles:       []domain.Role{{ID: "role-1", Code: "RESIDENT"}, {ID: "role-2", Code: "OWNER"}},
-		effectivePermissions: []string{"homes.read", "payments.read"},
-		allowed:              true,
-	}
-	s := newTestApplication(repo, &testPasswords{}, testTokens{}, testIDs(), contracts.Config{})
-	createdRole, err := s.CreateRole(context.Background(), roleusecase.CreateRequester{Code: "TENANT_ADMIN", Name: "Tenant Admin", Scope: "TENANT", TenantID: &tenant})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if createdRole.ID == "" || !createdRole.Enabled || repo.role.ID != createdRole.ID || repo.role.TenantID == nil || *repo.role.TenantID != tenant {
-		t.Fatalf("created role did not return generated values: result=%#v persisted=%#v", createdRole, repo.role)
-	}
-	updatedName := "Resident Updated"
-	if _, err := s.UpdateRole(context.Background(), roleusecase.UpdateRequester{RoleID: "role-1", Name: &updatedName, TenantID: &tenant}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.DeleteRole(context.Background(), roleusecase.DeleteRequester{RoleID: "role-1", TenantID: &tenant}); err != nil || repo.deletedRoleID != "role-1" {
-		t.Fatalf("role delete not delegated: id=%s err=%v", repo.deletedRoleID, err)
-	}
-	createdPermission, err := s.CreatePermission(context.Background(), permissionusecase.CreateRequester{Code: "homes.read", Description: "Read homes"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if createdPermission.ID == "" || repo.permission.ID != createdPermission.ID {
-		t.Fatalf("created permission did not return generated ID: result=%#v persisted=%#v", createdPermission, repo.permission)
-	}
-	updatedCode := "homes.write"
-	if _, err := s.UpdatePermission(context.Background(), permissionusecase.UpdateRequester{PermissionID: createdPermission.ID, Code: &updatedCode}); err != nil || repo.updatedPermissionID != createdPermission.ID {
-		t.Fatalf("permission update not delegated: id=%s err=%v", repo.updatedPermissionID, err)
-	}
-	if _, err := s.DeletePermission(context.Background(), permissionusecase.DeleteRequester{PermissionID: createdPermission.ID}); err != nil || repo.deletedPermissionID != createdPermission.ID {
-		t.Fatalf("permission delete not delegated: id=%s err=%v", repo.deletedPermissionID, err)
-	}
-	if _, err := s.GrantPermission(context.Background(), authorizationusecase.RolePermissionParams{RoleID: "role-1", PermissionID: "permission-1", TenantID: &tenant}); err != nil || repo.grantedRole != "role-1:permission-1" {
-		t.Fatalf("permission grant not delegated: %s, %v", repo.grantedRole, err)
-	}
-	if _, err := s.RevokePermission(context.Background(), authorizationusecase.RolePermissionParams{RoleID: "role-1", PermissionID: "permission-1", TenantID: &tenant}); err != nil || repo.revokedRole != "role-1:permission-1" {
-		t.Fatalf("permission revoke not delegated: %s, %v", repo.revokedRole, err)
-	}
-	if _, err := s.AssignRole(context.Background(), authorizationusecase.AssignRoleParams{UserID: "user-1", RoleID: "role-1", TenantID: &tenant, ActorID: "actor-1"}); err != nil || repo.assignedUser != "user-1" || repo.assignedRole != "role-1" {
-		t.Fatalf("role assignment not delegated: %#v err=%v", repo, err)
-	}
-	if repo.assignedActor != "actor-1" || repo.assignedTenant == nil || *repo.assignedTenant != tenant {
-		t.Fatalf("actor or tenant context lost during role assignment: %#v", repo)
-	}
-	if _, err := s.RevokeRole(context.Background(), authorizationusecase.RevokeRoleParams{UserID: "user-1", RoleID: "role-1", TenantID: &tenant}); err != nil || repo.revokedUser != "user-1" || repo.revokedAssignedRole != "role-1" {
-		t.Fatalf("role removal not delegated: %#v err=%v", repo, err)
-	}
-	roles, err := s.EffectiveRoles(context.Background(), authorizationusecase.EffectiveRolesRequester{UserID: "user-1", TenantID: &tenant})
-	if err != nil || len(roles.Roles) != 2 {
-		t.Fatalf("multiple effective roles lost: %v %v", roles, err)
-	}
-	permissions, err := s.EffectivePermissions(context.Background(), authorizationusecase.EffectivePermissionsRequester{UserID: "user-1", TenantID: &tenant})
-	if err != nil || len(permissions.Permissions) != 2 {
-		t.Fatalf("permissions from multiple roles lost: %v %v", permissions, err)
-	}
-	allowed, err := s.CheckPermission(context.Background(), authorizationusecase.CheckPermissionRequester{UserID: "user-1", PermissionCode: "homes.read", TenantID: &tenant})
-	if err != nil || !allowed.Allowed {
-		t.Fatalf("permission check failed: allowed=%v err=%v", allowed.Allowed, err)
-	}
 }

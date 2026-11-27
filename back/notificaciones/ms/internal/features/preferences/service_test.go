@@ -12,6 +12,233 @@ import (
 	"superapp/notificaciones/internal/platform/apperr"
 )
 
+func TestCategories(t *testing.T) {
+	testCases := []struct {
+		name  string
+		check func(t *testing.T)
+	}{
+		{
+			name: "should know every category when it is one of the declared ones",
+			check: func(t *testing.T) {
+				for _, c := range []string{CategorySOS, CategoryCall, CategoryVisitor, CategoryReservation, CategoryVote, CategoryAccount} {
+					assert.True(t, IsKnown(c), c)
+				}
+			},
+		},
+		{
+			name: "should not know a category when it was never declared",
+			check: func(t *testing.T) {
+				assert.False(t, IsKnown("AMENITY"))
+			},
+		},
+		{
+			name: "should map each category to its group when asking for GroupOf",
+			check: func(t *testing.T) {
+				assert.Equal(t, GroupIntercom, GroupOf(CategoryCall))
+				assert.Equal(t, GroupVotes, GroupOf(CategoryVote))
+			},
+		},
+		{
+			name: "should return the categories of the groups when asking for CategoriesOf",
+			check: func(t *testing.T) {
+				assert.Equal(t, []string{CategoryAssembly, CategoryVote}, CategoriesOf([]string{GroupAssemblies, GroupVotes}))
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.check(t)
+		})
+	}
+}
+
+func TestFilterRecipients(t *testing.T) {
+	a, muted, b := uuid.New(), uuid.New(), uuid.New()
+	testCases := []struct {
+		name            string
+		category        string
+		recipients      []uuid.UUID
+		setup           func(repo *mockRepo)
+		expected        []uuid.UUID
+		expectedQueries int
+	}{
+		{
+			name:       "should suppress the muted user with a single query when the group is muted",
+			category:   CategoryAnnouncement,
+			recipients: []uuid.UUID{a, muted, b},
+			setup: func(repo *mockRepo) {
+				repo.set(muted, GroupCommunity, false)
+				repo.set(b, GroupCommunity, true)
+			},
+			expected:        []uuid.UUID{a, b},
+			expectedQueries: 1,
+		},
+		{
+			name:       "should always deliver without hitting the database when the category is visitor",
+			category:   CategoryVisitor,
+			recipients: []uuid.UUID{muted},
+			setup:      func(repo *mockRepo) { repo.set(muted, GroupAccessControl, false) },
+			expected:   []uuid.UUID{muted},
+		},
+		{
+			name:       "should always deliver without hitting the database when the category is SOS",
+			category:   CategorySOS,
+			recipients: []uuid.UUID{muted},
+			setup:      func(repo *mockRepo) { repo.set(muted, GroupAccessControl, false) },
+			expected:   []uuid.UUID{muted},
+		},
+		{
+			name:       "should always deliver without hitting the database when the category is call",
+			category:   CategoryCall,
+			recipients: []uuid.UUID{muted},
+			setup:      func(repo *mockRepo) { repo.set(muted, GroupIntercom, false) },
+			expected:   []uuid.UUID{muted},
+		},
+		{
+			name:       "should always deliver without hitting the database when the category is account",
+			category:   CategoryAccount,
+			recipients: []uuid.UUID{muted},
+			setup:      func(repo *mockRepo) { repo.set(muted, GroupSystem, false) },
+			expected:   []uuid.UUID{muted},
+		},
+		{
+			name:            "should fail open and deliver to everyone when the repository errors",
+			category:        CategoryReservation,
+			recipients:      []uuid.UUID{a},
+			setup:           func(repo *mockRepo) { repo.err = errors.New("boom") },
+			expected:        []uuid.UUID{a},
+			expectedQueries: 1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newMockRepo()
+			tc.setup(repo)
+
+			out := NewChecker(repo).FilterRecipients(context.Background(), tc.recipients, tc.category)
+
+			assert.Equal(t, tc.expected, out)
+			assert.Equal(t, tc.expectedQueries, repo.queries)
+		})
+	}
+}
+
+func TestGetPreferences(t *testing.T) {
+	u := uuid.New()
+	testCases := []struct {
+		name     string
+		setup    func(repo *mockRepo)
+		expected []PreferenceItem
+	}{
+		{
+			name: "should return the design order with defaults and locks when the user muted a mutable and a locked group",
+			setup: func(repo *mockRepo) {
+				repo.set(u, GroupVotes, false)
+				repo.set(u, GroupAccessControl, false)
+			},
+			expected: []PreferenceItem{
+				{Group: GroupAccessControl, Enabled: true, Locked: true},
+				{Group: GroupIntercom, Enabled: true, Locked: true},
+				{Group: GroupReservations, Enabled: true},
+				{Group: GroupCommunity, Enabled: true},
+				{Group: GroupAssemblies, Enabled: true},
+				{Group: GroupVotes, Enabled: false},
+			},
+		},
+		{
+			name:  "should enable every group when the user has no saved preferences",
+			setup: func(*mockRepo) {},
+			expected: []PreferenceItem{
+				{Group: GroupAccessControl, Enabled: true, Locked: true},
+				{Group: GroupIntercom, Enabled: true, Locked: true},
+				{Group: GroupReservations, Enabled: true},
+				{Group: GroupCommunity, Enabled: true},
+				{Group: GroupAssemblies, Enabled: true},
+				{Group: GroupVotes, Enabled: true},
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newMockRepo()
+			tc.setup(repo)
+
+			resp, err := NewService(repo).GetPreferences(context.Background(), u)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, resp.Preferences)
+		})
+	}
+}
+
+func TestUpdatePreferences(t *testing.T) {
+	testCases := []struct {
+		name               string
+		request            UpdatePreferencesRequest
+		expectedValidation bool
+		expectedRows       map[string]bool
+	}{
+		{
+			name: "should save every group when the groups are mutable",
+			request: UpdatePreferencesRequest{Preferences: []PreferenceUpdate{
+				{Group: GroupVotes, Enabled: ptr(false)},
+				{Group: GroupReservations, Enabled: ptr(true)},
+			}},
+			expectedRows: map[string]bool{GroupVotes: false, GroupReservations: true},
+		},
+		{
+			name:               "should return a validation error when the request is empty",
+			request:            UpdatePreferencesRequest{},
+			expectedValidation: true,
+		},
+		{
+			name:               "should return a validation error when the access control group is locked",
+			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupAccessControl, Enabled: ptr(false)}}},
+			expectedValidation: true,
+		},
+		{
+			name:               "should return a validation error when the intercom group is locked",
+			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupIntercom, Enabled: ptr(false)}}},
+			expectedValidation: true,
+		},
+		{
+			name:               "should return a validation error when the group is the system group",
+			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupSystem, Enabled: ptr(false)}}},
+			expectedValidation: true,
+		},
+		{
+			name:               "should return a validation error when the group is unknown",
+			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: "NOPE", Enabled: ptr(false)}}},
+			expectedValidation: true,
+		},
+		{
+			name:               "should return a validation error when enabled is missing",
+			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupVotes}}},
+			expectedValidation: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newMockRepo()
+			user := uuid.New()
+
+			err := NewService(repo).UpdatePreferences(context.Background(), user, tc.request)
+
+			if tc.expectedValidation {
+				assert.True(t, apperr.IsValidation(err))
+				assert.Empty(t, repo.rows)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.expectedRows, repo.rows[user])
+		})
+	}
+}
+
 type mockRepo struct {
 	rows    map[uuid.UUID]map[string]bool
 	err     error
@@ -57,99 +284,3 @@ func (m *mockRepo) Save(_ context.Context, userID uuid.UUID, enabled map[string]
 }
 
 func ptr[T any](v T) *T { return &v }
-
-func TestCategories_EveryCategoryHasAGroup(t *testing.T) {
-	for _, c := range []string{CategorySOS, CategoryCall, CategoryVisitor, CategoryReservation, CategoryVote, CategoryAccount} {
-		assert.True(t, IsKnown(c), c)
-	}
-	assert.Equal(t, GroupIntercom, GroupOf(CategoryCall))
-	assert.Equal(t, GroupVotes, GroupOf(CategoryVote))
-	assert.False(t, IsKnown("AMENITY"))
-	assert.Equal(t, []string{CategoryAssembly, CategoryVote}, CategoriesOf([]string{GroupAssemblies, GroupVotes}))
-}
-
-func TestFilter_MutedGroupSuppressed(t *testing.T) {
-	repo := newMockRepo()
-	a, muted, b := uuid.New(), uuid.New(), uuid.New()
-	repo.set(muted, GroupCommunity, false)
-	repo.set(b, GroupCommunity, true)
-
-	out := NewChecker(repo).FilterRecipients(context.Background(), []uuid.UUID{a, muted, b}, CategoryAnnouncement)
-
-	assert.Equal(t, []uuid.UUID{a, b}, out)
-	assert.Equal(t, 1, repo.queries, "one query per event, not per recipient")
-}
-
-func TestFilter_LockedAndSystemGroupsAlwaysDeliver(t *testing.T) {
-	repo := newMockRepo()
-	u := uuid.New()
-	repo.set(u, GroupAccessControl, false)
-	repo.set(u, GroupIntercom, false)
-
-	for _, c := range []string{CategoryVisitor, CategorySOS, CategoryCall, CategoryAccount} {
-		out := NewChecker(repo).FilterRecipients(context.Background(), []uuid.UUID{u}, c)
-		assert.Equal(t, []uuid.UUID{u}, out, c)
-	}
-	assert.Zero(t, repo.queries, "locked groups never hit the database")
-}
-
-func TestFilter_FailsOpenOnRepoError(t *testing.T) {
-	repo := newMockRepo()
-	repo.err = errors.New("boom")
-	u := uuid.New()
-
-	out := NewChecker(repo).FilterRecipients(context.Background(), []uuid.UUID{u}, CategoryReservation)
-
-	assert.Equal(t, []uuid.UUID{u}, out)
-}
-
-func TestGetPreferences_DesignOrderDefaultsAndLocks(t *testing.T) {
-	repo := newMockRepo()
-	u := uuid.New()
-	repo.set(u, GroupVotes, false)
-	repo.set(u, GroupAccessControl, false)
-
-	resp, err := NewService(repo).GetPreferences(context.Background(), u)
-
-	require.NoError(t, err)
-	assert.Equal(t, []PreferenceItem{
-		{Group: GroupAccessControl, Enabled: true, Locked: true},
-		{Group: GroupIntercom, Enabled: true, Locked: true},
-		{Group: GroupReservations, Enabled: true},
-		{Group: GroupCommunity, Enabled: true},
-		{Group: GroupAssemblies, Enabled: true},
-		{Group: GroupVotes, Enabled: false},
-	}, resp.Preferences)
-}
-
-func TestUpdatePreferences_SavesMutableGroups(t *testing.T) {
-	repo := newMockRepo()
-	u := uuid.New()
-
-	err := NewService(repo).UpdatePreferences(context.Background(), u, UpdatePreferencesRequest{Preferences: []PreferenceUpdate{
-		{Group: GroupVotes, Enabled: ptr(false)},
-		{Group: GroupReservations, Enabled: ptr(true)},
-	}})
-
-	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{GroupVotes: false, GroupReservations: true}, repo.rows[u])
-}
-
-func TestUpdatePreferences_Rejections(t *testing.T) {
-	cases := map[string]UpdatePreferencesRequest{
-		"empty":           {},
-		"locked group":    {Preferences: []PreferenceUpdate{{Group: GroupAccessControl, Enabled: ptr(false)}}},
-		"intercom locked": {Preferences: []PreferenceUpdate{{Group: GroupIntercom, Enabled: ptr(false)}}},
-		"system":          {Preferences: []PreferenceUpdate{{Group: GroupSystem, Enabled: ptr(false)}}},
-		"unknown group":   {Preferences: []PreferenceUpdate{{Group: "NOPE", Enabled: ptr(false)}}},
-		"missing enabled": {Preferences: []PreferenceUpdate{{Group: GroupVotes}}},
-	}
-	for name, req := range cases {
-		t.Run(name, func(t *testing.T) {
-			repo := newMockRepo()
-			err := NewService(repo).UpdatePreferences(context.Background(), uuid.New(), req)
-			assert.True(t, apperr.IsValidation(err))
-			assert.Empty(t, repo.rows)
-		})
-	}
-}

@@ -8,38 +8,18 @@ package access
 import (
 	"errors"
 	"fmt"
-	"reflect"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"controldeaccesos/internal/audit"
 	"controldeaccesos/internal/notifier"
 	"controldeaccesos/internal/qrsystem"
 )
-
-func qrReq(code string) ValidateAccessRequest {
-	return ValidateAccessRequest{Method: MethodQR, QRCode: &code}
-}
-
-func preReq(id string) ValidateAccessRequest {
-	return ValidateAccessRequest{Method: MethodPreAuth, VisitorIDNumber: &id}
-}
-
-func timep(t time.Time) *time.Time { return &t }
-
-func wantDenied(t *testing.T, resp *ValidateAccessResponse, err error, reason string) {
-	t.Helper()
-	if err != nil {
-		t.Fatalf("no se esperaba error, hubo %v", err)
-	}
-	if resp == nil || resp.Valid || resp.Reason != reason {
-		t.Fatalf("se esperaba Valid=false Reason=%s, hubo %+v", reason, resp)
-	}
-}
 
 // Caso VA-01 · ctx sin complejo
 // Técnica: Tabla de decisión.
@@ -47,18 +27,29 @@ func wantDenied(t *testing.T, resp *ValidateAccessResponse, err error, reason st
 // Debe hacer / esperado: ErrComplexIDRequired; auditoría DENIED con ComplexID nil; repo sin
 // llamadas (mock estricto)
 func TestVA01_ContextoSinComplejoEsComplexIDRequired(t *testing.T) {
-	w := newWorld()
-	w.svc.repo = noCallsRepo{t}
-	resp, err := w.svc.ValidateAccess(ctxWith(w.userID, uuid.Nil), qrReq("x"))
-	if !errors.Is(err, ErrComplexIDRequired) || resp != nil {
-		t.Fatalf("want ErrComplexIDRequired y resp nil, got %v / %+v", err, resp)
+	testCases := []struct {
+		name        string
+		expectedErr error
+	}{
+		{name: "should return ErrComplexIDRequired and audit DENIED with the actor when the context has no complex", expectedErr: ErrComplexIDRequired},
 	}
-	e := w.aud.only(t)
-	if e.Result != audit.ResultDenied || e.ComplexID != nil || e.Action != ActionValidateGrant {
-		t.Fatalf("auditoria inesperada: %+v", e)
-	}
-	if e.ActorID == nil || *e.ActorID != w.userID {
-		t.Fatalf("el actor debe quedar auditado: %+v", e.ActorID)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.svc.repo = noCallsRepo{t}
+
+			resp, err := w.svc.ValidateAccess(ctxWith(w.userID, uuid.Nil), qrReq("x"))
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Nil(t, resp)
+			e := w.aud.only(t)
+			assert.Equal(t, audit.ResultDenied, e.Result)
+			assert.Nil(t, e.ComplexID)
+			assert.Equal(t, ActionValidateGrant, e.Action)
+			require.NotNil(t, e.ActorID, "el actor debe quedar auditado")
+			assert.Equal(t, w.userID, *e.ActorID)
+		})
 	}
 }
 
@@ -67,17 +58,28 @@ func TestVA01_ContextoSinComplejoEsComplexIDRequired(t *testing.T) {
 // Entrada: "", "qr", "FACE"
 // Debe hacer / esperado: ErrUnsupportedMethod; DENIED; repo sin llamadas
 func TestVA02_MetodoNoSoportado(t *testing.T) {
-	for _, m := range []string{"", "qr", "FACE"} {
-		t.Run(fmt.Sprintf("VA-02 metodo=%q", m), func(t *testing.T) {
+	testCases := []struct {
+		name   string
+		method string
+	}{
+		{name: "should return ErrUnsupportedMethod when the method is empty", method: ""},
+		{name: "should return ErrUnsupportedMethod when the method is lowercase", method: "qr"},
+		{name: "should return ErrUnsupportedMethod when the method is FACE", method: "FACE"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
 			w.svc.repo = noCallsRepo{t}
-			resp, err := w.svc.ValidateAccess(w.ctx(), ValidateAccessRequest{Method: m})
-			if !errors.Is(err, ErrUnsupportedMethod) || resp != nil {
-				t.Fatalf("want ErrUnsupportedMethod, got %v / %+v", err, resp)
-			}
-			if e := w.aud.only(t); e.Result != audit.ResultDenied || e.ComplexID == nil || *e.ComplexID != w.complexID {
-				t.Fatalf("auditoria inesperada: %+v", e)
-			}
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), ValidateAccessRequest{Method: tc.method})
+
+			assert.ErrorIs(t, err, ErrUnsupportedMethod)
+			assert.Nil(t, resp)
+			e := w.aud.only(t)
+			assert.Equal(t, audit.ResultDenied, e.Result)
+			require.NotNil(t, e.ComplexID)
+			assert.Equal(t, w.complexID, *e.ComplexID)
 		})
 	}
 }
@@ -88,23 +90,26 @@ func TestVA02_MetodoNoSoportado(t *testing.T) {
 // Debe hacer / esperado: ErrQRCodeRequired; lector y repo sin llamadas
 func TestVA03_QRSinCodigo(t *testing.T) {
 	empty := ""
-	for name, req := range map[string]ValidateAccessRequest{
-		"VA-03a nil":   {Method: MethodQR},
-		"VA-03b vacio": {Method: MethodQR, QRCode: &empty},
-	} {
-		t.Run(name, func(t *testing.T) {
+	testCases := []struct {
+		name    string
+		request ValidateAccessRequest
+	}{
+		{name: "VA-03a should return ErrQRCodeRequired when the QR code is nil", request: ValidateAccessRequest{Method: MethodQR}},
+		{name: "VA-03b should return ErrQRCodeRequired when the QR code is empty", request: ValidateAccessRequest{Method: MethodQR, QRCode: &empty}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
 			w.svc.repo = noCallsRepo{t}
-			resp, err := w.svc.ValidateAccess(w.ctx(), req)
-			if !errors.Is(err, ErrQRCodeRequired) || resp != nil {
-				t.Fatalf("want ErrQRCodeRequired, got %v / %+v", err, resp)
-			}
-			if _, scanned := w.qr.counts(); scanned != 0 {
-				t.Fatal("el lector QR no debe consultarse sin codigo")
-			}
-			if e := w.aud.only(t); e.Result != audit.ResultDenied {
-				t.Fatalf("auditoria inesperada: %+v", e)
-			}
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), tc.request)
+
+			assert.ErrorIs(t, err, ErrQRCodeRequired)
+			assert.Nil(t, resp)
+			_, scanned := w.qr.counts()
+			assert.Zero(t, scanned, "el lector QR no debe consultarse sin codigo")
+			assert.Equal(t, audit.ResultDenied, w.aud.only(t).Result)
 		})
 	}
 }
@@ -114,16 +119,32 @@ func TestVA03_QRSinCodigo(t *testing.T) {
 // Entrada: scanErr UnavailableError
 // Debe hacer / esperado: ErrUnavailable; repo sin llamadas; razón "qr system unavailable"
 func TestVA04_LectorQRCaido(t *testing.T) {
-	w := newWorld()
-	w.svc.repo = noCallsRepo{t}
-	w.qr.scanErr = &qrsystem.UnavailableError{Cause: qrsystem.CauseTimeout, RetryAfter: time.Second}
-	resp, err := w.svc.ValidateAccess(w.ctx(), qrReq("x"))
-	if !errors.Is(err, qrsystem.ErrUnavailable) || resp != nil {
-		t.Fatalf("want ErrUnavailable, got %v / %+v", err, resp)
+	testCases := []struct {
+		name           string
+		scanErr        error
+		expectedReason string
+	}{
+		{
+			name:           "should return ErrUnavailable and audit the reason when the QR reader is down",
+			scanErr:        &qrsystem.UnavailableError{Cause: qrsystem.CauseTimeout, RetryAfter: time.Second},
+			expectedReason: "qr system unavailable",
+		},
 	}
-	e := w.aud.only(t)
-	if e.Result != audit.ResultDenied || e.Reason != "qr system unavailable" {
-		t.Fatalf("auditoria inesperada: %+v", e)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.svc.repo = noCallsRepo{t}
+			w.qr.scanErr = tc.scanErr
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq("x"))
+
+			assert.ErrorIs(t, err, qrsystem.ErrUnavailable)
+			assert.Nil(t, resp)
+			e := w.aud.only(t)
+			assert.Equal(t, audit.ResultDenied, e.Result)
+			assert.Equal(t, tc.expectedReason, e.Reason)
+		})
 	}
 }
 
@@ -132,14 +153,26 @@ func TestVA04_LectorQRCaido(t *testing.T) {
 // Entrada: repo vacío
 // Debe hacer / esperado: Valid=false, NOT_FOUND, sin pase
 func TestVA05_QRInexistenteEsNotFound(t *testing.T) {
-	w := newWorld()
-	resp, err := w.svc.ValidateAccess(w.ctx(), qrReq("no-existe"))
-	wantDenied(t, resp, err, ReasonNotFound)
-	if resp.AccessGrant != nil {
-		t.Fatal("no debe devolver ningun pase")
+	testCases := []struct {
+		name           string
+		code           string
+		expectedReason string
+	}{
+		{name: "should return NOT_FOUND without a grant when the QR does not exist", code: "no-existe", expectedReason: ReasonNotFound},
 	}
-	if e := w.aud.only(t); e.Result != audit.ResultDenied || e.Reason != ErrAccessGrantNotFound.Error() {
-		t.Fatalf("auditoria inesperada: %+v", e)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(tc.code))
+
+			assertDenied(t, resp, err, tc.expectedReason)
+			assert.Nil(t, resp.AccessGrant, "no debe devolver ningun pase")
+			e := w.aud.only(t)
+			assert.Equal(t, audit.ResultDenied, e.Result)
+			assert.Equal(t, ErrAccessGrantNotFound.Error(), e.Reason)
+		})
 	}
 }
 
@@ -149,21 +182,36 @@ func TestVA05_QRInexistenteEsNotFound(t *testing.T) {
 // Debe hacer / esperado: respuesta DeepEqual a la de código inexistente; no se consume; auditoría
 // con razón real
 func TestVA06_QRDeOtroConjuntoEsNotFound(t *testing.T) {
-	w := newWorld()
-	g := w.grant(func(g *AccessGrant) { g.ComplexID = uuid.New() })
-	other, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-	wantDenied(t, other, err, ReasonNotFound)
-	unknown, err := w.svc.ValidateAccess(w.ctx(), qrReq("no-existe"))
-	wantDenied(t, unknown, err, ReasonNotFound)
-	if !reflect.DeepEqual(other, unknown) {
-		t.Fatalf("la respuesta debe ser indistinguible: %+v vs %+v", other, unknown)
+	testCases := []struct {
+		name           string
+		expectedReason string
+		expectedAudits int
+	}{
+		{
+			name:           "should answer exactly like an unknown code and not consume the grant when the QR belongs to another complex",
+			expectedReason: "QR belongs to a different complex",
+			expectedAudits: 2,
+		},
 	}
-	if w.repo.count("TryMarkGrantUsed") != 0 || w.repo.snapshot(g.ID).Status != StatusActive {
-		t.Fatal("un pase ajeno no debe consumirse")
-	}
-	es := w.aud.all()
-	if len(es) != 2 || es[0].Reason != "QR belongs to a different complex" || es[0].Result != audit.ResultDenied {
-		t.Fatalf("la auditoria debe guardar la razon real: %+v", es)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			g := w.grant(func(g *AccessGrant) { g.ComplexID = uuid.New() })
+
+			other, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
+			assertDenied(t, other, err, ReasonNotFound)
+			unknown, err := w.svc.ValidateAccess(w.ctx(), qrReq("no-existe"))
+			assertDenied(t, unknown, err, ReasonNotFound)
+
+			assert.Equal(t, unknown, other, "la respuesta debe ser indistinguible")
+			assert.Zero(t, w.repo.count("TryMarkGrantUsed"))
+			assert.Equal(t, StatusActive, w.repo.snapshot(g.ID).Status, "un pase ajeno no debe consumirse")
+			es := w.aud.all()
+			require.Len(t, es, tc.expectedAudits)
+			assert.Equal(t, tc.expectedReason, es[0].Reason, "la auditoria debe guardar la razon real")
+			assert.Equal(t, audit.ResultDenied, es[0].Result)
+		})
 	}
 }
 
@@ -173,20 +221,24 @@ func TestVA06_QRDeOtroConjuntoEsNotFound(t *testing.T) {
 // Debe hacer / esperado: error propagado, sin resp
 func TestVA07_FalloDeBDSePropaga(t *testing.T) {
 	boom := errors.New("db down")
-	for name, tc := range map[string]struct {
-		method string
-		req    ValidateAccessRequest
+	testCases := []struct {
+		name    string
+		failing string
+		request ValidateAccessRequest
 	}{
-		"VA-07a QR":       {"GetAccessGrantByQRHash", qrReq("x")},
-		"VA-07b PRE_AUTH": {"GetActiveAccessGrantsByVisitorID", preReq("123")},
-	} {
-		t.Run(name, func(t *testing.T) {
+		{name: "VA-07a should propagate the error without a response when the QR lookup fails", failing: "GetAccessGrantByQRHash", request: qrReq("x")},
+		{name: "VA-07b should propagate the error without a response when the PRE_AUTH lookup fails", failing: "GetActiveAccessGrantsByVisitorID", request: preReq("123")},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			w.repo.errOn[tc.method] = boom
-			resp, err := w.svc.ValidateAccess(w.ctx(), tc.req)
-			if !errors.Is(err, boom) || resp != nil {
-				t.Fatalf("el error de BD debe propagarse (no Valid=false): %v / %+v", err, resp)
-			}
+			w.repo.errOn[tc.failing] = boom
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), tc.request)
+
+			assert.ErrorIs(t, err, boom, "el error de BD debe propagarse (no Valid=false)")
+			assert.Nil(t, resp)
 		})
 	}
 }
@@ -198,50 +250,73 @@ func TestVA07_FalloDeBDSePropaga(t *testing.T) {
 // auditoría ALLOWED; evento grant_validated categoría VISITOR
 func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 	member := uuid.New()
-	for name, withQR := range map[string]bool{"VA-08a QR": true, "VA-08c QR sin lector cableado": false} {
-		t.Run(name, func(t *testing.T) {
+	testCases := []struct {
+		name   string
+		withQR bool
+	}{
+		{name: "VA-08a should consume the grant, audit ALLOWED and notify the unit when a QR is valid", withQR: true},
+		{name: "VA-08c should consume the grant, audit ALLOWED and notify the unit when no QR reader is wired", withQR: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
 			w.dir.members = []uuid.UUID{member}
 			n := w.withNotifier()
-			if !withQR {
+			if !tc.withQR {
 				w.svc.qr = nil
 			}
 			g := w.grant(nil)
+
 			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-			if err != nil || resp == nil || !resp.Valid {
-				t.Fatalf("se esperaba Valid=true, hubo %+v / %v", resp, err)
-			}
-			if resp.UnitName == nil || *resp.UnitName != "A-101" || resp.UnitID == nil || *resp.UnitID != w.unitID ||
-				resp.AccessGrant == nil || resp.AccessGrant.ID != g.ID || resp.VisitorName == nil || *resp.VisitorName != "Juan" {
-				t.Fatalf("respuesta incompleta: %+v", resp)
-			}
-			if c := w.repo.count("TryMarkGrantUsed"); c != 1 || w.repo.usedByArgs[0] != w.userID {
-				t.Fatalf("TryMarkGrantUsed debia llamarse 1 vez con el actor: calls=%d args=%v", c, w.repo.usedByArgs)
-			}
-			if s := w.repo.snapshot(g.ID); s.Status != StatusUsed || s.UsedBy == nil || *s.UsedBy != w.userID {
-				t.Fatalf("el pase debe quedar USED por el actor: %+v", s)
-			}
+
+			require.NoError(t, err)
+			require.NotNil(t, resp)
+			assert.True(t, resp.Valid)
+			require.NotNil(t, resp.UnitName)
+			assert.Equal(t, "A-101", *resp.UnitName)
+			require.NotNil(t, resp.UnitID)
+			assert.Equal(t, w.unitID, *resp.UnitID)
+			require.NotNil(t, resp.AccessGrant)
+			assert.Equal(t, g.ID, resp.AccessGrant.ID)
+			require.NotNil(t, resp.VisitorName)
+			assert.Equal(t, "Juan", *resp.VisitorName)
+			assert.Equal(t, 1, w.repo.count("TryMarkGrantUsed"))
+			assert.Equal(t, w.userID, w.repo.usedByArgs[0])
+			s := w.repo.snapshot(g.ID)
+			assert.Equal(t, StatusUsed, s.Status)
+			require.NotNil(t, s.UsedBy)
+			assert.Equal(t, w.userID, *s.UsedBy)
 			e := w.aud.only(t)
-			if e.Result != audit.ResultAllowed || e.ResourceID == nil || *e.ResourceID != g.ID {
-				t.Fatalf("auditoria inesperada: %+v", e)
-			}
+			assert.Equal(t, audit.ResultAllowed, e.Result)
+			require.NotNil(t, e.ResourceID)
+			assert.Equal(t, g.ID, *e.ResourceID)
 			ev := waitEvent(t, *n)
-			if ev.Category != notifier.CategoryVisitor || ev.Data["event"] != eventGrantValidated || len(ev.UserIDs) != 1 || ev.UserIDs[0] != member {
-				t.Fatalf("notificacion inesperada: %+v", ev)
-			}
+			assert.Equal(t, notifier.CategoryVisitor, ev.Category)
+			assert.Equal(t, eventGrantValidated, ev.Data["event"])
+			assert.Equal(t, []uuid.UUID{member}, ev.UserIDs)
 		})
 	}
-	t.Run("VA-08b PRE_AUTH", func(t *testing.T) {
-		w := newWorld()
-		g := w.grant(func(g *AccessGrant) { g.Method = MethodPreAuth; g.QRCodeHash = nil; g.VisitorIDNumber = strp("1010") })
-		resp, err := w.svc.ValidateAccess(w.ctx(), preReq("1010"))
-		if err != nil || !resp.Valid || resp.AccessGrant.ID != g.ID {
-			t.Fatalf("se esperaba valido, hubo %+v / %v", resp, err)
-		}
-		if w.repo.snapshot(g.ID).Status != StatusUsed {
-			t.Fatal("el pase PRE_AUTH debe quedar USED")
-		}
-	})
+
+	preAuthCases := []struct {
+		name string
+		id   string
+	}{
+		{name: "VA-08b should consume the PRE_AUTH grant when the visitor id matches an active grant", id: "1010"},
+	}
+	for _, tc := range preAuthCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			g := w.grant(func(g *AccessGrant) { g.Method = MethodPreAuth; g.QRCodeHash = nil; g.VisitorIDNumber = strp(tc.id) })
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), preReq(tc.id))
+
+			require.NoError(t, err)
+			assert.True(t, resp.Valid)
+			assert.Equal(t, g.ID, resp.AccessGrant.ID)
+			assert.Equal(t, StatusUsed, w.repo.snapshot(g.ID).Status, "el pase PRE_AUTH debe quedar USED")
+		})
+	}
 }
 
 // Caso VA-09 · USED en/antes/después de ventana
@@ -251,22 +326,32 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 func TestVA09_PaseUsadoEsAlreadyUsed(t *testing.T) {
 	now := time.Now()
 	hour := time.Hour
-	for name, win := range map[string][2]time.Time{
-		"VA-09a dentro de la ventana": {now.Add(-hour), now.Add(hour)},
-		"VA-09b antes de la ventana":  {now.Add(hour), now.Add(2 * hour)},
-		"VA-09c ventana vencida":      {now.Add(-2 * hour), now.Add(-hour)},
-	} {
-		t.Run(name, func(t *testing.T) {
+	testCases := []struct {
+		name  string
+		from  time.Time
+		until time.Time
+	}{
+		{name: "VA-09a should return ALREADY_USED when the used grant is inside its window", from: now.Add(-hour), until: now.Add(hour)},
+		{name: "VA-09b should return ALREADY_USED when the used grant is before its window", from: now.Add(hour), until: now.Add(2 * hour)},
+		{name: "VA-09c should return ALREADY_USED when the used grant window already ended", from: now.Add(-2 * hour), until: now.Add(-hour)},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
-			g := w.grant(func(g *AccessGrant) { g.Status = StatusUsed; g.ValidFrom = timep(win[0]); g.ValidUntil = timep(win[1]) })
+			g := w.grant(func(g *AccessGrant) {
+				g.Status = StatusUsed
+				g.ValidFrom = timep(tc.from)
+				g.ValidUntil = timep(tc.until)
+			})
+
 			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-			wantDenied(t, resp, err, ReasonAlreadyUsed)
-			if w.repo.count("TryMarkGrantUsed") != 0 {
-				t.Fatal("TryMarkGrantUsed no debe llamarse")
-			}
-			if e := w.aud.only(t); e.Reason != "status USED" || e.Result != audit.ResultDenied {
-				t.Fatalf("auditoria inesperada: %+v", e)
-			}
+
+			assertDenied(t, resp, err, ReasonAlreadyUsed)
+			assert.Zero(t, w.repo.count("TryMarkGrantUsed"))
+			e := w.aud.only(t)
+			assert.Equal(t, "status USED", e.Reason)
+			assert.Equal(t, audit.ResultDenied, e.Result)
 		})
 	}
 }
@@ -276,12 +361,25 @@ func TestVA09_PaseUsadoEsAlreadyUsed(t *testing.T) {
 // Entrada: —
 // Debe hacer / esperado: CANCELLED; sin cambios
 func TestVA10_PaseCanceladoEsCancelled(t *testing.T) {
-	w := newWorld()
-	g := w.grant(func(g *AccessGrant) { g.Status = StatusCancelled })
-	resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-	wantDenied(t, resp, err, ReasonCancelled)
-	if w.repo.count("TryMarkGrantUsed") != 0 || w.repo.snapshot(g.ID).Status != StatusCancelled {
-		t.Fatal("un pase cancelado no debe consumirse ni cambiar de estado")
+	testCases := []struct {
+		name           string
+		status         string
+		expectedReason string
+	}{
+		{name: "should return CANCELLED without consuming the grant when it was cancelled", status: StatusCancelled, expectedReason: ReasonCancelled},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			g := w.grant(func(g *AccessGrant) { g.Status = tc.status })
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
+
+			assertDenied(t, resp, err, tc.expectedReason)
+			assert.Zero(t, w.repo.count("TryMarkGrantUsed"))
+			assert.Equal(t, StatusCancelled, w.repo.snapshot(g.ID).Status, "un pase cancelado no debe cambiar de estado")
+		})
 	}
 }
 
@@ -291,19 +389,39 @@ func TestVA10_PaseCanceladoEsCancelled(t *testing.T) {
 // Debe hacer / esperado: NOT_YET_VALID con fechas; no consume
 // Los límites exactos from-1ns / from / from+1ns requieren reloj inyectable (R1): no implementados.
 func TestVA13_AntesDeValidFromEsNotYetValid(t *testing.T) {
-	w := newWorld()
-	from, until := time.Now().Add(time.Hour), time.Now().Add(2*time.Hour)
-	g := w.grant(func(g *AccessGrant) { g.ValidFrom, g.ValidUntil = &from, &until })
-	resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-	wantDenied(t, resp, err, ReasonNotYetValid)
-	if resp.ValidFrom == nil || !resp.ValidFrom.Equal(from) || resp.ValidUntil == nil || !resp.ValidUntil.Equal(until) {
-		t.Fatalf("la respuesta debe informar la ventana: %+v", resp)
+	testCases := []struct {
+		name           string
+		fromIn         time.Duration
+		untilIn        time.Duration
+		expectedReason string
+		expectedAudit  string
+	}{
+		{
+			name:           "should return NOT_YET_VALID with the window and not consume when now is before valid_from",
+			fromIn:         time.Hour,
+			untilIn:        2 * time.Hour,
+			expectedReason: ReasonNotYetValid,
+			expectedAudit:  "not yet valid",
+		},
 	}
-	if w.repo.count("TryMarkGrantUsed") != 0 || w.repo.snapshot(g.ID).Status != StatusActive {
-		t.Fatal("un pase aun no vigente no debe consumirse")
-	}
-	if e := w.aud.only(t); e.Reason != "not yet valid" {
-		t.Fatalf("auditoria inesperada: %+v", e)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			from, until := time.Now().Add(tc.fromIn), time.Now().Add(tc.untilIn)
+			g := w.grant(func(g *AccessGrant) { g.ValidFrom, g.ValidUntil = &from, &until })
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
+
+			assertDenied(t, resp, err, tc.expectedReason)
+			require.NotNil(t, resp.ValidFrom)
+			assert.True(t, resp.ValidFrom.Equal(from))
+			require.NotNil(t, resp.ValidUntil)
+			assert.True(t, resp.ValidUntil.Equal(until))
+			assert.Zero(t, w.repo.count("TryMarkGrantUsed"))
+			assert.Equal(t, StatusActive, w.repo.snapshot(g.ID).Status, "un pase aun no vigente no debe consumirse")
+			assert.Equal(t, tc.expectedAudit, w.aud.only(t).Reason)
+		})
 	}
 }
 
@@ -313,19 +431,37 @@ func TestVA13_AntesDeValidFromEsNotYetValid(t *testing.T) {
 // Debe hacer / esperado: EXPIRED con fechas; estado sigue ACTIVE
 // El calculo EXPIRED no se persiste. Límites exactos: no implementados (R1).
 func TestVA14_DespuesDeValidUntilEsExpiredYNoSeEscribe(t *testing.T) {
-	w := newWorld()
-	from, until := time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)
-	g := w.grant(func(g *AccessGrant) { g.ValidFrom, g.ValidUntil = &from, &until })
-	resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-	wantDenied(t, resp, err, ReasonExpired)
-	if resp.ValidUntil == nil || !resp.ValidUntil.Equal(until) {
-		t.Fatalf("la respuesta debe informar la ventana: %+v", resp)
+	testCases := []struct {
+		name           string
+		fromAgo        time.Duration
+		untilAgo       time.Duration
+		expectedReason string
+		expectedAudit  string
+	}{
+		{
+			name:           "should return EXPIRED without writing to the database when now is after valid_until",
+			fromAgo:        2 * time.Hour,
+			untilAgo:       time.Hour,
+			expectedReason: ReasonExpired,
+			expectedAudit:  "expired",
+		},
 	}
-	if w.repo.snapshot(g.ID).Status != StatusActive || w.repo.count("TryMarkGrantUsed") != 0 {
-		t.Fatal("EXPIRED es calculado: no se escribe en BD")
-	}
-	if e := w.aud.only(t); e.Reason != "expired" {
-		t.Fatalf("auditoria inesperada: %+v", e)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			from, until := time.Now().Add(-tc.fromAgo), time.Now().Add(-tc.untilAgo)
+			g := w.grant(func(g *AccessGrant) { g.ValidFrom, g.ValidUntil = &from, &until })
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
+
+			assertDenied(t, resp, err, tc.expectedReason)
+			require.NotNil(t, resp.ValidUntil)
+			assert.True(t, resp.ValidUntil.Equal(until))
+			assert.Equal(t, StatusActive, w.repo.snapshot(g.ID).Status, "EXPIRED es calculado: no se escribe en BD")
+			assert.Zero(t, w.repo.count("TryMarkGrantUsed"))
+			assert.Equal(t, tc.expectedAudit, w.aud.only(t).Reason)
+		})
 	}
 }
 
@@ -334,14 +470,24 @@ func TestVA14_DespuesDeValidUntilEsExpiredYNoSeEscribe(t *testing.T) {
 // Entrada: from/until nil
 // Debe hacer / esperado: válido
 func TestVA15_SinVentanaEsValido(t *testing.T) {
-	w := newWorld()
-	g := w.grant(func(g *AccessGrant) { g.ValidFrom, g.ValidUntil = nil, nil })
-	resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-	if err != nil || !resp.Valid {
-		t.Fatalf("se esperaba valido, hubo %+v / %v", resp, err)
+	testCases := []struct {
+		name           string
+		expectedStatus string
+	}{
+		{name: "should be valid and consume the grant when it has no window", expectedStatus: StatusUsed},
 	}
-	if w.repo.snapshot(g.ID).Status != StatusUsed {
-		t.Fatal("debe consumirse")
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			g := w.grant(func(g *AccessGrant) { g.ValidFrom, g.ValidUntil = nil, nil })
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
+
+			require.NoError(t, err)
+			assert.True(t, resp.Valid)
+			assert.Equal(t, tc.expectedStatus, w.repo.snapshot(g.ID).Status)
+		})
 	}
 }
 
@@ -351,41 +497,57 @@ func TestVA15_SinVentanaEsValido(t *testing.T) {
 // Debe hacer / esperado: exactamente 1 Valid y 1 ALREADY_USED; estado USED
 // Dos goroutines liberadas por una barrera; memRepo.TryMarkGrantUsed es atómico. Correr con -race -count=50.
 func TestVA16_DobleEscaneoSimultaneoSoloUnoGana(t *testing.T) {
-	w := newWorld()
-	g := w.grant(nil)
-	const n = 2
-	start := make(chan struct{})
-	resps := make([]*ValidateAccessResponse, n)
-	errs := make([]error, n)
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-start
-			resps[i], errs[i] = w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-		}()
+	testCases := []struct {
+		name           string
+		scans          int
+		expectedValid  int
+		expectedUsed   int
+		expectedStatus string
+	}{
+		{
+			name:           "should let exactly one scan win and mark the other ALREADY_USED when two scans race",
+			scans:          2,
+			expectedValid:  1,
+			expectedUsed:   1,
+			expectedStatus: StatusUsed,
+		},
 	}
-	close(start)
-	wg.Wait()
 
-	valid, used := 0, 0
-	for i := range resps {
-		if errs[i] != nil || resps[i] == nil {
-			t.Fatalf("goroutine %d: error inesperado %v", i, errs[i])
-		}
-		switch {
-		case resps[i].Valid:
-			valid++
-		case resps[i].Reason == ReasonAlreadyUsed:
-			used++
-		}
-	}
-	if valid != 1 || used != 1 {
-		t.Fatalf("se esperaba 1 Valid y 1 ALREADY_USED, hubo valid=%d used=%d", valid, used)
-	}
-	if w.repo.snapshot(g.ID).Status != StatusUsed {
-		t.Fatal("el pase debe quedar USED")
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			g := w.grant(nil)
+			start := make(chan struct{})
+			resps := make([]*ValidateAccessResponse, tc.scans)
+			errs := make([]error, tc.scans)
+			var wg sync.WaitGroup
+			for i := 0; i < tc.scans; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					resps[i], errs[i] = w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
+				}()
+			}
+
+			close(start)
+			wg.Wait()
+
+			valid, used := 0, 0
+			for i := range resps {
+				require.NoError(t, errs[i], "goroutine %d", i)
+				require.NotNil(t, resps[i])
+				switch {
+				case resps[i].Valid:
+					valid++
+				case resps[i].Reason == ReasonAlreadyUsed:
+					used++
+				}
+			}
+			assert.Equal(t, tc.expectedValid, valid)
+			assert.Equal(t, tc.expectedUsed, used)
+			assert.Equal(t, tc.expectedStatus, w.repo.snapshot(g.ID).Status)
+		})
 	}
 }
 
@@ -394,16 +556,33 @@ func TestVA16_DobleEscaneoSimultaneoSoloUnoGana(t *testing.T) {
 // Entrada: TryMark→false
 // Debe hacer / esperado: ALREADY_USED sin datos; auditoría "already used"
 func TestVA16b_TryMarkPierdeEsAlreadyUsed(t *testing.T) {
-	w := newWorld()
-	w.repo.loseTryMark = true
-	g := w.grant(nil)
-	resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-	wantDenied(t, resp, err, ReasonAlreadyUsed)
-	if resp.AccessGrant != nil || resp.UnitName != nil {
-		t.Fatalf("no debe revelar datos del pase: %+v", resp)
+	testCases := []struct {
+		name           string
+		expectedReason string
+		expectedAudit  string
+	}{
+		{
+			name:           "should return ALREADY_USED without grant data when another scan wins the consumption",
+			expectedReason: ReasonAlreadyUsed,
+			expectedAudit:  "already used",
+		},
 	}
-	if e := w.aud.only(t); e.Reason != "already used" || e.Result != audit.ResultDenied {
-		t.Fatalf("auditoria inesperada: %+v", e)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.repo.loseTryMark = true
+			g := w.grant(nil)
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
+
+			assertDenied(t, resp, err, tc.expectedReason)
+			assert.Nil(t, resp.AccessGrant, "no debe revelar datos del pase")
+			assert.Nil(t, resp.UnitName)
+			e := w.aud.only(t)
+			assert.Equal(t, tc.expectedAudit, e.Reason)
+			assert.Equal(t, audit.ResultDenied, e.Result)
+		})
 	}
 }
 
@@ -412,18 +591,30 @@ func TestVA16b_TryMarkPierdeEsAlreadyUsed(t *testing.T) {
 // Entrada: TryMark→error
 // Debe hacer / esperado: error envuelto "failed to mark grant as used"; sin ALLOWED
 func TestVA17_ErrorAlConsumirNoPermiteElAcceso(t *testing.T) {
-	w := newWorld()
 	boom := errors.New("tx aborted")
-	w.repo.errOn["TryMarkGrantUsed"] = boom
-	g := w.grant(nil)
-	resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-	if resp != nil || !errors.Is(err, boom) || !strings.Contains(err.Error(), "failed to mark grant as used") {
-		t.Fatalf("error envuelto esperado, hubo %v / %+v", err, resp)
+	testCases := []struct {
+		name        string
+		err         error
+		expectedMsg string
+	}{
+		{name: "should return the wrapped error and never audit ALLOWED when marking the grant as used fails", err: boom, expectedMsg: "failed to mark grant as used"},
 	}
-	for _, e := range w.aud.all() {
-		if e.Result == audit.ResultAllowed {
-			t.Fatalf("no debe auditarse ALLOWED: %+v", e)
-		}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.repo.errOn["TryMarkGrantUsed"] = tc.err
+			g := w.grant(nil)
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
+
+			assert.Nil(t, resp)
+			assert.ErrorIs(t, err, tc.err)
+			assert.ErrorContains(t, err, tc.expectedMsg)
+			for _, e := range w.aud.all() {
+				assert.NotEqual(t, audit.ResultAllowed, e.Result, "no debe auditarse ALLOWED")
+			}
+		})
 	}
 }
 
@@ -432,16 +623,29 @@ func TestVA17_ErrorAlConsumirNoPermiteElAcceso(t *testing.T) {
 // Entrada: single_use=false ×2
 // Debe hacer / esperado: ambas Valid; TryMark 0; sigue ACTIVE
 func TestVA18_MultiusoNoSeConsume(t *testing.T) {
-	w := newWorld()
-	g := w.grant(func(g *AccessGrant) { g.SingleUse = false })
-	for i := 0; i < 2; i++ {
-		resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-		if err != nil || !resp.Valid {
-			t.Fatalf("validacion %d: se esperaba valido, hubo %+v / %v", i, resp, err)
-		}
+	testCases := []struct {
+		name           string
+		validations    int
+		expectedStatus string
+	}{
+		{name: "should stay ACTIVE and never mark it as used when a multi-use grant is validated twice", validations: 2, expectedStatus: StatusActive},
 	}
-	if w.repo.count("TryMarkGrantUsed") != 0 || w.repo.snapshot(g.ID).Status != StatusActive {
-		t.Fatal("un pase multiuso no se consume")
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			g := w.grant(func(g *AccessGrant) { g.SingleUse = false })
+
+			for i := 0; i < tc.validations; i++ {
+				resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
+
+				require.NoError(t, err, "validacion %d", i)
+				assert.True(t, resp.Valid, "validacion %d", i)
+			}
+
+			assert.Zero(t, w.repo.count("TryMarkGrantUsed"))
+			assert.Equal(t, tc.expectedStatus, w.repo.snapshot(g.ID).Status)
+		})
 	}
 }
 
@@ -451,20 +655,24 @@ func TestVA18_MultiusoNoSeConsume(t *testing.T) {
 // Debe hacer / esperado: ErrVisitorIDRequired; repo sin llamadas
 func TestVA19_PreAuthSinCedula(t *testing.T) {
 	empty := ""
-	for name, req := range map[string]ValidateAccessRequest{
-		"VA-19a nil":   {Method: MethodPreAuth},
-		"VA-19b vacia": {Method: MethodPreAuth, VisitorIDNumber: &empty},
-	} {
-		t.Run(name, func(t *testing.T) {
+	testCases := []struct {
+		name    string
+		request ValidateAccessRequest
+	}{
+		{name: "VA-19a should return ErrVisitorIDRequired when the visitor id is nil", request: ValidateAccessRequest{Method: MethodPreAuth}},
+		{name: "VA-19b should return ErrVisitorIDRequired when the visitor id is empty", request: ValidateAccessRequest{Method: MethodPreAuth, VisitorIDNumber: &empty}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld()
 			w.svc.repo = noCallsRepo{t}
-			resp, err := w.svc.ValidateAccess(w.ctx(), req)
-			if !errors.Is(err, ErrVisitorIDRequired) || resp != nil {
-				t.Fatalf("want ErrVisitorIDRequired, got %v / %+v", err, resp)
-			}
-			if e := w.aud.only(t); e.Result != audit.ResultDenied {
-				t.Fatalf("auditoria inesperada: %+v", e)
-			}
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), tc.request)
+
+			assert.ErrorIs(t, err, ErrVisitorIDRequired)
+			assert.Nil(t, resp)
+			assert.Equal(t, audit.ResultDenied, w.aud.only(t).Result)
 		})
 	}
 }
@@ -474,26 +682,35 @@ func TestVA19_PreAuthSinCedula(t *testing.T) {
 // Entrada: pases de otra cédula/otro complejo
 // Debe hacer / esperado: NO_AUTHORIZATION
 func TestVA20_CedulaSinPaseEsNoAuthorization(t *testing.T) {
-	w := newWorld()
-	// Un pase de OTRA cédula y otro de otro complejo no deben contar.
-	w.grant(func(g *AccessGrant) { g.Method = MethodPreAuth; g.VisitorIDNumber = strp("999") })
-	w.grant(func(g *AccessGrant) {
-		g.Method = MethodPreAuth
-		g.VisitorIDNumber = strp("123")
-		g.ComplexID = uuid.New()
-	})
-	resp, err := w.svc.ValidateAccess(w.ctx(), preReq("123"))
-	wantDenied(t, resp, err, ReasonNoAuthorization)
-	if e := w.aud.only(t); e.Reason != "no active authorization for visitor ID" {
-		t.Fatalf("auditoria inesperada: %+v", e)
+	testCases := []struct {
+		name           string
+		expectedReason string
+		expectedAudit  string
+	}{
+		{
+			name:           "should return NO_AUTHORIZATION when the only grants belong to another id or another complex",
+			expectedReason: ReasonNoAuthorization,
+			expectedAudit:  "no active authorization for visitor ID",
+		},
 	}
-}
 
-func preGrant(w *world, from, until time.Time, created time.Time) AccessGrant {
-	return w.grant(func(g *AccessGrant) {
-		g.Method, g.QRCodeHash, g.VisitorIDNumber = MethodPreAuth, nil, strp("555")
-		g.ValidFrom, g.ValidUntil, g.CreatedAt = &from, &until, created
-	})
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			// Un pase de OTRA cédula y otro de otro complejo no deben contar.
+			w.grant(func(g *AccessGrant) { g.Method = MethodPreAuth; g.VisitorIDNumber = strp("999") })
+			w.grant(func(g *AccessGrant) {
+				g.Method = MethodPreAuth
+				g.VisitorIDNumber = strp("123")
+				g.ComplexID = uuid.New()
+			})
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), preReq("123"))
+
+			assertDenied(t, resp, err, tc.expectedReason)
+			assert.Equal(t, tc.expectedAudit, w.aud.only(t).Reason)
+		})
+	}
 }
 
 // Caso VA-21 · varios pases, uno vigente (no el más nuevo)
@@ -501,16 +718,27 @@ func preGrant(w *world, from, until time.Time, created time.Time) AccessGrant {
 // Entrada: [futuro nuevo, vigente]
 // Debe hacer / esperado: elige el vigente y lo consume
 func TestVA21_VariosPasesEligeElVigente(t *testing.T) {
-	w := newWorld()
-	now := time.Now()
-	preGrant(w, now.Add(time.Hour), now.Add(2*time.Hour), now.Add(-time.Minute)) // futuro, el más nuevo
-	ok := preGrant(w, now.Add(-time.Hour), now.Add(time.Hour), now.Add(-time.Hour))
-	resp, err := w.svc.ValidateAccess(w.ctx(), preReq("555"))
-	if err != nil || !resp.Valid || resp.AccessGrant.ID != ok.ID {
-		t.Fatalf("debia elegir el pase vigente %s, hubo %+v / %v", ok.ID, resp, err)
+	testCases := []struct {
+		name           string
+		expectedStatus string
+	}{
+		{name: "should pick and consume the current grant when the newest one is still in the future", expectedStatus: StatusUsed},
 	}
-	if w.repo.snapshot(ok.ID).Status != StatusUsed {
-		t.Fatal("el pase elegido debe consumirse")
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			now := time.Now()
+			preGrant(w, now.Add(time.Hour), now.Add(2*time.Hour), now.Add(-time.Minute)) // futuro, el más nuevo
+			current := preGrant(w, now.Add(-time.Hour), now.Add(time.Hour), now.Add(-time.Hour))
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), preReq("555"))
+
+			require.NoError(t, err)
+			assert.True(t, resp.Valid)
+			assert.Equal(t, current.ID, resp.AccessGrant.ID, "debia elegir el pase vigente")
+			assert.Equal(t, tc.expectedStatus, w.repo.snapshot(current.ID).Status)
+		})
 	}
 }
 
@@ -519,14 +747,26 @@ func TestVA21_VariosPasesEligeElVigente(t *testing.T) {
 // Entrada: [vencido nuevo, futuro]
 // Debe hacer / esperado: reporta el más nuevo (EXPIRED con su fecha)
 func TestVA22_NingunoVigenteReportaElMasNuevo(t *testing.T) {
-	w := newWorld()
-	now := time.Now()
-	newest := preGrant(w, now.Add(-3*time.Hour), now.Add(-2*time.Hour), now.Add(-time.Minute)) // vencido, el más nuevo
-	preGrant(w, now.Add(time.Hour), now.Add(2*time.Hour), now.Add(-time.Hour))                 // futuro
-	resp, err := w.svc.ValidateAccess(w.ctx(), preReq("555"))
-	wantDenied(t, resp, err, ReasonExpired)
-	if resp.ValidUntil == nil || !resp.ValidUntil.Equal(*newest.ValidUntil) {
-		t.Fatalf("debe reportar el pase más nuevo: %+v", resp)
+	testCases := []struct {
+		name           string
+		expectedReason string
+	}{
+		{name: "should report the newest grant as EXPIRED with its date when none is current", expectedReason: ReasonExpired},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			now := time.Now()
+			newest := preGrant(w, now.Add(-3*time.Hour), now.Add(-2*time.Hour), now.Add(-time.Minute)) // vencido, el más nuevo
+			preGrant(w, now.Add(time.Hour), now.Add(2*time.Hour), now.Add(-time.Hour))                 // futuro
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), preReq("555"))
+
+			assertDenied(t, resp, err, tc.expectedReason)
+			require.NotNil(t, resp.ValidUntil)
+			assert.True(t, resp.ValidUntil.Equal(*newest.ValidUntil), "debe reportar el pase más nuevo")
+		})
 	}
 }
 
@@ -535,16 +775,28 @@ func TestVA22_NingunoVigenteReportaElMasNuevo(t *testing.T) {
 // Entrada: GetUnitName→error
 // Debe hacer / esperado: Valid=true, UnitName nil
 func TestVA25_FallaElNombreDeLaUnidadNoBloqueaElAcceso(t *testing.T) {
-	w := newWorld()
-	w.dir.unitErr = errors.New("directory down")
-	w.build()
-	g := w.grant(nil)
-	resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-	if err != nil || !resp.Valid || resp.UnitName != nil {
-		t.Fatalf("se esperaba Valid=true con UnitName nil, hubo %+v / %v", resp, err)
+	testCases := []struct {
+		name    string
+		unitErr error
+	}{
+		{name: "should be valid with a nil unit name and keep the unit id when the directory fails", unitErr: errors.New("directory down")},
 	}
-	if resp.UnitID == nil || *resp.UnitID != w.unitID {
-		t.Fatalf("UnitID debe seguir presente: %+v", resp)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.dir.unitErr = tc.unitErr
+			w.build()
+			g := w.grant(nil)
+
+			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
+
+			require.NoError(t, err)
+			assert.True(t, resp.Valid)
+			assert.Nil(t, resp.UnitName)
+			require.NotNil(t, resp.UnitID, "UnitID debe seguir presente")
+			assert.Equal(t, w.unitID, *resp.UnitID)
+		})
 	}
 }
 
@@ -553,30 +805,64 @@ func TestVA25_FallaElNombreDeLaUnidadNoBloqueaElAcceso(t *testing.T) {
 // Entrada: auditor→error
 // Debe hacer / esperado: respuesta idéntica a la del caso sin fallo
 func TestVA26_FalloDelAuditorNoAfectaLaRespuesta(t *testing.T) {
-	run := func(auditErr error) (*ValidateAccessResponse, *spyAuditor) {
-		w := newWorld()
-		w.aud.err = auditErr
-		g := w.grant(func(g *AccessGrant) {
-			g.ID = uuid.MustParse("00000000-0000-0000-0000-0000000000aa")
-			hash := "qr-fijo"
-			g.QRCodeHash = &hash
+	testCases := []struct {
+		name           string
+		auditErr       error
+		expectedAudits int
+	}{
+		{name: "should answer exactly like the no-failure case when the auditor fails", auditErr: errors.New("audit db down"), expectedAudits: 1},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(auditErr error) (*ValidateAccessResponse, *spyAuditor) {
+				w := newWorld()
+				w.aud.err = auditErr
+				g := w.grant(func(g *AccessGrant) {
+					g.ID = uuid.MustParse("00000000-0000-0000-0000-0000000000aa")
+					hash := "qr-fijo"
+					g.QRCodeHash = &hash
+				})
+				resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
+				require.NoError(t, err)
+				return resp, w.aud
+			}
+			// Los UnitID/ventanas difieren entre mundos (ids aleatorios); se compara lo observable por el guardia.
+			signature := func(r *ValidateAccessResponse) string {
+				return fmt.Sprintf("%v|%s|%s|%s|%s|%s|%s", r.Valid, r.Message, r.Reason, *r.UnitName, r.AccessGrant.ID, *r.VisitorName, *r.VisitorType)
+			}
+
+			base, _ := run(nil)
+			failing, aud := run(tc.auditErr)
+
+			assert.Len(t, aud.all(), tc.expectedAudits, "el auditor debia intentarse una vez")
+			assert.True(t, base.Valid)
+			assert.Equal(t, signature(base), signature(failing), "la respuesta debe ser identica")
 		})
-		resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
-		if err != nil {
-			t.Fatalf("error inesperado: %v", err)
-		}
-		return resp, w.aud
 	}
-	base, _ := run(nil)
-	failing, aud := run(errors.New("audit db down"))
-	if len(aud.all()) != 1 {
-		t.Fatal("el auditor debia intentarse una vez")
-	}
-	// Los UnitID/ventanas difieren entre mundos (ids aleatorios); se compara lo observable por el guardia.
-	sig := func(r *ValidateAccessResponse) string {
-		return fmt.Sprintf("%v|%s|%s|%s|%s|%s|%s", r.Valid, r.Message, r.Reason, *r.UnitName, r.AccessGrant.ID, *r.VisitorName, *r.VisitorType)
-	}
-	if !base.Valid || sig(base) != sig(failing) {
-		t.Fatalf("la respuesta debe ser identica: %s vs %s", sig(base), sig(failing))
-	}
+}
+
+func qrReq(code string) ValidateAccessRequest {
+	return ValidateAccessRequest{Method: MethodQR, QRCode: &code}
+}
+
+func preReq(id string) ValidateAccessRequest {
+	return ValidateAccessRequest{Method: MethodPreAuth, VisitorIDNumber: &id}
+}
+
+func timep(t time.Time) *time.Time { return &t }
+
+func assertDenied(t *testing.T, resp *ValidateAccessResponse, err error, reason string) {
+	t.Helper()
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	assert.False(t, resp.Valid)
+	assert.Equal(t, reason, resp.Reason)
+}
+
+func preGrant(w *world, from, until time.Time, created time.Time) AccessGrant {
+	return w.grant(func(g *AccessGrant) {
+		g.Method, g.QRCodeHash, g.VisitorIDNumber = MethodPreAuth, nil, strp("555")
+		g.ValidFrom, g.ValidUntil, g.CreatedAt = &from, &until, created
+	})
 }

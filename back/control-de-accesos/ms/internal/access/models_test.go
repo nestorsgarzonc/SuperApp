@@ -10,53 +10,30 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 )
-
-func okAG() CreateAccessGrantRequest {
-	return CreateAccessGrantRequest{
-		UnitID: uuid.New(), Method: MethodQR, VisitorType: VisitorTypeGuest, VisitorName: "Ana",
-		ValidUntil: time.Now().Add(2 * time.Hour),
-	}
-}
-
-func okPA() CreatePreAuthRequest {
-	return CreatePreAuthRequest{
-		UnitID: uuid.New(), VisitorName: "Ana", VisitorIDNumber: "123", VisitorType: VisitorTypeGuest,
-		ValidFrom: time.Now(), ValidUntil: time.Now().Add(2 * time.Hour),
-	}
-}
-
-func okQR() CreateQRCodeRequest {
-	return CreateQRCodeRequest{UnitID: uuid.New(), ValidUntil: time.Now().Add(2 * time.Hour)}
-}
-
-func okBatch() CreateQRBatchRequest {
-	return CreateQRBatchRequest{UnitID: uuid.New(), Quantity: 10, ValidFrom: time.Now(), ValidUntil: time.Now().Add(2 * time.Hour)}
-}
-
-// wantField exige que errs tenga error en field (y, si msg != "", que lo contenga) o que no tenga errores.
-func wantField(t *testing.T, errs map[string][]string, field string, wantErr bool, msg string) {
-	t.Helper()
-	got := errs[field]
-	if wantErr != (len(got) > 0) {
-		t.Fatalf("campo %q: wantErr=%v, errores=%v (todos: %v)", field, wantErr, got, errs)
-	}
-	if wantErr && msg != "" && !strings.Contains(strings.Join(got, "|"), msg) {
-		t.Fatalf("campo %q: se esperaba %q en %v", field, msg, got)
-	}
-}
 
 // Caso MV-00 · requests base válidos (precondición)
 // Técnica: Partición en clases de equivalencia.
 // Entrada: los 4
 // Debe hacer / esperado: sin errores
 func TestMV00_SolicitudesBaseSonValidas(t *testing.T) {
-	for name, errs := range map[string]map[string][]string{
-		"AccessGrant": okAG().validate(), "PreAuth": okPA().validate(), "QRCode": okQR().validate(), "Batch": okBatch().validate(),
-	} {
-		if len(errs) != 0 {
-			t.Fatalf("%s base debe ser valida: %v", name, errs)
-		}
+	testCases := []struct {
+		name     string
+		validate func() map[string][]string
+	}{
+		{name: "should have no errors when the base AccessGrant request is used", validate: func() map[string][]string { return okAG().validate() }},
+		{name: "should have no errors when the base PreAuth request is used", validate: func() map[string][]string { return okPA().validate() }},
+		{name: "should have no errors when the base QRCode request is used", validate: func() map[string][]string { return okQR().validate() }},
+		{name: "should have no errors when the base Batch request is used", validate: func() map[string][]string { return okBatch().validate() }},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := tc.validate()
+
+			assert.Empty(t, errs)
+		})
 	}
 }
 
@@ -65,15 +42,26 @@ func TestMV00_SolicitudesBaseSonValidas(t *testing.T) {
 // Entrada: −1, 0, 1, 100, 101
 // Debe hacer / esperado: error / error / ok / ok / error ("between 1 and 100")
 func TestMV01_CantidadDelLote(t *testing.T) {
-	for _, tc := range []struct {
-		id      string
-		q       int
-		wantErr bool
-	}{{"MV-01a -1", -1, true}, {"MV-01b 0", 0, true}, {"MV-01c 1", 1, false}, {"MV-01d 100", 100, false}, {"MV-01e 101", 101, true}} {
-		t.Run(tc.id, func(t *testing.T) {
+	testCases := []struct {
+		name        string
+		quantity    int
+		expectedErr bool
+	}{
+		{name: "MV-01a should fail when the quantity is -1", quantity: -1, expectedErr: true},
+		{name: "MV-01b should fail when the quantity is 0", quantity: 0, expectedErr: true},
+		{name: "MV-01c should pass when the quantity is 1", quantity: 1},
+		{name: "MV-01d should pass when the quantity is 100", quantity: 100},
+		{name: "MV-01e should fail when the quantity is 101", quantity: 101, expectedErr: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			r := okBatch()
-			r.Quantity = tc.q
-			wantField(t, r.validate(), "quantity", tc.wantErr, "between 1 and 100")
+			r.Quantity = tc.quantity
+
+			errs := r.validate()
+
+			assertField(t, errs, "quantity", tc.expectedErr, "between 1 and 100")
 		})
 	}
 }
@@ -83,33 +71,35 @@ func TestMV01_CantidadDelLote(t *testing.T) {
 // Entrada: 200/201 bytes en AccessGrant, PreAuth, QRCode; vacío
 // Debe hacer / esperado: ok / "at most 200"; vacío ⇒ "required"
 func TestMV02_LongitudDeVisitorName(t *testing.T) {
-	for _, tc := range []struct {
-		n       int
-		wantErr bool
-	}{{200, false}, {201, true}} {
-		name := strings.Repeat("a", tc.n)
-		t.Run("MV-02a AccessGrant "+itoa(tc.n), func(t *testing.T) {
-			r := okAG()
-			r.VisitorName = name
-			wantField(t, r.validate(), "visitor_name", tc.wantErr, "at most 200")
-		})
-		t.Run("MV-02b PreAuth "+itoa(tc.n), func(t *testing.T) {
-			r := okPA()
-			r.VisitorName = name
-			wantField(t, r.validate(), "visitor_name", tc.wantErr, "at most 200")
-		})
-		t.Run("MV-02c QRCode "+itoa(tc.n), func(t *testing.T) {
-			r := okQR()
-			r.VisitorName = &name
-			wantField(t, r.validate(), "visitor_name", tc.wantErr, "at most 200")
+	setName := map[string]func(name string) map[string][]string{
+		"AccessGrant": func(n string) map[string][]string { r := okAG(); r.VisitorName = n; return r.validate() },
+		"PreAuth":     func(n string) map[string][]string { r := okPA(); r.VisitorName = n; return r.validate() },
+		"QRCode":      func(n string) map[string][]string { r := okQR(); r.VisitorName = &n; return r.validate() },
+	}
+	testCases := []struct {
+		name        string
+		request     string
+		length      int
+		expectedErr bool
+		expectedMsg string
+	}{
+		{name: "MV-02a should pass when the AccessGrant name has 200 bytes", request: "AccessGrant", length: 200},
+		{name: "MV-02a should fail when the AccessGrant name has 201 bytes", request: "AccessGrant", length: 201, expectedErr: true, expectedMsg: "at most 200"},
+		{name: "MV-02b should pass when the PreAuth name has 200 bytes", request: "PreAuth", length: 200},
+		{name: "MV-02b should fail when the PreAuth name has 201 bytes", request: "PreAuth", length: 201, expectedErr: true, expectedMsg: "at most 200"},
+		{name: "MV-02c should pass when the QRCode name has 200 bytes", request: "QRCode", length: 200},
+		{name: "MV-02c should fail when the QRCode name has 201 bytes", request: "QRCode", length: 201, expectedErr: true, expectedMsg: "at most 200"},
+		{name: "MV-02d should fail with required when the AccessGrant name is empty", request: "AccessGrant", length: 0, expectedErr: true, expectedMsg: "required"},
+		{name: "MV-02d should fail with required when the PreAuth name is empty", request: "PreAuth", length: 0, expectedErr: true, expectedMsg: "required"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := setName[tc.request](strings.Repeat("a", tc.length))
+
+			assertField(t, errs, "visitor_name", tc.expectedErr, tc.expectedMsg)
 		})
 	}
-	t.Run("MV-02d nombre vacio", func(t *testing.T) {
-		ag, pa := okAG(), okPA()
-		ag.VisitorName, pa.VisitorName = "", ""
-		wantField(t, ag.validate(), "visitor_name", true, "required")
-		wantField(t, pa.validate(), "visitor_name", true, "required")
-	})
 }
 
 // Caso MV-04 · cédula y detalles
@@ -117,36 +107,40 @@ func TestMV02_LongitudDeVisitorName(t *testing.T) {
 // Entrada: 50/51; 1000/1001
 // Debe hacer / esperado: ok / error
 func TestMV04_LongitudDeCedulaYDetalles(t *testing.T) {
-	for _, tc := range []struct {
-		n       int
-		wantErr bool
-	}{{50, false}, {51, true}} {
-		v := strings.Repeat("9", tc.n)
-		t.Run("MV-04a cedula AccessGrant "+itoa(tc.n), func(t *testing.T) {
+	validate := map[string]func(v string) map[string][]string{
+		"AccessGrant id": func(v string) map[string][]string { r := okAG(); r.VisitorIDNumber = &v; return r.validate() },
+		"PreAuth id":     func(v string) map[string][]string { r := okPA(); r.VisitorIDNumber = v; return r.validate() },
+		"AccessGrant details": func(v string) map[string][]string {
 			r := okAG()
-			r.VisitorIDNumber = &v
-			wantField(t, r.validate(), "visitor_id_number", tc.wantErr, "at most 50")
-		})
-		t.Run("MV-04b cedula PreAuth "+itoa(tc.n), func(t *testing.T) {
-			r := okPA()
-			r.VisitorIDNumber = v
-			wantField(t, r.validate(), "visitor_id_number", tc.wantErr, "at most 50")
-		})
+			r.Details = &v
+			return r.validate()
+		},
+		"PreAuth details": func(v string) map[string][]string { r := okPA(); r.Details = &v; return r.validate() },
 	}
-	for _, tc := range []struct {
-		n       int
-		wantErr bool
-	}{{1000, false}, {1001, true}} {
-		d := strings.Repeat("d", tc.n)
-		t.Run("MV-04c detalles AccessGrant "+itoa(tc.n), func(t *testing.T) {
-			r := okAG()
-			r.Details = &d
-			wantField(t, r.validate(), "details", tc.wantErr, "at most 1000")
-		})
-		t.Run("MV-04d detalles PreAuth "+itoa(tc.n), func(t *testing.T) {
-			r := okPA()
-			r.Details = &d
-			wantField(t, r.validate(), "details", tc.wantErr, "at most 1000")
+	testCases := []struct {
+		name        string
+		target      string
+		field       string
+		fill        string
+		length      int
+		expectedErr bool
+		expectedMsg string
+	}{
+		{name: "MV-04a should pass when the AccessGrant id number has 50 chars", target: "AccessGrant id", field: "visitor_id_number", fill: "9", length: 50},
+		{name: "MV-04a should fail when the AccessGrant id number has 51 chars", target: "AccessGrant id", field: "visitor_id_number", fill: "9", length: 51, expectedErr: true, expectedMsg: "at most 50"},
+		{name: "MV-04b should pass when the PreAuth id number has 50 chars", target: "PreAuth id", field: "visitor_id_number", fill: "9", length: 50},
+		{name: "MV-04b should fail when the PreAuth id number has 51 chars", target: "PreAuth id", field: "visitor_id_number", fill: "9", length: 51, expectedErr: true, expectedMsg: "at most 50"},
+		{name: "MV-04c should pass when the AccessGrant details have 1000 chars", target: "AccessGrant details", field: "details", fill: "d", length: 1000},
+		{name: "MV-04c should fail when the AccessGrant details have 1001 chars", target: "AccessGrant details", field: "details", fill: "d", length: 1001, expectedErr: true, expectedMsg: "at most 1000"},
+		{name: "MV-04d should pass when the PreAuth details have 1000 chars", target: "PreAuth details", field: "details", fill: "d", length: 1000},
+		{name: "MV-04d should fail when the PreAuth details have 1001 chars", target: "PreAuth details", field: "details", fill: "d", length: 1001, expectedErr: true, expectedMsg: "at most 1000"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := validate[tc.target](strings.Repeat(tc.fill, tc.length))
+
+			assertField(t, errs, tc.field, tc.expectedErr, tc.expectedMsg)
 		})
 	}
 }
@@ -156,31 +150,63 @@ func TestMV04_LongitudDeCedulaYDetalles(t *testing.T) {
 // Entrada: nil, "" (AccessGrant); "" (PreAuth); QR sin cédula; cédula válida
 // Debe hacer / esperado: error "required for PRE_AUTH"/"required"; QR ok
 func TestMV05_PreAuthSinCedula(t *testing.T) {
-	t.Run("MV-05a AccessGrant PRE_AUTH sin cedula (nil)", func(t *testing.T) {
-		r := okAG()
-		r.Method = MethodPreAuth
-		wantField(t, r.validate(), "visitor_id_number", true, "required for PRE_AUTH")
-	})
-	t.Run("MV-05b AccessGrant PRE_AUTH con cedula vacia", func(t *testing.T) {
-		r := okAG()
-		r.Method, r.VisitorIDNumber = MethodPreAuth, strp("")
-		wantField(t, r.validate(), "visitor_id_number", true, "required for PRE_AUTH")
-	})
-	t.Run("MV-05c AccessGrant QR no exige cedula", func(t *testing.T) {
-		wantField(t, okAG().validate(), "visitor_id_number", false, "")
-	})
-	t.Run("MV-05d AccessGrant PRE_AUTH con cedula valida", func(t *testing.T) {
-		r := okAG()
-		r.Method, r.VisitorIDNumber = MethodPreAuth, strp("1010")
-		if errs := r.validate(); len(errs) != 0 {
-			t.Fatalf("errores inesperados: %v", errs)
-		}
-	})
-	t.Run("MV-05e PreAuth con cedula vacia", func(t *testing.T) {
-		r := okPA()
-		r.VisitorIDNumber = ""
-		wantField(t, r.validate(), "visitor_id_number", true, "required")
-	})
+	testCases := []struct {
+		name        string
+		validate    func() map[string][]string
+		expectedErr bool
+		expectedMsg string
+	}{
+		{
+			name: "MV-05a should fail when an AccessGrant PRE_AUTH has no id number (nil)",
+			validate: func() map[string][]string {
+				r := okAG()
+				r.Method = MethodPreAuth
+				return r.validate()
+			},
+			expectedErr: true, expectedMsg: "required for PRE_AUTH",
+		},
+		{
+			name: "MV-05b should fail when an AccessGrant PRE_AUTH has an empty id number",
+			validate: func() map[string][]string {
+				r := okAG()
+				r.Method, r.VisitorIDNumber = MethodPreAuth, strp("")
+				return r.validate()
+			},
+			expectedErr: true, expectedMsg: "required for PRE_AUTH",
+		},
+		{
+			name:     "MV-05c should not require the id number when an AccessGrant is a QR",
+			validate: func() map[string][]string { return okAG().validate() },
+		},
+		{
+			name: "MV-05d should pass when an AccessGrant PRE_AUTH has a valid id number",
+			validate: func() map[string][]string {
+				r := okAG()
+				r.Method, r.VisitorIDNumber = MethodPreAuth, strp("1010")
+				return r.validate()
+			},
+		},
+		{
+			name: "MV-05e should fail when a PreAuth has an empty id number",
+			validate: func() map[string][]string {
+				r := okPA()
+				r.VisitorIDNumber = ""
+				return r.validate()
+			},
+			expectedErr: true, expectedMsg: "required",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := tc.validate()
+
+			assertField(t, errs, "visitor_id_number", tc.expectedErr, tc.expectedMsg)
+			if !tc.expectedErr {
+				assert.Empty(t, errs)
+			}
+		})
+	}
 }
 
 // Caso MV-06 · visitor_type
@@ -188,20 +214,30 @@ func TestMV05_PreAuthSinCedula(t *testing.T) {
 // Entrada: 5 válidos; "visitor", "", "OTHER"
 // Debe hacer / esperado: ok / error
 func TestMV06_TipoDeVisitante(t *testing.T) {
-	for _, v := range []string{VisitorTypeDelivery, VisitorTypeVisitor, VisitorTypeService, VisitorTypeContractor, VisitorTypeGuest} {
-		t.Run("MV-06a valido "+v, func(t *testing.T) {
-			ag, pa := okAG(), okPA()
-			ag.VisitorType, pa.VisitorType = v, v
-			wantField(t, ag.validate(), "visitor_type", false, "")
-			wantField(t, pa.validate(), "visitor_type", false, "")
-		})
+	testCases := []struct {
+		name        string
+		visitorType string
+		expectedErr bool
+	}{
+		{name: "MV-06a should pass when the visitor type is DELIVERY", visitorType: VisitorTypeDelivery},
+		{name: "MV-06a should pass when the visitor type is VISITOR", visitorType: VisitorTypeVisitor},
+		{name: "MV-06a should pass when the visitor type is SERVICE", visitorType: VisitorTypeService},
+		{name: "MV-06a should pass when the visitor type is CONTRACTOR", visitorType: VisitorTypeContractor},
+		{name: "MV-06a should pass when the visitor type is GUEST", visitorType: VisitorTypeGuest},
+		{name: "MV-06b should fail when the visitor type is lowercase", visitorType: "visitor", expectedErr: true},
+		{name: "MV-06b should fail when the visitor type is empty", visitorType: "", expectedErr: true},
+		{name: "MV-06b should fail when the visitor type is unknown", visitorType: "OTHER", expectedErr: true},
 	}
-	for _, v := range []string{"visitor", "", "OTHER"} {
-		t.Run("MV-06b invalido "+v, func(t *testing.T) {
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			ag, pa := okAG(), okPA()
-			ag.VisitorType, pa.VisitorType = v, v
-			wantField(t, ag.validate(), "visitor_type", true, "must be one of")
-			wantField(t, pa.validate(), "visitor_type", true, "must be one of")
+			ag.VisitorType, pa.VisitorType = tc.visitorType, tc.visitorType
+
+			agErrs, paErrs := ag.validate(), pa.validate()
+
+			assertField(t, agErrs, "visitor_type", tc.expectedErr, "must be one of")
+			assertField(t, paErrs, "visitor_type", tc.expectedErr, "must be one of")
 		})
 	}
 }
@@ -214,8 +250,14 @@ func TestMV06_TipoDeVisitante(t *testing.T) {
 // [required]; ok; ok; "required"
 func TestMV07_VentanaDeFechas(t *testing.T) {
 	now := time.Now()
-	type setter func(from *time.Time, until time.Time) map[string][]string
-	reqs := map[string]setter{
+	past := now.Add(-time.Minute)
+	pastFrom := past.Add(-time.Hour)
+	same := now.Add(time.Hour)
+	laterFrom, soonerUntil := now.Add(3*time.Hour), now.Add(time.Hour)
+	okFrom, okUntil := now.Add(time.Minute), now.Add(time.Hour)
+	zero := time.Time{}
+
+	windows := map[string]func(from *time.Time, until time.Time) map[string][]string{
 		"AccessGrant": func(f *time.Time, u time.Time) map[string][]string {
 			r := okAG()
 			r.ValidFrom, r.ValidUntil = f, u
@@ -243,46 +285,68 @@ func TestMV07_VentanaDeFechas(t *testing.T) {
 			return r.validate()
 		},
 	}
-	for name, run := range reqs {
-		t.Run("MV-07a until en el pasado "+name, func(t *testing.T) {
-			past := now.Add(-time.Minute)
-			from := past.Add(-time.Hour)
-			wantField(t, run(&from, past), "valid_until", true, "must not be in the past")
-		})
-		t.Run("MV-07b from == until "+name, func(t *testing.T) {
-			at := now.Add(time.Hour)
-			wantField(t, run(&at, at), "valid_until", true, "must be after valid_from")
-		})
-		t.Run("MV-07c from > until "+name, func(t *testing.T) {
-			from, until := now.Add(3*time.Hour), now.Add(time.Hour)
-			wantField(t, run(&from, until), "valid_until", true, "must be after valid_from")
-		})
-		t.Run("MV-07d from < until "+name, func(t *testing.T) {
-			from, until := now.Add(time.Minute), now.Add(time.Hour)
-			wantField(t, run(&from, until), "valid_until", false, "")
-		})
-		t.Run("MV-07e until cero: solo 'required', sin duplicar "+name, func(t *testing.T) {
-			from := now
-			errs := run(&from, time.Time{})
-			if got := errs["valid_until"]; len(got) != 1 || got[0] != "required" {
-				t.Fatalf("valid_until debe ser exactamente [required], hubo %v", got)
+	type window struct {
+		name        string
+		from        *time.Time
+		until       time.Time
+		field       string
+		expectedErr bool
+		expectedMsg string
+		onlyFor     []string // vacío = los 4 requests
+	}
+	windowCases := []window{
+		{name: "MV-07a should fail with 'must not be in the past' when valid_until is in the past", from: &pastFrom, until: past, field: "valid_until", expectedErr: true, expectedMsg: "must not be in the past"},
+		{name: "MV-07b should fail with 'must be after valid_from' when from equals until", from: &same, until: same, field: "valid_until", expectedErr: true, expectedMsg: "must be after valid_from"},
+		{name: "MV-07c should fail with 'must be after valid_from' when from is after until", from: &laterFrom, until: soonerUntil, field: "valid_until", expectedErr: true, expectedMsg: "must be after valid_from"},
+		{name: "MV-07d should pass when from is before until", from: &okFrom, until: okUntil, field: "valid_until"},
+		{name: "MV-07f should ignore valid_from when it points to a zero time", from: &zero, until: now.Add(time.Hour), field: "valid_until", onlyFor: []string{"AccessGrant"}},
+		{name: "MV-07g should treat valid_from as optional when it is nil", from: nil, until: now.Add(time.Hour), field: "valid_until", onlyFor: []string{"AccessGrant", "QRCode"}},
+	}
+
+	for _, wc := range windowCases {
+		for request, run := range windows {
+			if len(wc.onlyFor) > 0 && !contains(wc.onlyFor, request) {
+				continue
 			}
+			t.Run(wc.name+" ("+request+")", func(t *testing.T) {
+				from := wc.from
+				if from != nil {
+					copied := *from
+					from = &copied
+				}
+
+				errs := run(from, wc.until)
+
+				assertField(t, errs, wc.field, wc.expectedErr, wc.expectedMsg)
+			})
+		}
+	}
+
+	for request, run := range windows {
+		t.Run("MV-07e should report exactly [required] without duplicates when valid_until is zero ("+request+")", func(t *testing.T) {
+			from := now
+
+			errs := run(&from, time.Time{})
+
+			assert.Equal(t, []string{"required"}, errs["valid_until"])
 		})
 	}
-	t.Run("MV-07f valid_from puntero a cero se ignora (AccessGrant)", func(t *testing.T) {
-		zero := time.Time{}
-		wantField(t, reqs["AccessGrant"](&zero, now.Add(time.Hour)), "valid_until", false, "")
-	})
-	t.Run("MV-07g valid_from nil es opcional (AccessGrant/QRCode)", func(t *testing.T) {
-		wantField(t, reqs["AccessGrant"](nil, now.Add(time.Hour)), "valid_until", false, "")
-		wantField(t, reqs["QRCode"](nil, now.Add(time.Hour)), "valid_until", false, "")
-	})
-	t.Run("MV-07h valid_from cero es obligatorio (Batch/PreAuth)", func(t *testing.T) {
-		b, p := okBatch(), okPA()
-		b.ValidFrom, p.ValidFrom = time.Time{}, time.Time{}
-		wantField(t, b.validate(), "valid_from", true, "required")
-		wantField(t, p.validate(), "valid_from", true, "required")
-	})
+
+	validFromRequired := map[string]func() map[string][]string{
+		"Batch": func() map[string][]string { b := okBatch(); b.ValidFrom = time.Time{}; return b.validate() },
+		"PreAuth": func() map[string][]string {
+			p := okPA()
+			p.ValidFrom = time.Time{}
+			return p.validate()
+		},
+	}
+	for request, run := range validFromRequired {
+		t.Run("MV-07h should fail with required when valid_from is zero ("+request+")", func(t *testing.T) {
+			errs := run()
+
+			assertField(t, errs, "valid_from", true, "required")
+		})
+	}
 }
 
 // Caso MV-08 · method
@@ -290,17 +354,28 @@ func TestMV07_VentanaDeFechas(t *testing.T) {
 // Entrada: QR, PRE_AUTH, "", "qr"
 // Debe hacer / esperado: ok / ok / error / error
 func TestMV08_Metodo(t *testing.T) {
-	for _, tc := range []struct {
-		m       string
-		wantErr bool
-	}{{MethodQR, false}, {MethodPreAuth, false}, {"", true}, {"qr", true}} {
-		t.Run("MV-08 method="+tc.m, func(t *testing.T) {
+	testCases := []struct {
+		name        string
+		method      string
+		expectedErr bool
+	}{
+		{name: "should pass when the method is QR", method: MethodQR},
+		{name: "should pass when the method is PRE_AUTH", method: MethodPreAuth},
+		{name: "should fail when the method is empty", method: "", expectedErr: true},
+		{name: "should fail when the method is lowercase", method: "qr", expectedErr: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			r := okAG()
-			r.Method = tc.m
-			if tc.m == MethodPreAuth {
+			r.Method = tc.method
+			if tc.method == MethodPreAuth {
 				r.VisitorIDNumber = strp("1")
 			}
-			wantField(t, r.validate(), "method", tc.wantErr, "must be QR or PRE_AUTH")
+
+			errs := r.validate()
+
+			assertField(t, errs, "method", tc.expectedErr, "must be QR or PRE_AUTH")
 		})
 	}
 }
@@ -310,9 +385,65 @@ func TestMV08_Metodo(t *testing.T) {
 // Entrada: 4 requests
 // Debe hacer / esperado: error "required" en unit_id
 func TestMV10_UnitIDNil(t *testing.T) {
-	ag, pa, qr, b := okAG(), okPA(), okQR(), okBatch()
-	ag.UnitID, pa.UnitID, qr.UnitID, b.UnitID = uuid.Nil, uuid.Nil, uuid.Nil, uuid.Nil
-	for name, errs := range map[string]map[string][]string{"AccessGrant": ag.validate(), "PreAuth": pa.validate(), "QRCode": qr.validate(), "Batch": b.validate()} {
-		t.Run("MV-10 "+name, func(t *testing.T) { wantField(t, errs, "unit_id", true, "required") })
+	testCases := []struct {
+		name     string
+		validate func() map[string][]string
+	}{
+		{name: "should fail with required on unit_id when the AccessGrant has no unit", validate: func() map[string][]string { r := okAG(); r.UnitID = uuid.Nil; return r.validate() }},
+		{name: "should fail with required on unit_id when the PreAuth has no unit", validate: func() map[string][]string { r := okPA(); r.UnitID = uuid.Nil; return r.validate() }},
+		{name: "should fail with required on unit_id when the QRCode has no unit", validate: func() map[string][]string { r := okQR(); r.UnitID = uuid.Nil; return r.validate() }},
+		{name: "should fail with required on unit_id when the Batch has no unit", validate: func() map[string][]string { r := okBatch(); r.UnitID = uuid.Nil; return r.validate() }},
 	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := tc.validate()
+
+			assertField(t, errs, "unit_id", true, "required")
+		})
+	}
+}
+
+func okAG() CreateAccessGrantRequest {
+	return CreateAccessGrantRequest{
+		UnitID: uuid.New(), Method: MethodQR, VisitorType: VisitorTypeGuest, VisitorName: "Ana",
+		ValidUntil: time.Now().Add(2 * time.Hour),
+	}
+}
+
+func okPA() CreatePreAuthRequest {
+	return CreatePreAuthRequest{
+		UnitID: uuid.New(), VisitorName: "Ana", VisitorIDNumber: "123", VisitorType: VisitorTypeGuest,
+		ValidFrom: time.Now(), ValidUntil: time.Now().Add(2 * time.Hour),
+	}
+}
+
+func okQR() CreateQRCodeRequest {
+	return CreateQRCodeRequest{UnitID: uuid.New(), ValidUntil: time.Now().Add(2 * time.Hour)}
+}
+
+func okBatch() CreateQRBatchRequest {
+	return CreateQRBatchRequest{UnitID: uuid.New(), Quantity: 10, ValidFrom: time.Now(), ValidUntil: time.Now().Add(2 * time.Hour)}
+}
+
+// assertField exige que errs tenga error en field (y, si msg != "", que lo contenga) o que no tenga errores.
+func assertField(t *testing.T, errs map[string][]string, field string, expectedErr bool, msg string) {
+	t.Helper()
+	got := errs[field]
+	if !expectedErr {
+		assert.Empty(t, got, "campo %q (todos: %v)", field, errs)
+		return
+	}
+	if assert.NotEmpty(t, got, "campo %q (todos: %v)", field, errs) && msg != "" {
+		assert.Contains(t, strings.Join(got, "|"), msg, "campo %q", field)
+	}
+}
+
+func contains(items []string, item string) bool {
+	for _, i := range items {
+		if i == item {
+			return true
+		}
+	}
+	return false
 }

@@ -1,10 +1,11 @@
 package accesslog
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
 
 // Caso AL-02a-f · 3 movimientos × 2 resultados
@@ -14,33 +15,33 @@ import (
 // solo ENTRY+AUTHORIZED, EXIT+AUTHORIZED y ATTEMPT+DENIED son válidas.
 func TestAL02_TablaMovimientoPorResultado(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	cases := []struct {
-		id       string
+	testCases := []struct {
+		name     string
 		movement string
 		result   string
 		valid    bool
 	}{
-		{"AL-02a", MovementEntry, ResultAuthorized, true},
-		{"AL-02b", MovementEntry, ResultDenied, false},
-		{"AL-02c", MovementExit, ResultAuthorized, true},
-		{"AL-02d", MovementExit, ResultDenied, false},
-		{"AL-02e", MovementAttempt, ResultAuthorized, false},
-		{"AL-02f", MovementAttempt, ResultDenied, true},
+		{name: "AL-02a should be valid when an entry is authorized", movement: MovementEntry, result: ResultAuthorized, valid: true},
+		{name: "AL-02b should fail on result when an entry is denied", movement: MovementEntry, result: ResultDenied},
+		{name: "AL-02c should be valid when an exit is authorized", movement: MovementExit, result: ResultAuthorized, valid: true},
+		{name: "AL-02d should fail on result when an exit is denied", movement: MovementExit, result: ResultDenied},
+		{name: "AL-02e should fail on result when an attempt is authorized", movement: MovementAttempt, result: ResultAuthorized},
+		{name: "AL-02f should be valid when an attempt is denied", movement: MovementAttempt, result: ResultDenied, valid: true},
 	}
-	for _, tc := range cases {
-		t.Run(tc.id+" "+tc.movement+"+"+tc.result, func(t *testing.T) {
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			r := validReq()
 			r.Movement, r.Result = tc.movement, tc.result
+
 			errs := r.validate(now)
+
 			if tc.valid {
-				if len(errs) != 0 {
-					t.Fatalf("combinacion valida rechazada: %v", errs)
-				}
+				assert.Empty(t, errs)
 				return
 			}
-			if len(errs) != 1 || len(errs["result"]) != 1 {
-				t.Fatalf("esperaba exactamente un error en result, obtuve %v", errs)
-			}
+			assert.Len(t, errs, 1)
+			assert.Len(t, errs["result"], 1)
 		})
 	}
 }
@@ -52,30 +53,41 @@ func TestAL02_TablaMovimientoPorResultado(t *testing.T) {
 // (La variante multibyte de F10 es solo una sonda desechable.)
 func TestAL03_LongitudMaximaDeTextoEnBytes(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	fields := []struct {
-		name string
-		set  func(r *CreateRequest, v string)
-	}{
-		{"visitor_name", func(r *CreateRequest, v string) { r.VisitorName = v }},
-		{"unit_label", func(r *CreateRequest, v string) { r.UnitLabel = v }},
-		{"visitor_type", func(r *CreateRequest, v string) { r.VisitorType = &v }},
-		{"vehicle", func(r *CreateRequest, v string) { r.Vehicle = &v }},
+	setters := map[string]func(r *CreateRequest, v string){
+		"visitor_name": func(r *CreateRequest, v string) { r.VisitorName = v },
+		"unit_label":   func(r *CreateRequest, v string) { r.UnitLabel = v },
+		"visitor_type": func(r *CreateRequest, v string) { r.VisitorType = &v },
+		"vehicle":      func(r *CreateRequest, v string) { r.Vehicle = &v },
 	}
-	for _, f := range fields {
-		t.Run("AL-03a "+f.name+" 200 bytes", func(t *testing.T) {
+	testCases := []struct {
+		name  string
+		field string
+		bytes int
+		valid bool
+	}{
+		{name: "AL-03a should be valid when visitor_name has 200 bytes", field: "visitor_name", bytes: 200, valid: true},
+		{name: "AL-03b should fail only on visitor_name when it has 201 bytes", field: "visitor_name", bytes: 201},
+		{name: "AL-03a should be valid when unit_label has 200 bytes", field: "unit_label", bytes: 200, valid: true},
+		{name: "AL-03b should fail only on unit_label when it has 201 bytes", field: "unit_label", bytes: 201},
+		{name: "AL-03a should be valid when visitor_type has 200 bytes", field: "visitor_type", bytes: 200, valid: true},
+		{name: "AL-03b should fail only on visitor_type when it has 201 bytes", field: "visitor_type", bytes: 201},
+		{name: "AL-03a should be valid when vehicle has 200 bytes", field: "vehicle", bytes: 200, valid: true},
+		{name: "AL-03b should fail only on vehicle when it has 201 bytes", field: "vehicle", bytes: 201},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			r := validReq()
-			f.set(&r, strings.Repeat("a", 200))
-			if errs := r.validate(now); len(errs) != 0 {
-				t.Fatalf("200 bytes debe ser valido: %v", errs)
-			}
-		})
-		t.Run("AL-03b "+f.name+" 201 bytes", func(t *testing.T) {
-			r := validReq()
-			f.set(&r, strings.Repeat("a", 201))
+			setters[tc.field](&r, strings.Repeat("a", tc.bytes))
+
 			errs := r.validate(now)
-			if len(errs[f.name]) != 1 || len(errs) != 1 {
-				t.Fatalf("201 bytes debe fallar solo en %q, obtuve %v", f.name, errs)
+
+			if tc.valid {
+				assert.Empty(t, errs)
+				return
 			}
+			assert.Len(t, errs, 1)
+			assert.Len(t, errs[tc.field], 1)
 		})
 	}
 }
@@ -86,12 +98,28 @@ func TestAL03_LongitudMaximaDeTextoEnBytes(t *testing.T) {
 func TestAL03c_OpcionalesConUTF8InvalidoSeRechazan(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	bad := "ab\xff"
-	r := validReq()
-	r.VisitorType = &bad
-	r.Vehicle = &bad
-	errs := r.validate(now)
-	if len(errs["visitor_type"]) == 0 || len(errs["vehicle"]) == 0 {
-		t.Fatalf("esperaba errores en visitor_type y vehicle, obtuve %v", errs)
+	testCases := []struct {
+		name           string
+		expectedFields []string
+	}{
+		{
+			name:           "should fail on visitor_type and vehicle when both optionals are not valid utf-8",
+			expectedFields: []string{"visitor_type", "vehicle"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := validReq()
+			r.VisitorType = &bad
+			r.Vehicle = &bad
+
+			errs := r.validate(now)
+
+			for _, field := range tc.expectedFields {
+				assert.NotEmpty(t, errs[field], field)
+			}
+		})
 	}
 }
 
@@ -100,32 +128,31 @@ func TestAL03c_OpcionalesConUTF8InvalidoSeRechazan(t *testing.T) {
 // Debe hacer / esperado: 409 "inside"/"outside"; estado coherente
 // de checkTransition unida con statusFrom (el estado derivado explica el conflicto).
 func TestAL04_MatrizDeTransicionesYEstado(t *testing.T) {
-	cases := []struct {
-		id         string
-		last, want string
-		err        error
-		status     string // estado derivado de `last`
-		msgPart    string
+	testCases := []struct {
+		name            string
+		last            string
+		want            string
+		expectedErr     error
+		expectedStatus  string // estado derivado de `last`
+		expectedMsgPart string
 	}{
-		{"AL-04a", "", MovementEntry, nil, StatusUnknown, ""},
-		{"AL-04b", "", MovementExit, nil, StatusUnknown, ""},
-		{"AL-04c", MovementEntry, MovementEntry, ErrAlreadyInside, StatusInside, "inside"},
-		{"AL-04d", MovementEntry, MovementExit, nil, StatusInside, ""},
-		{"AL-04e", MovementExit, MovementEntry, nil, StatusOutside, ""},
-		{"AL-04f", MovementExit, MovementExit, ErrAlreadyOutside, StatusOutside, "outside"},
+		{name: "AL-04a should allow an entry when there is no last movement", last: "", want: MovementEntry, expectedStatus: StatusUnknown},
+		{name: "AL-04b should allow an exit when there is no last movement", last: "", want: MovementExit, expectedStatus: StatusUnknown},
+		{name: "AL-04c should return ErrAlreadyInside when entering after an entry", last: MovementEntry, want: MovementEntry, expectedErr: ErrAlreadyInside, expectedStatus: StatusInside, expectedMsgPart: "inside"},
+		{name: "AL-04d should allow an exit when the last movement was an entry", last: MovementEntry, want: MovementExit, expectedStatus: StatusInside},
+		{name: "AL-04e should allow an entry when the last movement was an exit", last: MovementExit, want: MovementEntry, expectedStatus: StatusOutside},
+		{name: "AL-04f should return ErrAlreadyOutside when exiting after an exit", last: MovementExit, want: MovementExit, expectedErr: ErrAlreadyOutside, expectedStatus: StatusOutside, expectedMsgPart: "outside"},
 	}
-	for _, tc := range cases {
-		t.Run(tc.id+" "+tc.last+"->"+tc.want, func(t *testing.T) {
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			err := checkTransition(tc.last, tc.want)
-			if !errors.Is(err, tc.err) {
-				t.Fatalf("checkTransition(%q,%q)=%v, esperaba %v", tc.last, tc.want, err, tc.err)
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+			if tc.expectedMsgPart != "" {
+				assert.ErrorContains(t, err, tc.expectedMsgPart)
 			}
-			if tc.msgPart != "" && !strings.Contains(err.Error(), tc.msgPart) {
-				t.Fatalf("mensaje %q no contiene %q", err.Error(), tc.msgPart)
-			}
-			if got := statusFrom(tc.last); got != tc.status {
-				t.Fatalf("statusFrom(%q)=%q, esperaba %q", tc.last, got, tc.status)
-			}
+			assert.Equal(t, tc.expectedStatus, statusFrom(tc.last))
 		})
 	}
 }

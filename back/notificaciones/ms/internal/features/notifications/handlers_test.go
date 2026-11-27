@@ -18,6 +18,148 @@ import (
 	"superapp/notificaciones/internal/platform/gatewayauth"
 )
 
+func TestInbox(t *testing.T) {
+	user, complex := uuid.New(), uuid.New()
+	testCases := []struct {
+		name           string
+		caller         caller
+		path           string
+		svc            *fakeService
+		expectedStatus int
+		expectedNoLeak string
+		assertService  func(t *testing.T, svc *fakeService, c caller)
+	}{
+		{
+			name:           "should use the gateway identity and parse the query when the inbox is requested",
+			caller:         caller{user: user, complex: complex},
+			path:           "/users/me/notifications?unread=true&limit=10&group=ASSEMBLIES,VOTES",
+			svc:            &fakeService{},
+			expectedStatus: http.StatusOK,
+			assertService: func(t *testing.T, svc *fakeService, c caller) {
+				assert.Equal(t, c.user, svc.gotUser)
+				assert.Equal(t, c.complex, svc.gotComplex)
+				assert.True(t, svc.gotUnread)
+				assert.Equal(t, 10, svc.gotLimit)
+				assert.Equal(t, []string{"ASSEMBLIES", "VOTES"}, svc.gotGroups)
+			},
+		},
+		{
+			name:           "should return 422 when the complex header is missing",
+			caller:         caller{user: user},
+			path:           "/users/me/notifications",
+			svc:            &fakeService{},
+			expectedStatus: http.StatusUnprocessableEntity,
+		},
+		{
+			name:           "should return 500 without leaking the cause when the service fails internally",
+			caller:         caller{user: user, complex: complex},
+			path:           "/users/me/notifications",
+			svc:            &fakeService{err: apperr.Internal(assertErr("pq: relation \"notifications\" does not exist"))},
+			expectedStatus: http.StatusInternalServerError,
+			expectedNoLeak: "relation",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, body := tc.caller.do(t, newRouter(tc.svc), http.MethodGet, tc.path, "")
+
+			require.Equal(t, tc.expectedStatus, rec.Code)
+			if tc.expectedStatus == http.StatusOK {
+				assert.Equal(t, true, body["success"])
+			}
+			if tc.expectedNoLeak != "" {
+				assert.NotContains(t, rec.Body.String(), tc.expectedNoLeak)
+			}
+			if tc.assertService != nil {
+				tc.assertService(t, tc.svc, tc.caller)
+			}
+		})
+	}
+}
+
+func TestMarkAsRead(t *testing.T) {
+	testCases := []struct {
+		name           string
+		id             string
+		svc            *fakeService
+		expectedStatus int
+	}{
+		{
+			name:           "should return 422 when the notification id is not a uuid",
+			id:             "not-a-uuid",
+			svc:            &fakeService{},
+			expectedStatus: http.StatusUnprocessableEntity,
+		},
+		{
+			name:           "should return 204 when the notification is marked as read",
+			id:             uuid.NewString(),
+			svc:            &fakeService{},
+			expectedStatus: http.StatusNoContent,
+		},
+		{
+			name:           "should return 404 when the notification does not exist",
+			id:             uuid.NewString(),
+			svc:            &fakeService{err: apperr.NotFound("Notification", "x")},
+			expectedStatus: http.StatusNotFound,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := caller{user: uuid.New(), complex: uuid.New()}
+
+			rec, _ := c.do(t, newRouter(tc.svc), http.MethodPatch, "/notifications/"+tc.id+"/read", "")
+
+			assert.Equal(t, tc.expectedStatus, rec.Code)
+		})
+	}
+}
+
+func TestDispatch(t *testing.T) {
+	user := uuid.New()
+	testCases := []struct {
+		name           string
+		body           string
+		svc            *dispatchService
+		expectedStatus int
+		expectedInput  *DispatchInput
+	}{
+		{
+			name:           "should accept the event and map it to the dispatch input when the body is valid",
+			body:           `{"event_id":"evt-1","source":"control-de-accesos","user_ids":["` + user.String() + `"],"category":"VISITOR","title":"t","body":"b"}`,
+			svc:            &dispatchService{},
+			expectedStatus: http.StatusAccepted,
+			expectedInput:  &DispatchInput{EventID: "evt-1", UserIDs: []uuid.UUID{user}, Category: "VISITOR"},
+		},
+		{
+			name:           "should return 422 when the body is not json",
+			body:           `{not json`,
+			svc:            &dispatchService{},
+			expectedStatus: http.StatusUnprocessableEntity,
+		},
+		{
+			name:           "should return 422 when the service rejects the category",
+			body:           `{}`,
+			svc:            &dispatchService{err: apperr.Field("category", "Unknown category")},
+			expectedStatus: http.StatusUnprocessableEntity,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := postInternal(t, tc.svc, tc.body)
+
+			require.Equal(t, tc.expectedStatus, rec.Code)
+			if tc.expectedInput != nil {
+				assert.Equal(t, tc.expectedInput.EventID, tc.svc.got.EventID)
+				assert.Equal(t, tc.expectedInput.UserIDs, tc.svc.got.UserIDs)
+				assert.Equal(t, tc.expectedInput.Category, tc.svc.got.Category)
+			}
+		})
+	}
+}
+
 type fakeService struct {
 	Service
 
@@ -65,50 +207,6 @@ func (c caller) do(t *testing.T, h http.Handler, method, path, body string) (*ht
 	return rec, out
 }
 
-func TestHandlers_InboxUsesGatewayIdentity(t *testing.T) {
-	svc := &fakeService{}
-	c := caller{user: uuid.New(), complex: uuid.New()}
-
-	rec, body := c.do(t, newRouter(svc), http.MethodGet, "/users/me/notifications?unread=true&limit=10&group=ASSEMBLIES,VOTES", "")
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, true, body["success"])
-	assert.Equal(t, c.user, svc.gotUser)
-	assert.Equal(t, c.complex, svc.gotComplex)
-	assert.True(t, svc.gotUnread)
-	assert.Equal(t, 10, svc.gotLimit)
-	assert.Equal(t, []string{"ASSEMBLIES", "VOTES"}, svc.gotGroups)
-}
-
-func TestHandlers_InboxRequiresComplex(t *testing.T) {
-	rec, _ := caller{user: uuid.New()}.do(t, newRouter(&fakeService{}), http.MethodGet, "/users/me/notifications", "")
-	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
-}
-
-func TestHandlers_MarkAsRead(t *testing.T) {
-	c := caller{user: uuid.New(), complex: uuid.New()}
-
-	rec, _ := c.do(t, newRouter(&fakeService{}), http.MethodPatch, "/notifications/not-a-uuid/read", "")
-	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
-
-	rec, _ = c.do(t, newRouter(&fakeService{}), http.MethodPatch, "/notifications/"+uuid.NewString()+"/read", "")
-	assert.Equal(t, http.StatusNoContent, rec.Code)
-
-	missing := &fakeService{err: apperr.NotFound("Notification", "x")}
-	rec, _ = c.do(t, newRouter(missing), http.MethodPatch, "/notifications/"+uuid.NewString()+"/read", "")
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-}
-
-func TestHandlers_InternalErrorsDoNotLeakCause(t *testing.T) {
-	svc := &fakeService{err: apperr.Internal(assertErr("pq: relation \"notifications\" does not exist"))}
-	c := caller{user: uuid.New(), complex: uuid.New()}
-
-	rec, _ := c.do(t, newRouter(svc), http.MethodGet, "/users/me/notifications", "")
-
-	assert.Equal(t, http.StatusInternalServerError, rec.Code)
-	assert.NotContains(t, rec.Body.String(), "relation")
-}
-
 type assertErr string
 
 func (e assertErr) Error() string { return string(e) }
@@ -131,21 +229,4 @@ func postInternal(t *testing.T, svc Service, body string) *httptest.ResponseReco
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/internal/notifications", strings.NewReader(body)))
 	return rec
-}
-
-func TestDispatch_AcceptsEvent(t *testing.T) {
-	svc := &dispatchService{}
-	user := uuid.New()
-	rec := postInternal(t, svc, `{"event_id":"evt-1","source":"control-de-accesos","user_ids":["`+user.String()+`"],"category":"VISITOR","title":"t","body":"b"}`)
-
-	require.Equal(t, http.StatusAccepted, rec.Code)
-	assert.Equal(t, "evt-1", svc.got.EventID)
-	assert.Equal(t, []uuid.UUID{user}, svc.got.UserIDs)
-	assert.Equal(t, "VISITOR", svc.got.Category)
-}
-
-func TestDispatch_Errors(t *testing.T) {
-	assert.Equal(t, http.StatusUnprocessableEntity, postInternal(t, &dispatchService{}, `{not json`).Code)
-	assert.Equal(t, http.StatusUnprocessableEntity,
-		postInternal(t, &dispatchService{err: apperr.Field("category", "Unknown category")}, `{}`).Code)
 }

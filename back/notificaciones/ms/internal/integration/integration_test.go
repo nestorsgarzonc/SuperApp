@@ -21,22 +21,6 @@ import (
 	"superapp/notificaciones/internal/platform/apperr"
 )
 
-var logger = slog.New(slog.DiscardHandler)
-
-func openDB(t *testing.T) *sql.DB {
-	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
-	db, err := sql.Open("postgres", url)
-	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
-	_, err = db.Exec(`TRUNCATE notifications, processed_events, notification_preferences, user_devices`)
-	require.NoError(t, err, "is the database migrated? run `make migrate`")
-	return db
-}
-
 func TestNotificationsRepo_BulkInsertAndIdempotency(t *testing.T) {
 	db := openDB(t)
 	repo := notifications.NewPostgresRepository(db)
@@ -227,4 +211,20 @@ func TestDispatch_IdempotentAndValidated(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM notifications WHERE user_id = $1`, user).Scan(&count))
 	assert.Equal(t, 1, count, "duplicate event persisted once")
+}
+
+var logger = slog.New(slog.DiscardHandler)
+
+func openDB(t *testing.T) *sql.DB {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	db, err := sql.Open("postgres", url)
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	_, err = db.Exec(`TRUNCATE notifications, processed_events, notification_preferences, user_devices`)
+	require.NoError(t, err, "is the database migrated? run `make migrate`")
+	return db
 }

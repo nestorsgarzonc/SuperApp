@@ -6,7 +6,154 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+// Caso MW-E1 · Identidad del gateway (tabla)
+// Técnica: Tabla de decisión.
+// Entrada: ver gateway_test.go
+// Debe hacer / esperado: —
+func TestMWE1_IdentidadDelGateway(t *testing.T) {
+	user, cx := uuid.NewString(), uuid.NewString()
+	testCases := []struct {
+		name            string
+		headers         map[string]string
+		expectedStatus  int
+		expectedUser    string
+		expectedComplex string
+		expectedRole    string
+		expectedCalled  bool
+	}{
+		{name: "should load the identity when the gateway request is valid", headers: map[string]string{"X-Gateway-Secret": "gw-secret", "X-User-ID": user, "X-Complex-ID": cx, "X-Complex-Role": "guard"}, expectedStatus: 200, expectedUser: user, expectedComplex: cx, expectedRole: "GUARD", expectedCalled: true},
+		{name: "should load the user without complex when the gateway request has no complex", headers: map[string]string{"X-Gateway-Secret": "gw-secret", "X-User-ID": user}, expectedStatus: 200, expectedUser: user, expectedCalled: true},
+		{name: "should return 401 when the gateway secret is wrong", headers: map[string]string{"X-Gateway-Secret": "nope", "X-User-ID": user}, expectedStatus: 401},
+		{name: "should return 401 when the user is missing", headers: map[string]string{"X-Gateway-Secret": "gw-secret"}, expectedStatus: 401},
+		{name: "should return 401 when the user is not a uuid", headers: map[string]string{"X-Gateway-Secret": "gw-secret", "X-User-ID": "admin"}, expectedStatus: 401},
+		{name: "should return 401 when the complex is not a uuid", headers: map[string]string{"X-Gateway-Secret": "gw-secret", "X-User-ID": user, "X-Complex-ID": "x"}, expectedStatus: 401},
+		// Identity headers without the secret are just client input: no identity, no JWT -> 401.
+		{name: "should return 401 when identity headers are spoofed without the secret", headers: map[string]string{"X-User-ID": user, "X-Complex-Role": "ADMIN"}, expectedStatus: 401},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GATEWAY_SECRET", "gw-secret")
+			t.Setenv("JWT_SECRET", "jwt-secret")
+			h, s := gatewayHandler(AuthMiddleware)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+
+			h.ServeHTTP(rec, req)
+
+			assert.Equal(t, tc.expectedStatus, rec.Code)
+			assert.Equal(t, tc.expectedCalled, s.called)
+			assert.Equal(t, tc.expectedUser, s.userID)
+			assert.Equal(t, tc.expectedComplex, s.complexID)
+			assert.Equal(t, tc.expectedRole, s.role)
+		})
+	}
+}
+
+// Caso MW-E2 · GATEWAY_SECRET vacío no autentica
+// Técnica: Adivinación de errores.
+// Entrada: —
+// Debe hacer / esperado: 401
+func TestMWE2_GatewaySinSecretoConfiguradoSeRechaza(t *testing.T) {
+	testCases := []struct {
+		name           string
+		configured     string
+		header         string
+		expectedStatus int
+	}{
+		{name: "should return 401 when both the configured and the sent secrets are empty", configured: "", header: "", expectedStatus: http.StatusUnauthorized},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GATEWAY_SECRET", tc.configured)
+			h, s := gatewayHandler(AuthMiddleware)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("X-Gateway-Secret", tc.header)
+			req.Header.Set("X-User-ID", uuid.NewString())
+			rec := httptest.NewRecorder()
+
+			h.ServeHTTP(rec, req)
+
+			assert.Equal(t, tc.expectedStatus, rec.Code, "an empty configured secret must never authenticate anyone")
+			assert.False(t, s.called)
+		})
+	}
+}
+
+// Caso MW-E3 · JWT sigue funcionando junto al gateway
+// Técnica: Partición en clases de equivalencia.
+// Entrada: —
+// Debe hacer / esperado: 200
+func TestMWE3_RutaJWTSigueFuncionandoConGateway(t *testing.T) {
+	testCases := []struct {
+		name           string
+		role           string
+		expectedStatus int
+	}{
+		{name: "should authenticate with the JWT when the gateway path is also enabled", role: "RESIDENT", expectedStatus: 200},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GATEWAY_SECRET", "gw-secret")
+			t.Setenv("JWT_SECRET", "jwt-secret")
+			user := uuid.NewString()
+			token, err := GenerateJWT(user, "a@b.c", tc.role, uuid.NewString())
+			require.NoError(t, err)
+			h, s := gatewayHandler(AuthMiddleware)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+
+			h.ServeHTTP(rec, req)
+
+			assert.Equal(t, tc.expectedStatus, rec.Code)
+			assert.Equal(t, user, s.userID)
+			assert.Equal(t, tc.role, s.role)
+		})
+	}
+}
+
+// Caso MW-E4 · OptionalAuth respeta gateway
+// Técnica: Partición en clases de equivalencia.
+// Entrada: —
+// Debe hacer / esperado: 200 / 401
+func TestMWE4_OptionalAuthRespetaIdentidadDelGateway(t *testing.T) {
+	user := uuid.NewString()
+	testCases := []struct {
+		name           string
+		secret         string
+		expectedStatus int
+		expectedUser   string
+	}{
+		{name: "should load the identity when the gateway secret is correct", secret: "gw-secret", expectedStatus: 200, expectedUser: user},
+		{name: "should return 401 even in optional auth when the gateway secret is wrong", secret: "wrong", expectedStatus: http.StatusUnauthorized},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GATEWAY_SECRET", "gw-secret")
+			h, s := gatewayHandler(OptionalAuthMiddleware)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("X-Gateway-Secret", tc.secret)
+			req.Header.Set("X-User-ID", user)
+			rec := httptest.NewRecorder()
+
+			h.ServeHTTP(rec, req)
+
+			assert.Equal(t, tc.expectedStatus, rec.Code)
+			assert.Equal(t, tc.expectedUser, s.userID)
+		})
+	}
+}
 
 type seen struct {
 	called                  bool
@@ -21,120 +168,4 @@ func gatewayHandler(mw func(http.Handler) http.Handler) (http.Handler, *seen) {
 		s.complexID = GetComplexID(r.Context())
 		s.role = GetUserRole(r.Context())
 	})), s
-}
-
-// Caso MW-E1 · Identidad del gateway (tabla)
-// Técnica: Tabla de decisión.
-// Entrada: ver gateway_test.go
-// Debe hacer / esperado: —
-func TestMWE1_IdentidadDelGateway(t *testing.T) {
-	t.Setenv("GATEWAY_SECRET", "gw-secret")
-	t.Setenv("JWT_SECRET", "jwt-secret")
-	user, cx := uuid.NewString(), uuid.NewString()
-
-	cases := []struct {
-		name       string
-		headers    map[string]string
-		want       int
-		wantUser   string
-		wantCx     string
-		wantRole   string
-		wantCalled bool
-	}{
-		{"valid gateway request", map[string]string{"X-Gateway-Secret": "gw-secret", "X-User-ID": user, "X-Complex-ID": cx, "X-Complex-Role": "guard"}, 200, user, cx, "GUARD", true},
-		{"valid without complex", map[string]string{"X-Gateway-Secret": "gw-secret", "X-User-ID": user}, 200, user, "", "", true},
-		{"wrong secret", map[string]string{"X-Gateway-Secret": "nope", "X-User-ID": user}, 401, "", "", "", false},
-		{"missing user", map[string]string{"X-Gateway-Secret": "gw-secret"}, 401, "", "", "", false},
-		{"user not a uuid", map[string]string{"X-Gateway-Secret": "gw-secret", "X-User-ID": "admin"}, 401, "", "", "", false},
-		{"complex not a uuid", map[string]string{"X-Gateway-Secret": "gw-secret", "X-User-ID": user, "X-Complex-ID": "x"}, 401, "", "", "", false},
-		// Identity headers without the secret are just client input: no identity, no JWT -> 401.
-		{"spoofed identity without secret", map[string]string{"X-User-ID": user, "X-Complex-Role": "ADMIN"}, 401, "", "", "", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			h, s := gatewayHandler(AuthMiddleware)
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			for k, v := range tc.headers {
-				req.Header.Set(k, v)
-			}
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-
-			if rec.Code != tc.want || s.called != tc.wantCalled {
-				t.Fatalf("status=%d called=%v, want %d/%v", rec.Code, s.called, tc.want, tc.wantCalled)
-			}
-			if s.userID != tc.wantUser || s.complexID != tc.wantCx || s.role != tc.wantRole {
-				t.Fatalf("identity = %+v", *s)
-			}
-		})
-	}
-}
-
-// Caso MW-E2 · GATEWAY_SECRET vacío no autentica
-// Técnica: Adivinación de errores.
-// Entrada: —
-// Debe hacer / esperado: 401
-func TestMWE2_GatewaySinSecretoConfiguradoSeRechaza(t *testing.T) {
-	t.Setenv("GATEWAY_SECRET", "")
-	h, s := gatewayHandler(AuthMiddleware)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("X-Gateway-Secret", "")
-	req.Header.Set("X-User-ID", uuid.NewString())
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized || s.called {
-		t.Fatalf("an empty configured secret must never authenticate anyone, got %d", rec.Code)
-	}
-}
-
-// Caso MW-E3 · JWT sigue funcionando junto al gateway
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: 200
-func TestMWE3_RutaJWTSigueFuncionandoConGateway(t *testing.T) {
-	t.Setenv("GATEWAY_SECRET", "gw-secret")
-	t.Setenv("JWT_SECRET", "jwt-secret")
-	user := uuid.NewString()
-	token, err := GenerateJWT(user, "a@b.c", "RESIDENT", uuid.NewString())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	h, s := gatewayHandler(AuthMiddleware)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if rec.Code != 200 || s.userID != user || s.role != "RESIDENT" {
-		t.Fatalf("JWT auth must keep working next to the gateway path: %d %+v", rec.Code, *s)
-	}
-}
-
-// Caso MW-E4 · OptionalAuth respeta gateway
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: 200 / 401
-func TestMWE4_OptionalAuthRespetaIdentidadDelGateway(t *testing.T) {
-	t.Setenv("GATEWAY_SECRET", "gw-secret")
-	user := uuid.NewString()
-	h, s := gatewayHandler(OptionalAuthMiddleware)
-
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("X-Gateway-Secret", "gw-secret")
-	req.Header.Set("X-User-ID", user)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != 200 || s.userID != user {
-		t.Fatalf("got %d %+v", rec.Code, *s)
-	}
-
-	bad := httptest.NewRequest(http.MethodGet, "/", nil)
-	bad.Header.Set("X-Gateway-Secret", "wrong")
-	bad.Header.Set("X-User-ID", user)
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, bad)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("a wrong gateway secret must be rejected even in development, got %d", rec.Code)
-	}
 }

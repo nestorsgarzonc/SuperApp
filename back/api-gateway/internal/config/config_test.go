@@ -1,11 +1,142 @@
 package config
 
 import (
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func base(t *testing.T) {
+func TestLoadDefaults(t *testing.T) {
+	testCases := []struct {
+		name                string
+		expectedEnv         string
+		expectedAuthJWKSURL string
+		expectedUserRate    int
+	}{
+		{
+			name:                "should load production defaults when only required variables are set",
+			expectedEnv:         "production",
+			expectedAuthJWKSURL: "http://auth:8081/.well-known/jwks.json",
+			expectedUserRate:    300,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+
+			cfg, err := Load()
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.expectedEnv, cfg.Env)
+			assert.Equal(t, tc.expectedAuthJWKSURL, cfg.AuthJWKSURL)
+			assert.Equal(t, tc.expectedUserRate, cfg.UserRatePerMin)
+		})
+	}
+}
+
+func TestLoadDevSwitches(t *testing.T) {
+	testCases := []struct {
+		name        string
+		key         string
+		value       string
+		env         string
+		expectedErr string
+	}{
+		{
+			name:        "should reject DEV_HS256_SECRET when env is not development",
+			key:         "DEV_HS256_SECRET",
+			value:       "x",
+			expectedErr: "ENV=development",
+		},
+		{
+			name:        "should reject EXPOSE_DEV_ROUTES when env is not development",
+			key:         "EXPOSE_DEV_ROUTES",
+			value:       "true",
+			expectedErr: "ENV=development",
+		},
+		{
+			name:        "should reject wildcard CORS_ALLOWED_ORIGINS when env is not development",
+			key:         "CORS_ALLOWED_ORIGINS",
+			value:       "*",
+			expectedErr: "ENV=development",
+		},
+		{
+			name:  "should accept DEV_HS256_SECRET when env is development",
+			key:   "DEV_HS256_SECRET",
+			value: "x",
+			env:   "development",
+		},
+		{
+			name:  "should accept EXPOSE_DEV_ROUTES when env is development",
+			key:   "EXPOSE_DEV_ROUTES",
+			value: "true",
+			env:   "development",
+		},
+		{
+			name:  "should accept wildcard CORS_ALLOWED_ORIGINS when env is development",
+			key:   "CORS_ALLOWED_ORIGINS",
+			value: "*",
+			env:   "development",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv(tc.key, tc.value)
+			if tc.env != "" {
+				t.Setenv("ENV", tc.env)
+			}
+
+			_, err := Load()
+
+			if tc.expectedErr != "" {
+				assert.ErrorContains(t, err, tc.expectedErr)
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestLoadMissingSecrets(t *testing.T) {
+	testCases := []struct {
+		name        string
+		overrides   map[string]string
+		expectedErr []string
+	}{
+		{
+			name: "should report every invalid secret when secrets are empty or too short",
+			overrides: map[string]string{
+				"NOTIFICACIONES_SECRET":   "",
+				"INTERNAL_SECRET":         "",
+				"AUTH_TENANT_HMAC_SECRET": "short",
+			},
+			expectedErr: []string{"NOTIFICACIONES_SECRET", "INTERNAL_SECRET", "AUTH_TENANT_HMAC_SECRET"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			for key, value := range tc.overrides {
+				t.Setenv(key, value)
+			}
+
+			_, err := Load()
+
+			require.Error(t, err)
+			for _, want := range tc.expectedErr {
+				assert.ErrorContains(t, err, want)
+			}
+		})
+	}
+}
+
+func setRequiredEnv(t *testing.T) {
+	t.Helper()
 	t.Setenv("AUTH_URL", "http://auth:8081")
 	t.Setenv("CONTROL_ACCESOS_URL", "http://ca:8080")
 	t.Setenv("CONTROL_ACCESOS_SECRET", "a")
@@ -13,44 +144,4 @@ func base(t *testing.T) {
 	t.Setenv("NOTIFICACIONES_SECRET", "b")
 	t.Setenv("AUTH_JWT_ISSUER", "http://auth:8081")
 	t.Setenv("INTERNAL_SECRET", "c")
-}
-
-func TestLoadDefaults(t *testing.T) {
-	base(t)
-	c, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Env != "production" || c.AuthJWKSURL != "http://auth:8081/.well-known/jwks.json" || c.UserRatePerMin != 300 {
-		t.Fatalf("%+v", c)
-	}
-}
-
-func TestDevSwitchesRejectedOutsideDevelopment(t *testing.T) {
-	for key, val := range map[string]string{"DEV_HS256_SECRET": "x", "EXPOSE_DEV_ROUTES": "true", "CORS_ALLOWED_ORIGINS": "*"} {
-		t.Run(key, func(t *testing.T) {
-			base(t)
-			t.Setenv(key, val)
-			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ENV=development") {
-				t.Fatalf("expected rejection, got %v", err)
-			}
-			t.Setenv("ENV", "development")
-			if _, err := Load(); err != nil {
-				t.Fatalf("development: %v", err)
-			}
-		})
-	}
-}
-
-func TestMissingSecretsFail(t *testing.T) {
-	base(t)
-	t.Setenv("NOTIFICACIONES_SECRET", "")
-	t.Setenv("INTERNAL_SECRET", "")
-	t.Setenv("AUTH_TENANT_HMAC_SECRET", "short")
-	_, err := Load()
-	for _, want := range []string{"NOTIFICACIONES_SECRET", "INTERNAL_SECRET", "AUTH_TENANT_HMAC_SECRET"} {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("missing %s in %v", want, err)
-		}
-	}
 }

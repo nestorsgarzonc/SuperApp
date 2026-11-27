@@ -20,12 +20,669 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"superapp/api-gateway/internal/authn"
 	"superapp/api-gateway/internal/config"
 	"superapp/api-gateway/internal/membership"
 	"superapp/api-gateway/internal/ratelimit"
 )
+
+// requestHeaders builds the headers of a case once the test environment exists.
+type requestHeaders func(e *env) map[string]string
+
+func TestForwardedIdentityHeaders(t *testing.T) {
+	testCases := []struct {
+		name            string
+		expectedHeaders map[string]string
+		expectedPath    string
+	}{
+		{
+			name:            "should replace X-User-ID with the token subject when client spoofs it",
+			expectedHeaders: map[string]string{"X-User-ID": resident},
+		},
+		{
+			name:            "should replace X-Gateway-Secret with the service secret when client forges it",
+			expectedHeaders: map[string]string{"X-Gateway-Secret": caSecret},
+		},
+		{
+			name:            "should drop X-Internal-Secret when client sends it",
+			expectedHeaders: map[string]string{"X-Internal-Secret": ""},
+		},
+		{
+			name:         "should keep the original path when forwarding to control-de-accesos",
+			expectedPath: "/api/v1/access/qr-codes",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			headers := with(bearer(e.token(resident, time.Now().Add(time.Hour))),
+				"X-User-ID", otherUser, "X-Gateway-Secret", "forged", "X-Internal-Secret", "forged")
+
+			resp := e.do("GET", "/api/v1/access/qr-codes", headers, "")
+
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			got, _ := e.ca.got()
+			for header, expected := range tc.expectedHeaders {
+				assert.Equal(t, expected, got.Header.Get(header), header)
+			}
+			if tc.expectedPath != "" {
+				assert.Equal(t, tc.expectedPath, got.URL.Path)
+			}
+		})
+	}
+}
+
+func TestComplexRoleResolution(t *testing.T) {
+	testCases := []struct {
+		name             string
+		extraHeaders     []string
+		expectedRole     string
+		expectedComplex  string
+		expectedUpstream int
+	}{
+		{
+			name:             "should use the membership role when client spoofs X-Complex-Role",
+			extraHeaders:     []string{"X-Complex-ID", complexOne, "X-Complex-Role", "ADMIN"},
+			expectedRole:     "RESIDENT",
+			expectedComplex:  complexOne,
+			expectedUpstream: 1,
+		},
+		{
+			name:             "should use the membership role when client sends only X-Complex-ID",
+			extraHeaders:     []string{"X-Complex-ID", complexOne},
+			expectedRole:     "RESIDENT",
+			expectedComplex:  complexOne,
+			expectedUpstream: 1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			headers := with(bearer(e.token(resident, time.Now().Add(time.Hour))), tc.extraHeaders...)
+
+			e.do("GET", "/api/v1/access/qr-codes", headers, "")
+
+			got, hits := e.ca.got()
+			require.Equal(t, tc.expectedUpstream, hits)
+			assert.Equal(t, tc.expectedRole, got.Header.Get("X-Complex-Role"))
+			assert.Equal(t, tc.expectedComplex, got.Header.Get("X-Complex-ID"))
+		})
+	}
+}
+
+func TestComplexValidation(t *testing.T) {
+	testCases := []struct {
+		name           string
+		complexID      string
+		expectedStatus int
+		expectedCode   string
+	}{
+		{
+			name:           "should return 403 PERM_003 when user does not belong to the complex",
+			complexID:      complexTwo,
+			expectedStatus: http.StatusForbidden,
+			expectedCode:   "PERM_003",
+		},
+		{
+			name:           "should return 422 VAL_004 when complex id is malformed",
+			complexID:      "nope",
+			expectedStatus: http.StatusUnprocessableEntity,
+			expectedCode:   "VAL_004",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			headers := with(bearer(e.token(resident, time.Now().Add(time.Hour))), "X-Complex-ID", tc.complexID)
+
+			resp := e.do("GET", "/api/v1/access/qr-codes", headers, "")
+
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			assert.Equal(t, tc.expectedCode, errorCode(t, resp))
+			_, hits := e.ca.got()
+			assert.Zero(t, hits, "service must not be called")
+		})
+	}
+}
+
+func TestBadTokens(t *testing.T) {
+	testCases := []struct {
+		name    string
+		headers requestHeaders
+	}{
+		{
+			name:    "should return 401 when authorization header is missing",
+			headers: func(*env) map[string]string { return map[string]string{} },
+		},
+		{
+			name: "should return 401 when token is expired",
+			headers: func(e *env) map[string]string {
+				return bearer(e.token(resident, time.Now().Add(-time.Minute)))
+			},
+		},
+		{
+			name: "should return 401 when token is signed with an unknown key",
+			headers: func(*env) map[string]string {
+				other, _ := rsa.GenerateKey(rand.Reader, 2048)
+				return bearer(signedWith(other, issuer))
+			},
+		},
+		{
+			name: "should return 401 when token issuer is wrong",
+			headers: func(e *env) map[string]string {
+				return bearer(signedWith(e.key, "evil"))
+			},
+		},
+		{
+			name: "should return 401 when token uses alg none",
+			headers: func(*env) map[string]string {
+				return bearer("eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"`+resident+`"}`)) + ".")
+			},
+		},
+		{
+			name:    "should return 401 when authorization scheme is not bearer",
+			headers: func(*env) map[string]string { return map[string]string{"Authorization": "Basic abc"} },
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+
+			resp := e.do("GET", "/api/v1/notifications/users/me/notifications", tc.headers(e), "")
+
+			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+			assert.Equal(t, "AUTH_001", errorCode(t, resp))
+			_, hits := e.notif.got()
+			assert.Zero(t, hits, "service must not be called")
+		})
+	}
+}
+
+func TestInternalAndTraversalPathsAreNotRouted(t *testing.T) {
+	testCases := []struct {
+		name string
+		path string
+	}{
+		{name: "should return 404 when requesting /api/v1/internal", path: "/api/v1/internal/users"},
+		{name: "should return 404 when requesting the internal membership endpoint", path: "/internal/users/" + resident + "/complexes/" + complexOne + "/role"},
+		{name: "should return 404 when internal is behind the notifications prefix", path: "/api/v1/notifications/internal/notifications"},
+		{name: "should return 404 when internal is percent-encoded", path: "/api/v1/notifications/%69nternal/notifications"},
+		{name: "should return 404 when dot-segments are percent-encoded", path: "/api/v1/notifications/x/%2e%2e/internal/notifications"},
+		{name: "should return 404 when slashes are percent-encoded", path: "/api/v1/notifications/x%2f..%2finternal/notifications"},
+		{name: "should return 404 when the route is unknown", path: "/api/v1/unknown"},
+		{name: "should return 404 when the prefix only partially matches a route", path: "/api/v1/accessories"},
+		{name: "should return 404 when requesting the JWKS through the gateway", path: "/.well-known/jwks.json"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+
+			resp := e.do("POST", tc.path, bearer(e.token(resident, time.Now().Add(time.Hour))), "{}")
+
+			assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+			_, authHits := e.auth.got()
+			_, caHits := e.ca.got()
+			_, notifHits := e.notif.got()
+			assert.Zero(t, authHits+caHits+notifHits, "no service must be called")
+		})
+	}
+}
+
+func TestMembershipOutage(t *testing.T) {
+	testCases := []struct {
+		name           string
+		expectedStatus int
+		expectedCode   string
+	}{
+		{
+			name:           "should return 503 SYS_005 when control-de-accesos is down",
+			expectedStatus: http.StatusServiceUnavailable,
+			expectedCode:   "SYS_005",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			e.caDown.Store(true)
+			headers := with(bearer(e.token(resident, time.Now().Add(time.Hour))), "X-Complex-ID", complexOne)
+
+			resp := e.do("GET", "/api/v1/notifications/users/me/notifications", headers, "")
+
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			assert.Equal(t, tc.expectedCode, errorCode(t, resp))
+			_, hits := e.notif.got()
+			assert.Zero(t, hits, "request must never be forwarded without a role")
+		})
+	}
+}
+
+func TestUserRateLimit(t *testing.T) {
+	testCases := []struct {
+		name            string
+		limit           int
+		expectedAllowed int
+	}{
+		{name: "should return 429 with Retry-After when the per-user limit is 3 and a 4th request arrives", limit: 3, expectedAllowed: 3},
+		{name: "should return 429 with Retry-After when the per-user limit is 1 and a 2nd request arrives", limit: 1, expectedAllowed: 1},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t, func(c *config.Config) { c.UserRatePerMin = tc.limit })
+			headers := bearer(e.token(resident, time.Now().Add(time.Hour)))
+
+			for i := 0; i < tc.expectedAllowed; i++ {
+				resp := e.do("GET", "/api/v1/units/x/access-grants", headers, "")
+				require.Equal(t, http.StatusOK, resp.StatusCode, "request %d", i)
+			}
+			resp := e.do("GET", "/api/v1/units/x/access-grants", headers, "")
+
+			assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+			assert.NotEmpty(t, resp.Header.Get("Retry-After"))
+			assert.Equal(t, "SYS_004", errorCode(t, resp))
+		})
+	}
+}
+
+func TestPublicAuthRoutes(t *testing.T) {
+	testCases := []struct {
+		name  string
+		run   func(t *testing.T, e *env)
+		limit int
+	}{
+		{
+			name:  "should forward login without identity headers when client sends them",
+			limit: 1000,
+			run: func(t *testing.T, e *env) {
+				headers := map[string]string{"X-User-ID": otherUser, "X-Complex-ID": complexOne}
+
+				resp := e.do("POST", "/api/v1/auth/login", headers, `{"email":"a@b.c"}`)
+
+				require.Equal(t, http.StatusOK, resp.StatusCode)
+				got, _ := e.auth.got()
+				assert.Equal(t, "/api/v1/auth/login", got.URL.Path)
+				assert.Empty(t, got.Header.Get("X-User-ID"))
+				assert.Empty(t, got.Header.Get("X-Gateway-Secret"))
+				assert.Empty(t, got.Header.Get("X-Complex-ID"))
+			},
+		},
+		{
+			name:  "should return 429 when the per-IP public limit is exceeded",
+			limit: 2,
+			run: func(t *testing.T, e *env) {
+				e.do("POST", "/api/v1/auth/login", nil, "{}")
+				e.do("POST", "/api/v1/auth/refresh", nil, "{}")
+
+				resp := e.do("POST", "/api/v1/auth/login", nil, "{}")
+
+				assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+			},
+		},
+		{
+			name:  "should return 401 when logout-all is requested without a token",
+			limit: 1000,
+			run: func(t *testing.T, e *env) {
+				resp := e.do("POST", "/api/v1/auth/logout-all", nil, "{}")
+
+				assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t, func(c *config.Config) { c.PublicRatePerMin = tc.limit })
+
+			tc.run(t, e)
+		})
+	}
+}
+
+func TestAuthReceivesSignedTenant(t *testing.T) {
+	testCases := []struct {
+		name string
+	}{
+		{name: "should sign the validated complex as tenant context when client sends a different X-Tenant-ID"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			token := e.token(resident, time.Now().Add(time.Hour))
+			headers := with(bearer(token), "X-Complex-ID", complexOne, "X-Tenant-ID", complexTwo)
+
+			e.do("GET", "/api/v1/users/me", headers, "")
+
+			got, _ := e.auth.got()
+			timestamp := got.Header.Get(HeaderTenantTimestamp)
+			assert.Equal(t, complexOne, got.Header.Get(HeaderTenantID))
+			assert.Equal(t, SignTenant(tenantKey, resident, complexOne, timestamp), got.Header.Get(HeaderTenantSignature))
+			assert.Equal(t, "Bearer "+token, got.Header.Get("Authorization"), "auth needs the bearer token to identify the caller")
+			assert.Empty(t, got.Header.Get("X-Gateway-Secret"), "auth has no gateway secret configured")
+		})
+	}
+}
+
+func TestNotificacionesPrefixIsStripped(t *testing.T) {
+	testCases := []struct {
+		name           string
+		expectedPath   string
+		expectedQuery  string
+		expectedSecret string
+	}{
+		{
+			name:           "should strip the notifications prefix and keep query and secret when forwarding",
+			expectedPath:   "/notifications/abc/read",
+			expectedQuery:  "x=1",
+			expectedSecret: notifSecret,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			headers := with(bearer(e.token(resident, time.Now().Add(time.Hour))), "X-Complex-ID", complexOne)
+
+			resp := e.do("PATCH", "/api/v1/notifications/notifications/abc/read?x=1", headers, "")
+
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			got, _ := e.notif.got()
+			assert.Equal(t, tc.expectedPath, got.URL.Path)
+			assert.Equal(t, tc.expectedQuery, got.URL.RawQuery)
+			assert.Equal(t, tc.expectedSecret, got.Header.Get("X-Gateway-Secret"))
+		})
+	}
+}
+
+func TestBodyLimit(t *testing.T) {
+	testCases := []struct {
+		name           string
+		body           string
+		expectedStatus int
+		expectedCode   string
+	}{
+		{
+			name:           "should return 413 SYS_003 when body exceeds the limit",
+			body:           strings.Repeat("x", 2<<10),
+			expectedStatus: http.StatusRequestEntityTooLarge,
+			expectedCode:   "SYS_003",
+		},
+		{
+			name:           "should forward the request when body is within the limit",
+			body:           "{}",
+			expectedStatus: http.StatusOK,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+
+			resp := e.do("POST", "/api/v1/access-grants", bearer(e.token(resident, time.Now().Add(time.Hour))), tc.body)
+
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			if tc.expectedCode != "" {
+				assert.Equal(t, tc.expectedCode, errorCode(t, resp))
+			}
+		})
+	}
+}
+
+func TestDevTokens(t *testing.T) {
+	disableDev := func(c *config.Config) { c.DevHS256Secret, c.ExposeDevRoutes = "", false }
+	testCases := []struct {
+		name           string
+		mutate         func(*config.Config)
+		path           string
+		useDevToken    bool
+		expectedStatus int
+		expectedRole   string
+	}{
+		{
+			name:           "should accept the HS256 dev token when dev mode is enabled",
+			path:           "/api/v1/access/qr-codes",
+			useDevToken:    true,
+			expectedStatus: http.StatusOK,
+			expectedRole:   "RESIDENT",
+		},
+		{
+			name:           "should serve dev routes when they are exposed",
+			path:           "/api/v1/dev/users",
+			expectedStatus: http.StatusOK,
+		},
+		{
+			name:           "should return 401 when an HS256 token is used without DEV_HS256_SECRET",
+			mutate:         disableDev,
+			path:           "/api/v1/access/qr-codes",
+			useDevToken:    true,
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should return 404 when dev routes are not exposed",
+			mutate:         disableDev,
+			path:           "/api/v1/dev/users",
+			expectedStatus: http.StatusNotFound,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts []func(*config.Config)
+			if tc.mutate != nil {
+				opts = append(opts, tc.mutate)
+			}
+			e := setup(t, opts...)
+			var headers map[string]string
+			if tc.useDevToken {
+				dev := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"user_id": resident, "role": "ADMIN", "complex_id": complexTwo, "exp": time.Now().Add(time.Hour).Unix()})
+				raw, err := dev.SignedString([]byte(devSecret))
+				require.NoError(t, err)
+				headers = with(bearer(raw), "X-Complex-ID", complexOne)
+			}
+
+			resp := e.do("GET", tc.path, headers, "")
+
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			if tc.expectedRole != "" {
+				got, _ := e.ca.got()
+				assert.Equal(t, tc.expectedRole, got.Header.Get("X-Complex-Role"), "role claim of the dev token must not be trusted")
+			}
+		})
+	}
+}
+
+func TestCORS(t *testing.T) {
+	testCases := []struct {
+		name                 string
+		method               string
+		origin               string
+		authenticated        bool
+		expectedStatus       int
+		expectedAllowOrigins []string
+		expectedAllowHeader  string
+	}{
+		{
+			name:                 "should answer the preflight with the origin when origin is allowed",
+			method:               "OPTIONS",
+			origin:               "http://localhost:3000",
+			expectedStatus:       http.StatusNoContent,
+			expectedAllowOrigins: []string{"http://localhost:3000"},
+			expectedAllowHeader:  "X-Complex-ID",
+		},
+		{
+			name:           "should not set CORS headers when origin is not allowed",
+			method:         "OPTIONS",
+			origin:         "https://evil.example",
+			expectedStatus: http.StatusNoContent,
+		},
+		{
+			name:                 "should set a single allow-origin header when upstream also sends one",
+			method:               "GET",
+			origin:               "http://localhost:3000",
+			authenticated:        true,
+			expectedStatus:       http.StatusOK,
+			expectedAllowOrigins: []string{"http://localhost:3000"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			headers := map[string]string{"Origin": tc.origin}
+			if tc.method == "OPTIONS" {
+				headers["Access-Control-Request-Method"] = "POST"
+			}
+			if tc.authenticated {
+				headers = with(bearer(e.token(resident, time.Now().Add(time.Hour))), "Origin", tc.origin)
+			}
+
+			resp := e.do(tc.method, "/api/v1/access/qr-codes", headers, "")
+
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			assert.Equal(t, tc.expectedAllowOrigins, resp.Header.Values("Access-Control-Allow-Origin"))
+			assert.Contains(t, resp.Header.Get("Access-Control-Allow-Headers"), tc.expectedAllowHeader)
+		})
+	}
+}
+
+func TestUpstreamDown(t *testing.T) {
+	testCases := []struct {
+		name           string
+		expectedStatus int
+		expectedCode   string
+	}{
+		{
+			name:           "should return 503 SYS_005 when the notifications service is down",
+			expectedStatus: http.StatusServiceUnavailable,
+			expectedCode:   "SYS_005",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			e.notif.Close()
+
+			resp := e.do("GET", "/api/v1/notifications/me/devices", bearer(e.token(resident, time.Now().Add(time.Hour))), "")
+
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			assert.Equal(t, tc.expectedCode, errorCode(t, resp))
+		})
+	}
+}
+
+func TestRequestIDPropagation(t *testing.T) {
+	testCases := []struct {
+		name             string
+		path             string
+		authenticated    bool
+		requestID        string
+		expectedRequest  string
+		expectedUpstream bool
+	}{
+		{
+			name:             "should propagate the client request id when it is valid",
+			path:             "/api/v1/me/memberships",
+			authenticated:    true,
+			requestID:        "abc-123",
+			expectedRequest:  "abc-123",
+			expectedUpstream: true,
+		},
+		{
+			name:      "should generate a new request id when the client one is invalid",
+			path:      "/healthz",
+			requestID: "bad id with spaces",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			headers := map[string]string{}
+			if tc.authenticated {
+				headers = bearer(e.token(resident, time.Now().Add(time.Hour)))
+				headers["X-Correlation-ID"] = "spoof"
+			}
+			headers["X-Request-ID"] = tc.requestID
+
+			resp := e.do("GET", tc.path, headers, "")
+
+			if tc.expectedRequest != "" {
+				assert.Equal(t, tc.expectedRequest, resp.Header.Get("X-Request-ID"))
+			} else {
+				assert.NotEmpty(t, resp.Header.Get("X-Request-ID"))
+				assert.NotEqual(t, tc.requestID, resp.Header.Get("X-Request-ID"))
+			}
+			if tc.expectedUpstream {
+				got, _ := e.ca.got()
+				assert.Equal(t, tc.expectedRequest, got.Header.Get("X-Request-ID"))
+				assert.Equal(t, tc.expectedRequest, got.Header.Get("X-Correlation-ID"))
+			}
+		})
+	}
+}
+
+func TestSessionRevocation(t *testing.T) {
+	testCases := []struct {
+		name           string
+		sid            string
+		revoked        []string
+		revocationErr  error
+		expectedStatus int
+		expectedCode   string
+	}{
+		{
+			name:           "should return 200 when the session is live",
+			sid:            "live",
+			expectedStatus: http.StatusOK,
+		},
+		{
+			name:           "should return 401 AUTH_001 when the session was revoked",
+			sid:            "gone",
+			revoked:        []string{"gone"},
+			expectedStatus: http.StatusUnauthorized,
+			expectedCode:   "AUTH_001",
+		},
+		{
+			name:           "should return 401 when the token has no sid",
+			sid:            "",
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should fail open when the revocation store is down",
+			sid:            "live",
+			revocationErr:  errors.New("redis down"),
+			expectedStatus: http.StatusOK,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			for _, sid := range tc.revoked {
+				e.revoke.revoked[sid] = true
+			}
+			e.revoke.err = tc.revocationErr
+			token := e.tokenWithSID(resident, tc.sid, time.Now().Add(time.Hour))
+
+			resp := e.do("GET", "/api/v1/me/memberships", bearer(token), "")
+
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			if tc.expectedCode != "" {
+				assert.Equal(t, tc.expectedCode, errorCode(t, resp))
+			}
+		})
+	}
+}
 
 const (
 	issuer      = "http://auth:8081"
@@ -97,9 +754,7 @@ func (f *fakeRevocations) Revoked(_ context.Context, sid string) (bool, error) {
 func setup(t *testing.T, mutate ...func(*config.Config)) *env {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	e := &env{t: t, key: key, auth: newUpstream(t), ca: newUpstream(t), notif: newUpstream(t), revoke: &fakeRevocations{revoked: map[string]bool{}}}
 
 	jwks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -182,25 +837,19 @@ func (e *env) tokenWithSID(sub, sid string, exp time.Time) string {
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	tok.Header["kid"] = kid
 	raw, err := tok.SignedString(e.key)
-	if err != nil {
-		e.t.Fatal(err)
-	}
+	require.NoError(e.t, err)
 	return raw
 }
 
 func (e *env) do(method, path string, headers map[string]string, body string) *http.Response {
 	e.t.Helper()
 	req, err := http.NewRequest(method, e.srv.URL+path, strings.NewReader(body))
-	if err != nil {
-		e.t.Fatal(err)
-	}
+	require.NoError(e.t, err)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
+	require.NoError(e.t, err)
 	e.t.Cleanup(func() { resp.Body.Close() })
 	return resp
 }
@@ -211,12 +860,8 @@ func errorCode(t *testing.T, resp *http.Response) string {
 		Success bool
 		Error   struct{ Code string }
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatalf("decode error body: %v", err)
-	}
-	if body.Success {
-		t.Fatal("error response with success=true")
-	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body), "decode error body")
+	require.False(t, body.Success, "error response with success=true")
 	return body.Error.Code
 }
 
@@ -229,289 +874,10 @@ func with(h map[string]string, kv ...string) map[string]string {
 	return h
 }
 
-// Acceptance: a spoofed X-User-ID is replaced by the token's subject.
-func TestSpoofedUserIDIsReplaced(t *testing.T) {
-	e := setup(t)
-	resp := e.do("GET", "/api/v1/access/qr-codes", with(bearer(e.token(resident, time.Now().Add(time.Hour))),
-		"X-User-ID", otherUser, "X-Gateway-Secret", "forged", "X-Internal-Secret", "forged"), "")
-	if resp.StatusCode != 200 {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	got, _ := e.ca.got()
-	if got.Header.Get("X-User-ID") != resident {
-		t.Fatalf("X-User-ID = %q", got.Header.Get("X-User-ID"))
-	}
-	if got.Header.Get("X-Gateway-Secret") != caSecret {
-		t.Fatalf("X-Gateway-Secret = %q", got.Header.Get("X-Gateway-Secret"))
-	}
-	if got.Header.Get("X-Internal-Secret") != "" {
-		t.Fatal("client X-Internal-Secret reached the service")
-	}
-	if got.URL.Path != "/api/v1/access/qr-codes" {
-		t.Fatalf("path %q", got.URL.Path)
-	}
-}
-
-// Acceptance: the role comes from the memberships, never from the client.
-func TestComplexRoleComesFromMemberships(t *testing.T) {
-	e := setup(t)
-	e.do("GET", "/api/v1/access/qr-codes", with(bearer(e.token(resident, time.Now().Add(time.Hour))),
-		"X-Complex-ID", complexOne, "X-Complex-Role", "ADMIN"), "")
-	got, hits := e.ca.got()
-	if hits != 1 || got.Header.Get("X-Complex-Role") != "RESIDENT" || got.Header.Get("X-Complex-ID") != complexOne {
-		t.Fatalf("hits=%d role=%q complex=%q", hits, got.Header.Get("X-Complex-Role"), got.Header.Get("X-Complex-ID"))
-	}
-}
-
-// Acceptance: a complex the user does not belong to never reaches the service.
-func TestForeignComplexIs403(t *testing.T) {
-	e := setup(t)
-	resp := e.do("GET", "/api/v1/access/qr-codes", with(bearer(e.token(resident, time.Now().Add(time.Hour))), "X-Complex-ID", complexTwo), "")
-	if resp.StatusCode != 403 || errorCode(t, resp) != "PERM_003" {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	if _, hits := e.ca.got(); hits != 0 {
-		t.Fatal("service was called")
-	}
-}
-
-func TestMalformedComplexIs422(t *testing.T) {
-	e := setup(t)
-	resp := e.do("GET", "/api/v1/access/qr-codes", with(bearer(e.token(resident, time.Now().Add(time.Hour))), "X-Complex-ID", "nope"), "")
-	if resp.StatusCode != 422 || errorCode(t, resp) != "VAL_004" {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-}
-
-// Acceptance: expired, missing, forged or wrong-issuer tokens are 401.
-func TestBadTokensAre401(t *testing.T) {
-	e := setup(t)
-	other, _ := rsa.GenerateKey(rand.Reader, 2048)
-	forged := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": issuer, "aud": audience, "sub": resident, "exp": time.Now().Add(time.Hour).Unix()})
-	forged.Header["kid"] = kid
-	forgedRaw, _ := forged.SignedString(other)
-	wrongIss := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": "evil", "aud": audience, "sub": resident, "exp": time.Now().Add(time.Hour).Unix()})
-	wrongIss.Header["kid"] = kid
-	wrongIssRaw, _ := wrongIss.SignedString(e.key)
-	none := "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"`+resident+`"}`)) + "."
-
-	cases := map[string]map[string]string{
-		"missing":    {},
-		"expired":    bearer(e.token(resident, time.Now().Add(-time.Minute))),
-		"forged":     bearer(forgedRaw),
-		"wrong iss":  bearer(wrongIssRaw),
-		"alg none":   bearer(none),
-		"not bearer": {"Authorization": "Basic abc"},
-	}
-	for name, h := range cases {
-		resp := e.do("GET", "/api/v1/notifications/users/me/notifications", h, "")
-		if resp.StatusCode != 401 || errorCode(t, resp) != "AUTH_001" {
-			t.Errorf("%s: status %d", name, resp.StatusCode)
-		}
-	}
-	if _, hits := e.notif.got(); hits != 0 {
-		t.Fatal("service was called")
-	}
-}
-
-// Acceptance: /internal is never routed, including through the
-// notificaciones prefix strip and encoded/dot-segment tricks.
-func TestInternalAndTraversalAre404(t *testing.T) {
-	e := setup(t)
-	auth := bearer(e.token(resident, time.Now().Add(time.Hour)))
-	for _, p := range []string{
-		"/api/v1/internal/users",
-		"/internal/users/" + resident + "/complexes/" + complexOne + "/role",
-		"/api/v1/notifications/internal/notifications",
-		"/api/v1/notifications/%69nternal/notifications",
-		"/api/v1/notifications/x/%2e%2e/internal/notifications",
-		"/api/v1/notifications/x%2f..%2finternal/notifications",
-		"/api/v1/unknown",
-		"/api/v1/accessories",
-		"/.well-known/jwks.json",
-	} {
-		resp := e.do("POST", p, auth, "{}")
-		if resp.StatusCode != 404 {
-			t.Errorf("%s: status %d", p, resp.StatusCode)
-		}
-	}
-	_, a := e.auth.got()
-	_, c := e.ca.got()
-	_, n := e.notif.got()
-	if a+c+n != 0 {
-		t.Fatalf("services were called: auth=%d ca=%d notif=%d", a, c, n)
-	}
-}
-
-// Acceptance: control-de-accesos down → 503, never forwarded without a role.
-func TestMembershipOutageFailsClosed(t *testing.T) {
-	e := setup(t)
-	e.caDown.Store(true)
-	resp := e.do("GET", "/api/v1/notifications/users/me/notifications", with(bearer(e.token(resident, time.Now().Add(time.Hour))), "X-Complex-ID", complexOne), "")
-	if resp.StatusCode != 503 || errorCode(t, resp) != "SYS_005" {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	if _, hits := e.notif.got(); hits != 0 {
-		t.Fatal("service was called")
-	}
-}
-
-// Acceptance: exceeding the per-user limit is 429 with Retry-After.
-func TestUserRateLimit(t *testing.T) {
-	e := setup(t, func(c *config.Config) { c.UserRatePerMin = 3 })
-	h := bearer(e.token(resident, time.Now().Add(time.Hour)))
-	for i := 0; i < 3; i++ {
-		if resp := e.do("GET", "/api/v1/units/x/access-grants", h, ""); resp.StatusCode != 200 {
-			t.Fatalf("request %d: status %d", i, resp.StatusCode)
-		}
-	}
-	resp := e.do("GET", "/api/v1/units/x/access-grants", h, "")
-	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" || errorCode(t, resp) != "SYS_004" {
-		t.Fatalf("status %d retry-after %q", resp.StatusCode, resp.Header.Get("Retry-After"))
-	}
-}
-
-func TestPublicAuthRoutes(t *testing.T) {
-	e := setup(t, func(c *config.Config) { c.PublicRatePerMin = 2 })
-	resp := e.do("POST", "/api/v1/auth/login", map[string]string{"X-User-ID": otherUser, "X-Complex-ID": complexOne}, `{"email":"a@b.c"}`)
-	if resp.StatusCode != 200 {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	got, _ := e.auth.got()
-	if got.URL.Path != "/api/v1/auth/login" || got.Header.Get("X-User-ID") != "" || got.Header.Get("X-Gateway-Secret") != "" || got.Header.Get("X-Complex-ID") != "" {
-		t.Fatalf("public request carried identity: path=%q headers=%v", got.URL.Path, got.Header)
-	}
-	e.do("POST", "/api/v1/auth/refresh", nil, "{}")
-	if resp := e.do("POST", "/api/v1/auth/login", nil, "{}"); resp.StatusCode != 429 {
-		t.Fatalf("per-IP limit not applied: %d", resp.StatusCode)
-	}
-	// Other auth routes still need a token.
-	if resp := e.do("POST", "/api/v1/auth/logout-all", nil, "{}"); resp.StatusCode != 401 {
-		t.Fatalf("logout-all without token: %d", resp.StatusCode)
-	}
-}
-
-// Auth receives the validated complex as a signed tenant context.
-func TestAuthGetsSignedTenant(t *testing.T) {
-	e := setup(t)
-	tok := e.token(resident, time.Now().Add(time.Hour))
-	e.do("GET", "/api/v1/users/me", with(bearer(tok), "X-Complex-ID", complexOne, "X-Tenant-ID", complexTwo), "")
-	got, _ := e.auth.got()
-	ts := got.Header.Get(HeaderTenantTimestamp)
-	if got.Header.Get(HeaderTenantID) != complexOne || got.Header.Get(HeaderTenantSignature) != SignTenant(tenantKey, resident, complexOne, ts) {
-		t.Fatalf("tenant headers: %v", got.Header)
-	}
-	if got.Header.Get("Authorization") != "Bearer "+tok {
-		t.Fatal("auth needs the bearer token to identify the caller")
-	}
-	if got.Header.Get("X-Gateway-Secret") != "" {
-		t.Fatal("auth has no gateway secret configured; none should be sent")
-	}
-}
-
-func TestNotificacionesPrefixIsStripped(t *testing.T) {
-	e := setup(t)
-	resp := e.do("PATCH", "/api/v1/notifications/notifications/abc/read?x=1", with(bearer(e.token(resident, time.Now().Add(time.Hour))), "X-Complex-ID", complexOne), "")
-	if resp.StatusCode != 200 {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-	got, _ := e.notif.got()
-	if got.URL.Path != "/notifications/abc/read" || got.URL.RawQuery != "x=1" || got.Header.Get("X-Gateway-Secret") != notifSecret {
-		t.Fatalf("path=%q query=%q secret=%q", got.URL.Path, got.URL.RawQuery, got.Header.Get("X-Gateway-Secret"))
-	}
-}
-
-func TestBodyLimit(t *testing.T) {
-	e := setup(t)
-	resp := e.do("POST", "/api/v1/access-grants", bearer(e.token(resident, time.Now().Add(time.Hour))), strings.Repeat("x", 2<<10))
-	if resp.StatusCode != 413 || errorCode(t, resp) != "SYS_003" {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-}
-
-func TestDevTokensOnlyWhenEnabled(t *testing.T) {
-	dev := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"user_id": resident, "role": "ADMIN", "complex_id": complexTwo, "exp": time.Now().Add(time.Hour).Unix()})
-	raw, _ := dev.SignedString([]byte(devSecret))
-
-	e := setup(t)
-	if resp := e.do("GET", "/api/v1/access/qr-codes", with(bearer(raw), "X-Complex-ID", complexOne), ""); resp.StatusCode != 200 {
-		t.Fatalf("dev token rejected: %d", resp.StatusCode)
-	}
-	got, _ := e.ca.got()
-	if got.Header.Get("X-Complex-Role") != "RESIDENT" {
-		t.Fatalf("role claim of the dev token was trusted: %q", got.Header.Get("X-Complex-Role"))
-	}
-	if resp := e.do("GET", "/api/v1/dev/users", nil, ""); resp.StatusCode != 200 {
-		t.Fatalf("dev users: %d", resp.StatusCode)
-	}
-
-	prod := setup(t, func(c *config.Config) { c.DevHS256Secret, c.ExposeDevRoutes = "", false })
-	if resp := prod.do("GET", "/api/v1/access/qr-codes", bearer(raw), ""); resp.StatusCode != 401 {
-		t.Fatalf("HS256 accepted without DEV_HS256_SECRET: %d", resp.StatusCode)
-	}
-	if resp := prod.do("GET", "/api/v1/dev/users", nil, ""); resp.StatusCode != 404 {
-		t.Fatalf("dev routes exposed: %d", resp.StatusCode)
-	}
-}
-
-func TestCORS(t *testing.T) {
-	e := setup(t)
-	resp := e.do("OPTIONS", "/api/v1/access/qr-codes", map[string]string{"Origin": "http://localhost:3000", "Access-Control-Request-Method": "POST"}, "")
-	if resp.StatusCode != 204 || resp.Header.Get("Access-Control-Allow-Origin") != "http://localhost:3000" || !strings.Contains(resp.Header.Get("Access-Control-Allow-Headers"), "X-Complex-ID") {
-		t.Fatalf("preflight: %d %v", resp.StatusCode, resp.Header)
-	}
-	resp = e.do("OPTIONS", "/api/v1/access/qr-codes", map[string]string{"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"}, "")
-	if resp.Header.Get("Access-Control-Allow-Origin") != "" {
-		t.Fatal("disallowed origin got CORS headers")
-	}
-	resp = e.do("GET", "/api/v1/access/qr-codes", with(bearer(e.token(resident, time.Now().Add(time.Hour))), "Origin", "http://localhost:3000"), "")
-	if v := resp.Header.Values("Access-Control-Allow-Origin"); len(v) != 1 || v[0] != "http://localhost:3000" {
-		t.Fatalf("upstream CORS header leaked or duplicated: %v", v)
-	}
-}
-
-func TestUpstreamDownIs503(t *testing.T) {
-	e := setup(t)
-	e.notif.Close()
-	resp := e.do("GET", "/api/v1/notifications/me/devices", bearer(e.token(resident, time.Now().Add(time.Hour))), "")
-	if resp.StatusCode != 503 || errorCode(t, resp) != "SYS_005" {
-		t.Fatalf("status %d", resp.StatusCode)
-	}
-}
-
-func TestRequestIDPropagates(t *testing.T) {
-	e := setup(t)
-	resp := e.do("GET", "/api/v1/me/memberships", with(bearer(e.token(resident, time.Now().Add(time.Hour))), "X-Request-ID", "abc-123", "X-Correlation-ID", "spoof"), "")
-	got, _ := e.ca.got()
-	if resp.Header.Get("X-Request-ID") != "abc-123" || got.Header.Get("X-Request-ID") != "abc-123" || got.Header.Get("X-Correlation-ID") != "abc-123" {
-		t.Fatalf("request id: resp=%q up=%q corr=%q", resp.Header.Get("X-Request-ID"), got.Header.Get("X-Request-ID"), got.Header.Get("X-Correlation-ID"))
-	}
-	resp = e.do("GET", "/healthz", with(map[string]string{}, "X-Request-ID", "bad id with spaces"), "")
-	if id := resp.Header.Get("X-Request-ID"); id == "" || id == "bad id with spaces" {
-		t.Fatalf("invalid request id kept: %q", id)
-	}
-}
-
-// A session revoked by auth (logout) is rejected before its token expires.
-func TestRevokedSessionIs401(t *testing.T) {
-	e := setup(t)
-	live := e.tokenWithSID(resident, "live", time.Now().Add(time.Hour))
-	gone := e.tokenWithSID(resident, "gone", time.Now().Add(time.Hour))
-	e.revoke.revoked["gone"] = true
-
-	if resp := e.do("GET", "/api/v1/me/memberships", bearer(live), ""); resp.StatusCode != 200 {
-		t.Fatalf("live session: %d", resp.StatusCode)
-	}
-	resp := e.do("GET", "/api/v1/me/memberships", bearer(gone), "")
-	if resp.StatusCode != 401 || errorCode(t, resp) != "AUTH_001" {
-		t.Fatalf("revoked session: %d", resp.StatusCode)
-	}
-	if resp := e.do("GET", "/api/v1/me/memberships", bearer(e.tokenWithSID(resident, "", time.Now().Add(time.Hour))), ""); resp.StatusCode != 401 {
-		t.Fatalf("token without sid accepted: %d", resp.StatusCode)
-	}
-	// Redis down: degrade to "valid until exp" instead of locking everyone out.
-	e.revoke.err = errors.New("redis down")
-	if resp := e.do("GET", "/api/v1/me/memberships", bearer(live), ""); resp.StatusCode != 200 {
-		t.Fatalf("revocation outage should fail open: %d", resp.StatusCode)
-	}
+// signedWith signs an otherwise valid RS256 token with the given key and issuer.
+func signedWith(key *rsa.PrivateKey, iss string) string {
+	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": iss, "aud": audience, "sub": resident, "exp": time.Now().Add(time.Hour).Unix()})
+	tok.Header["kid"] = kid
+	raw, _ := tok.SignedString(key)
+	return raw
 }

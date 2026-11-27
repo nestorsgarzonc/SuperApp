@@ -4,80 +4,148 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"superapp/auth/internal/core/domain"
 )
 
-func TestTenantContextRequiresFreshGatewaySignature(t *testing.T) {
-	secret := []byte("0123456789abcdef0123456789abcdef")
-	api := New(Services{}, secret)
+const (
+	testSecret  = "0123456789abcdef0123456789abcdef"
+	testActor   = "00000000-0000-4000-8000-000000000001"
+	testTarget  = "00000000-0000-4000-8000-000000000002"
+	testTenant  = "00000000-0000-4000-8000-000000000009"
+	otherTenant = "00000000-0000-4000-8000-000000000010"
+)
+
+func TestTenantContextSignature(t *testing.T) {
 	now := time.Now().Unix()
-	ts := strconv.FormatInt(now, 10)
-	user, tenant := "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000009"
-	request := func(timestamp, signature string) *http.Request {
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		r.Header.Set("X-Tenant-ID", tenant)
-		r.Header.Set("X-Gateway-Timestamp", timestamp)
-		r.Header.Set("X-Gateway-Signature", signature)
-		return r
+	testCases := []struct {
+		name           string
+		timestamp      int64
+		signed         bool
+		signature      string
+		expectedTenant *string
+		expectedErr    error
+	}{
+		{
+			name:           "should return the tenant when the gateway signature is valid and fresh",
+			timestamp:      now,
+			signed:         true,
+			expectedTenant: strPtr(testTenant),
+		},
+		{
+			name:        "should return ErrForbidden when the signature is invalid",
+			timestamp:   now,
+			signature:   "00",
+			expectedErr: domain.ErrForbidden,
+		},
+		{
+			name:        "should return ErrForbidden when the signature is stale",
+			timestamp:   now - 120,
+			signed:      true,
+			expectedErr: domain.ErrForbidden,
+		},
 	}
-	mac := hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(user + "\n" + tenant + "\n" + ts))
-	valid := hex.EncodeToString(mac.Sum(nil))
-	got, err := api.Tenant(request(ts, valid), user)
-	if err != nil || got == nil || *got != tenant {
-		t.Fatalf("valid signature rejected: tenant=%v err=%v", got, err)
-	}
-	if _, err = api.Tenant(request(ts, "00"), user); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("invalid signature accepted: %v", err)
-	}
-	old := strconv.FormatInt(now-120, 10)
-	mac = hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(user + "\n" + tenant + "\n" + old))
-	if _, err = api.Tenant(request(old, hex.EncodeToString(mac.Sum(nil))), user); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("stale signature accepted: %v", err)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := New(Services{}, []byte(testSecret))
+			ts := strconv.FormatInt(tc.timestamp, 10)
+			signature := tc.signature
+			if tc.signed {
+				signature = sign(testSecret, testActor, testTenant, ts)
+			}
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Set("X-Tenant-ID", testTenant)
+			r.Header.Set("X-Gateway-Timestamp", ts)
+			r.Header.Set("X-Gateway-Signature", signature)
+
+			got, err := api.Tenant(r, testActor)
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedTenant, got)
+		})
 	}
 }
 
-func TestTenantContextWithoutHeaderDoesNotInventScope(t *testing.T) {
-	api := New(Services{}, nil)
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	tenant, err := api.Tenant(r, "user")
-	if err != nil || tenant != nil {
-		t.Fatalf("unexpected tenant context: %v %v", tenant, err)
+func TestTenantContextWithoutHeader(t *testing.T) {
+	testCases := []struct {
+		name string
+	}{
+		{name: "should return no tenant and no error when the request has no tenant header"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := New(Services{}, nil)
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+
+			tenant, err := api.Tenant(r, "user")
+
+			assert.NoError(t, err)
+			assert.Nil(t, tenant)
+		})
 	}
 }
 
-func TestTenantMembershipAssertionBindsActorTargetAndTenant(t *testing.T) {
-	secret := []byte("0123456789abcdef0123456789abcdef")
-	api := New(Services{}, secret)
-	actor := "00000000-0000-4000-8000-000000000001"
-	target := "00000000-0000-4000-8000-000000000002"
-	tenant := "00000000-0000-4000-8000-000000000009"
-	ts := strconv.FormatInt(time.Now().Unix(), 10)
-	sign := func(a, u, t string) string {
-		mac := hmac.New(sha256.New, secret)
-		_, _ = mac.Write([]byte(a + "\n" + u + "\n" + t + "\n" + ts))
-		return hex.EncodeToString(mac.Sum(nil))
+func TestTenantMemberAssertion(t *testing.T) {
+	testCases := []struct {
+		name         string
+		signedTenant string
+		params       TenantMemberAssertionParams
+		expectedErr  error
+	}{
+		{
+			name:         "should accept the assertion when actor, target and tenant match the signature",
+			signedTenant: testTenant,
+			params:       TenantMemberAssertionParams{ActorID: testActor, TargetID: testTarget, TenantID: testTenant},
+		},
+		{
+			name:         "should return ErrForbidden when the assertion was signed for a different target",
+			signedTenant: testTenant,
+			params:       TenantMemberAssertionParams{ActorID: testActor, TargetID: testActor, TenantID: testTenant},
+			expectedErr:  domain.ErrForbidden,
+		},
+		{
+			name:         "should return ErrForbidden when the assertion was signed for a different tenant",
+			signedTenant: otherTenant,
+			params:       TenantMemberAssertionParams{ActorID: testActor, TargetID: testTarget, TenantID: testTenant},
+			expectedErr:  domain.ErrForbidden,
+		},
 	}
-	r := httptest.NewRequest(http.MethodPost, "/api/v1/users/"+target+"/roles", nil)
-	r.Header.Set("X-Gateway-Membership-Timestamp", ts)
-	r.Header.Set("X-Gateway-Membership-Signature", sign(actor, target, tenant))
-	params := TenantMemberAssertionParams{ActorID: actor, TargetID: target, TenantID: tenant}
-	if err := api.TenantMemberAssertion(r, params); err != nil {
-		t.Fatalf("valid target membership assertion rejected: %v", err)
-	}
-	if err := api.TenantMemberAssertion(r, TenantMemberAssertionParams{ActorID: actor, TargetID: actor, TenantID: tenant}); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("assertion for a different target accepted: %v", err)
-	}
-	r.Header.Set("X-Gateway-Membership-Signature", sign(actor, target, "00000000-0000-4000-8000-000000000010"))
-	if err := api.TenantMemberAssertion(r, params); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("assertion for a different tenant accepted: %v", err)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := New(Services{}, []byte(testSecret))
+			ts := strconv.FormatInt(time.Now().Unix(), 10)
+			r := httptest.NewRequest(http.MethodPost, "/api/v1/users/"+testTarget+"/roles", nil)
+			r.Header.Set("X-Gateway-Membership-Timestamp", ts)
+			r.Header.Set("X-Gateway-Membership-Signature", sign(testSecret, testActor, testTarget, tc.signedTenant, ts))
+
+			err := api.TenantMemberAssertion(r, tc.params)
+
+			require.ErrorIs(t, err, tc.expectedErr)
+		})
 	}
 }
+
+// sign mirrors the gateway: HMAC-SHA256 over the newline-joined parts.
+func sign(secret string, parts ...string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	for i, part := range parts {
+		if i > 0 {
+			_, _ = mac.Write([]byte("\n"))
+		}
+		_, _ = mac.Write([]byte(part))
+	}
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func strPtr(s string) *string { return &s }

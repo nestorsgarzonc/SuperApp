@@ -5,14 +5,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 )
-
-func validReq() CreateRequest {
-	return CreateRequest{
-		ClientID: uuid.New(), Movement: MovementEntry, Result: ResultAuthorized,
-		VisitorName: "Juan Pérez", UnitLabel: "Torre 3, Apto 502",
-	}
-}
 
 // Caso AL-E1..E5 · validaciones existentes
 // Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
@@ -23,37 +17,39 @@ func TestALE1_ValidacionDeCreateRequest(t *testing.T) {
 	old := now.Add(-8 * 24 * time.Hour)
 	recent := now.Add(-2 * time.Hour)
 
-	cases := []struct {
-		name   string
-		mutate func(*CreateRequest)
-		field  string // "" = must be valid
+	testCases := []struct {
+		name          string
+		mutate        func(*CreateRequest)
+		expectedField string // "" = must be valid
 	}{
-		{"valid entry", func(r *CreateRequest) {}, ""},
-		{"valid exit", func(r *CreateRequest) { r.Movement = MovementExit }, ""},
-		{"valid denied attempt", func(r *CreateRequest) { r.Movement = MovementAttempt; r.Result = ResultDenied }, ""},
-		{"offline backdated within window", func(r *CreateRequest) { r.OccurredAt = &recent }, ""},
-		{"missing client_id", func(r *CreateRequest) { r.ClientID = uuid.Nil }, "client_id"},
-		{"bad movement", func(r *CreateRequest) { r.Movement = "IN" }, "movement"},
-		{"bad result", func(r *CreateRequest) { r.Result = "OK" }, "result"},
-		{"authorized attempt", func(r *CreateRequest) { r.Movement = MovementAttempt }, "result"},
-		{"denied entry", func(r *CreateRequest) { r.Result = ResultDenied }, "result"},
-		{"blank visitor", func(r *CreateRequest) { r.VisitorName = "  " }, "visitor_name"},
-		{"blank unit", func(r *CreateRequest) { r.UnitLabel = "" }, "unit_label"},
-		{"invalid utf-8", func(r *CreateRequest) { r.VisitorName = "Juan P\xe9rez" }, "visitor_name"},
-		{"future timestamp", func(r *CreateRequest) { r.OccurredAt = &future }, "occurred_at"},
-		{"too old timestamp", func(r *CreateRequest) { r.OccurredAt = &old }, "occurred_at"},
+		{name: "should be valid when it is a regular entry", mutate: func(r *CreateRequest) {}},
+		{name: "should be valid when it is a regular exit", mutate: func(r *CreateRequest) { r.Movement = MovementExit }},
+		{name: "should be valid when it is a denied attempt", mutate: func(r *CreateRequest) { r.Movement = MovementAttempt; r.Result = ResultDenied }},
+		{name: "should be valid when an offline timestamp is backdated within the window", mutate: func(r *CreateRequest) { r.OccurredAt = &recent }},
+		{name: "should fail on client_id when it is missing", mutate: func(r *CreateRequest) { r.ClientID = uuid.Nil }, expectedField: "client_id"},
+		{name: "should fail on movement when it is unknown", mutate: func(r *CreateRequest) { r.Movement = "IN" }, expectedField: "movement"},
+		{name: "should fail on result when it is unknown", mutate: func(r *CreateRequest) { r.Result = "OK" }, expectedField: "result"},
+		{name: "should fail on result when an attempt is authorized", mutate: func(r *CreateRequest) { r.Movement = MovementAttempt }, expectedField: "result"},
+		{name: "should fail on result when an entry is denied", mutate: func(r *CreateRequest) { r.Result = ResultDenied }, expectedField: "result"},
+		{name: "should fail on visitor_name when it is blank", mutate: func(r *CreateRequest) { r.VisitorName = "  " }, expectedField: "visitor_name"},
+		{name: "should fail on unit_label when it is blank", mutate: func(r *CreateRequest) { r.UnitLabel = "" }, expectedField: "unit_label"},
+		{name: "should fail on visitor_name when it is not valid utf-8", mutate: func(r *CreateRequest) { r.VisitorName = "Juan P\xe9rez" }, expectedField: "visitor_name"},
+		{name: "should fail on occurred_at when the timestamp is in the future", mutate: func(r *CreateRequest) { r.OccurredAt = &future }, expectedField: "occurred_at"},
+		{name: "should fail on occurred_at when the timestamp is too old", mutate: func(r *CreateRequest) { r.OccurredAt = &old }, expectedField: "occurred_at"},
 	}
-	for _, tc := range cases {
+
+	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := validReq()
 			tc.mutate(&r)
+
 			errs := r.validate(now)
-			if tc.field == "" && len(errs) > 0 {
-				t.Fatalf("expected valid, got %v", errs)
+
+			if tc.expectedField == "" {
+				assert.Empty(t, errs)
+				return
 			}
-			if tc.field != "" && len(errs[tc.field]) == 0 {
-				t.Fatalf("expected error on %q, got %v", tc.field, errs)
-			}
+			assert.NotEmpty(t, errs[tc.expectedField])
 		})
 	}
 }
@@ -64,13 +60,44 @@ func TestALE1_ValidacionDeCreateRequest(t *testing.T) {
 func TestALE2_ValidacionDeListFilter(t *testing.T) {
 	a := time.Now()
 	b := a.Add(time.Hour)
-	if errs := (ListFilter{From: &a, To: &b, Movement: MovementExit}).validate(); len(errs) != 0 {
-		t.Fatalf("unexpected errors: %v", errs)
+
+	testCases := []struct {
+		name          string
+		filter        ListFilter
+		expectedField string // "" = must be valid
+	}{
+		{
+			name:   "should be valid when the range is ordered and the movement is known",
+			filter: ListFilter{From: &a, To: &b, Movement: MovementExit},
+		},
+		{
+			name:          "should fail on to when it is not after from",
+			filter:        ListFilter{From: &b, To: &a},
+			expectedField: "to",
+		},
+		{
+			name:          "should fail on movement when it is unknown",
+			filter:        ListFilter{Movement: "X"},
+			expectedField: "movement",
+		},
 	}
-	if errs := (ListFilter{From: &b, To: &a}).validate(); len(errs["to"]) == 0 {
-		t.Fatal("expected error for to <= from")
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := tc.filter.validate()
+
+			if tc.expectedField == "" {
+				assert.Empty(t, errs)
+				return
+			}
+			assert.NotEmpty(t, errs[tc.expectedField])
+		})
 	}
-	if errs := (ListFilter{Movement: "X"}).validate(); len(errs["movement"]) == 0 {
-		t.Fatal("expected error for bad movement")
+}
+
+func validReq() CreateRequest {
+	return CreateRequest{
+		ClientID: uuid.New(), Movement: MovementEntry, Result: ResultAuthorized,
+		VisitorName: "Juan Pérez", UnitLabel: "Torre 3, Apto 502",
 	}
 }

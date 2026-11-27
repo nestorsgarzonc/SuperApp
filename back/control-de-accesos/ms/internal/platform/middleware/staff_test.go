@@ -5,21 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 )
-
-type fakeStaff struct {
-	// key: userID|complexID|role
-	staff map[string]bool
-	err   error
-}
-
-func (f fakeStaff) IsStaffOfComplex(_ context.Context, u, c uuid.UUID, role string) (bool, error) {
-	return f.staff[u.String()+"|"+c.String()+"|"+role], f.err
-}
 
 // Caso MW-E5 · RequireStaff tabla
 // Técnica: Tabla de decisión.
@@ -31,44 +21,38 @@ func TestMWE5_RequireStaffTablaDeDecision(t *testing.T) {
 		user.String() + "|" + complex1.String() + "|GUARD": true,
 	}}
 
-	cases := []struct {
-		name    string
-		role    string
-		complex uuid.UUID
-		checker fakeStaff
-		want    int
+	testCases := []struct {
+		name           string
+		role           string
+		complex        uuid.UUID
+		checker        fakeStaff
+		expectedStatus int
 	}{
-		{"guard of this complex", "GUARD", complex1, checker, http.StatusOK},
-		{"guard claim but staff of another complex", "GUARD", complex2, checker, http.StatusForbidden},
-		{"role claim not allowed", "RESIDENT", complex1, checker, http.StatusForbidden},
-		{"admin claim but only guard in db", "ADMIN", complex1, checker, http.StatusForbidden},
-		{"no role at all", "", complex1, checker, http.StatusForbidden},
-		{"lookup failure fails closed", "GUARD", complex1, fakeStaff{err: errors.New("db down")}, http.StatusInternalServerError},
+		{name: "should run the handler when the user is a guard of this complex", role: "GUARD", complex: complex1, checker: checker, expectedStatus: http.StatusOK},
+		{name: "should return 403 when the guard claim is for a complex the user does not staff", role: "GUARD", complex: complex2, checker: checker, expectedStatus: http.StatusForbidden},
+		{name: "should return 403 when the role claim is not allowed", role: "RESIDENT", complex: complex1, checker: checker, expectedStatus: http.StatusForbidden},
+		{name: "should return 403 when the admin claim is not backed by the database", role: "ADMIN", complex: complex1, checker: checker, expectedStatus: http.StatusForbidden},
+		{name: "should return 403 when there is no role at all", role: "", complex: complex1, checker: checker, expectedStatus: http.StatusForbidden},
+		{name: "should fail closed with 500 when the staff lookup fails", role: "GUARD", complex: complex1, checker: fakeStaff{err: errors.New("db down")}, expectedStatus: http.StatusInternalServerError},
 	}
-	for _, tc := range cases {
+
+	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
 			h := RequireStaffMiddleware(tc.checker, "GUARD", "ADMIN")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				called = true
 			}))
-
 			ctx := context.WithValue(context.Background(), UserIDKey, user.String())
 			ctx = context.WithValue(ctx, ComplexIDKey, tc.complex.String())
 			if tc.role != "" {
 				ctx = context.WithValue(ctx, UserRoleKey, tc.role)
 			}
 			rec := httptest.NewRecorder()
+
 			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx))
 
-			if tc.want == http.StatusOK {
-				if !called || rec.Code != http.StatusOK {
-					t.Fatalf("expected handler to run, got %d called=%v", rec.Code, called)
-				}
-				return
-			}
-			if called || rec.Code != tc.want {
-				t.Fatalf("expected %d without running handler, got %d called=%v", tc.want, rec.Code, called)
-			}
+			assert.Equal(t, tc.expectedStatus, rec.Code)
+			assert.Equal(t, tc.expectedStatus == http.StatusOK, called)
 		})
 	}
 }
@@ -78,15 +62,28 @@ func TestMWE5_RequireStaffTablaDeDecision(t *testing.T) {
 // Entrada: —
 // Debe hacer / esperado: 400
 func TestMWE6_RequireStaffSinComplejoEnContexto(t *testing.T) {
-	h := RequireStaffMiddleware(fakeStaff{}, "GUARD")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		t.Fatal("handler must not run")
-	}))
-	ctx := context.WithValue(context.Background(), UserIDKey, uuid.NewString())
-	ctx = context.WithValue(ctx, UserRoleKey, "GUARD")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 without a resolved complex, got %d", rec.Code)
+	testCases := []struct {
+		name           string
+		expectedStatus int
+	}{
+		{name: "should return 400 without running the handler when there is no resolved complex", expectedStatus: http.StatusBadRequest},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			h := RequireStaffMiddleware(fakeStaff{}, "GUARD")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				called = true
+			}))
+			ctx := context.WithValue(context.Background(), UserIDKey, uuid.NewString())
+			ctx = context.WithValue(ctx, UserRoleKey, "GUARD")
+			rec := httptest.NewRecorder()
+
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx))
+
+			assert.Equal(t, tc.expectedStatus, rec.Code)
+			assert.False(t, called, "handler must not run")
+		})
 	}
 }
 
@@ -95,15 +92,43 @@ func TestMWE6_RequireStaffSinComplejoEnContexto(t *testing.T) {
 // Entrada: —
 // Debe hacer / esperado: PERM_001 etc.
 func TestMWE7_SobreDeErrorIgualAlDeLosHandlers(t *testing.T) {
-	rec := httptest.NewRecorder()
-	respondWithError(rec, http.StatusForbidden, "nope")
-	body := rec.Body.String()
-	for _, want := range []string{`"success":false`, `"code":"PERM_001"`, `"message":"nope"`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("error body %s must contain %s", body, want)
-		}
+	testCases := []struct {
+		name                string
+		status              int
+		message             string
+		expectedContains    []string
+		expectedContentType string
+	}{
+		{
+			name:                "should write the same error envelope as the handlers when responding with an error",
+			status:              http.StatusForbidden,
+			message:             "nope",
+			expectedContains:    []string{`"success":false`, `"code":"PERM_001"`, `"message":"nope"`},
+			expectedContentType: "application/json",
+		},
 	}
-	if rec.Code != http.StatusForbidden || rec.Header().Get("Content-Type") != "application/json" {
-		t.Fatalf("unexpected response %d %v", rec.Code, rec.Header())
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+
+			respondWithError(rec, tc.status, tc.message)
+
+			assert.Equal(t, tc.status, rec.Code)
+			assert.Equal(t, tc.expectedContentType, rec.Header().Get("Content-Type"))
+			for _, want := range tc.expectedContains {
+				assert.Contains(t, rec.Body.String(), want)
+			}
+		})
 	}
+}
+
+type fakeStaff struct {
+	// key: userID|complexID|role
+	staff map[string]bool
+	err   error
+}
+
+func (f fakeStaff) IsStaffOfComplex(_ context.Context, u, c uuid.UUID, role string) (bool, error) {
+	return f.staff[u.String()+"|"+c.String()+"|"+role], f.err
 }

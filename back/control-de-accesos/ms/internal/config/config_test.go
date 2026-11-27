@@ -1,14 +1,35 @@
 package config
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
 
 // Caso CF-01 · Sin ENV explícito la configuración arranca en modo seguro (no desarrollo).
 // Entrada: Variable ENV vacía o ausente
 // Debe hacer / esperado: No se activa el modo de desarrollo
 func TestCF01_EnvFailsClosedByDefault(t *testing.T) {
-	t.Setenv("ENV", "")
-	if got := Load().Env; got != "production" {
-		t.Fatalf("with ENV unset the service must behave as production, got %q", got)
+	testCases := []struct {
+		name        string
+		env         string
+		expectedEnv string
+	}{
+		{
+			name:        "should behave as production when ENV is empty",
+			env:         "",
+			expectedEnv: "production",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ENV", tc.env)
+
+			cfg := Load()
+
+			assert.Equal(t, tc.expectedEnv, cfg.Env)
+		})
 	}
 }
 
@@ -16,8 +37,25 @@ func TestCF01_EnvFailsClosedByDefault(t *testing.T) {
 // Entrada: ENV con valores distintos y con "development"
 // Debe hacer / esperado: Solo "development" activa el modo de desarrollo
 func TestCF02_EnvDevelopmentOnlyWhenExplicit(t *testing.T) {
-	t.Setenv("ENV", "development")
-	if got := Load().Env; got != "development" {
-		t.Fatalf("got %q", got)
+	testCases := []struct {
+		name        string
+		env         string
+		expectedEnv string
+	}{
+		{
+			name:        "should enable development mode when ENV is exactly development",
+			env:         "development",
+			expectedEnv: "development",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ENV", tc.env)
+
+			cfg := Load()
+
+			assert.Equal(t, tc.expectedEnv, cfg.Env)
+		})
 	}
 }

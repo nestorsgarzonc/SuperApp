@@ -2,7 +2,6 @@ package access
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"sync"
@@ -12,7 +11,126 @@ import (
 	"controldeaccesos/internal/qrsystem"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+// ── C5: el lote es todo-o-nada ───────────────────────────────────────────────
+
+// Caso GS-E1 · lote todo-o-nada si el QR falla a mitad
+// Técnica: Transición de estados, Adivinación de errores.
+// Entrada: —
+// Debe hacer / esperado: ErrUnavailable; 0 escrituras
+func TestGSE1_QRBatchWritesNothingWhenTheQRSystemFailsMidway(t *testing.T) {
+	testCases := []struct {
+		name                  string
+		quantity              int
+		failAfter             int
+		expectedTxCalls       int
+		expectedSingleCreates int
+	}{
+		{
+			name:      "should return ErrUnavailable and write nothing when the QR system fails on the 4th code",
+			quantity:  10,
+			failAfter: 3, // emite 3 códigos y el 4.º falla
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			complexID, user, unit := uuid.New(), uuid.New(), uuid.New()
+			repo := &fakeRepo{}
+			svc := newTestService(repo, &fakeQR{failAfter: tc.failAfter}, complexID)
+
+			_, err := svc.CreateQRBatch(context.Background(), complexID, user, batchReq(unit, tc.quantity))
+
+			assert.ErrorIs(t, err, qrsystem.ErrUnavailable)
+			assert.Equal(t, tc.expectedTxCalls, repo.txCalls, "a failed batch must write NOTHING")
+			assert.Equal(t, tc.expectedSingleCreates, repo.singleCreates)
+		})
+	}
+}
+
+// Caso GS-E2 · lote en una transacción, códigos únicos
+// Técnica: Partición en clases de equivalencia.
+// Entrada: 25
+// Debe hacer / esperado: 1 tx, 25 pases
+func TestGSE2_QRBatchInsertsEverythingInOneTransaction(t *testing.T) {
+	testCases := []struct {
+		name                  string
+		quantity              int
+		expectedGrants        int
+		expectedTxCalls       int
+		expectedSingleCreates int
+	}{
+		{
+			name:            "should insert 25 grants with unique codes in one transaction when the QR system works",
+			quantity:        25,
+			expectedGrants:  25,
+			expectedTxCalls: 1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			complexID, user, unit := uuid.New(), uuid.New(), uuid.New()
+			repo := &fakeRepo{}
+			svc := newTestService(repo, &fakeQR{failAfter: -1}, complexID)
+
+			grants, err := svc.CreateQRBatch(context.Background(), complexID, user, batchReq(unit, tc.quantity))
+
+			require.NoError(t, err)
+			assert.Len(t, grants, tc.expectedGrants)
+			assert.Equal(t, tc.expectedTxCalls, repo.txCalls, "all inserts must go through ONE transaction")
+			assert.Equal(t, tc.expectedSingleCreates, repo.singleCreates)
+			seen := map[string]bool{}
+			for _, r := range repo.txReqs[0] {
+				assert.NotEmpty(t, r.qrCode, "every grant needs a code issued by the QR system")
+				assert.False(t, seen[r.qrCode], "codes must be unique: %q", r.qrCode)
+				seen[r.qrCode] = true
+			}
+		})
+	}
+}
+
+// ── C1: nadie lista los pases de unidades ajenas ─────────────────────────────
+
+// Caso GS-E3 · listado acotado a unidades del usuario
+// Técnica: Partición en clases de equivalencia.
+// Entrada: —
+// Debe hacer / esperado: consulta por usuario, no por complejo
+func TestGSE3_ListingQRAndPreAuthIsScopedToTheCallersUnits(t *testing.T) {
+	testCases := []struct {
+		name            string
+		expectedMethods []string
+	}{
+		{
+			name:            "should query by the caller and never by the whole complex when listing QR and pre-auth passes",
+			expectedMethods: []string{MethodQR, MethodPreAuth},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			complexID, user := uuid.New(), uuid.New()
+			repo := &fakeRepo{}
+			svc := newTestService(repo, &fakeQR{failAfter: -1}, complexID)
+
+			_, qrErr := svc.GetQRCodes(context.Background(), complexID, user)
+			_, preAuthErr := svc.GetPreAuthorizations(context.Background(), complexID, user)
+
+			require.NoError(t, qrErr)
+			require.NoError(t, preAuthErr)
+			assert.Zero(t, repo.complexCalls, "listing must never fall back to the complex-wide query")
+			require.Len(t, repo.forUserCalls, len(tc.expectedMethods))
+			for i, c := range repo.forUserCalls {
+				assert.Equal(t, user, c.userID)
+				assert.Equal(t, complexID, c.complexID)
+				assert.Equal(t, tc.expectedMethods[i], c.method)
+			}
+		})
+	}
+}
 
 // ── fakes ────────────────────────────────────────────────────────────────────
 
@@ -116,86 +234,5 @@ func batchReq(unit uuid.UUID, n int) CreateQRBatchRequest {
 		UnitID: unit, Quantity: n,
 		ValidFrom:  time.Now(),
 		ValidUntil: time.Now().Add(2 * time.Hour),
-	}
-}
-
-// ── C5: el lote es todo-o-nada ───────────────────────────────────────────────
-
-// Caso GS-E1 · lote todo-o-nada si el QR falla a mitad
-// Técnica: Transición de estados, Adivinación de errores.
-// Entrada: —
-// Debe hacer / esperado: ErrUnavailable; 0 escrituras
-func TestGSE1_QRBatchWritesNothingWhenTheQRSystemFailsMidway(t *testing.T) {
-	complexID, user, unit := uuid.New(), uuid.New(), uuid.New()
-	repo := &fakeRepo{}
-	qr := &fakeQR{failAfter: 3} // emite 3 códigos y el 4.º falla
-	svc := newTestService(repo, qr, complexID)
-
-	_, err := svc.CreateQRBatch(context.Background(), complexID, user, batchReq(unit, 10))
-
-	if !errors.Is(err, qrsystem.ErrUnavailable) {
-		t.Fatalf("want ErrUnavailable, got %v", err)
-	}
-	if repo.txCalls != 0 || repo.singleCreates != 0 {
-		t.Fatalf("a failed batch must write NOTHING (tx=%d, single=%d)", repo.txCalls, repo.singleCreates)
-	}
-}
-
-// Caso GS-E2 · lote en una transacción, códigos únicos
-// Técnica: Partición en clases de equivalencia.
-// Entrada: 25
-// Debe hacer / esperado: 1 tx, 25 pases
-func TestGSE2_QRBatchInsertsEverythingInOneTransaction(t *testing.T) {
-	complexID, user, unit := uuid.New(), uuid.New(), uuid.New()
-	repo := &fakeRepo{}
-	svc := newTestService(repo, &fakeQR{failAfter: -1}, complexID)
-
-	grants, err := svc.CreateQRBatch(context.Background(), complexID, user, batchReq(unit, 25))
-	if err != nil || len(grants) != 25 {
-		t.Fatalf("want 25 grants, got %d (err=%v)", len(grants), err)
-	}
-	if repo.txCalls != 1 || repo.singleCreates != 0 {
-		t.Fatalf("all inserts must go through ONE transaction (tx=%d, single=%d)", repo.txCalls, repo.singleCreates)
-	}
-	seen := map[string]bool{}
-	for _, r := range repo.txReqs[0] {
-		if r.qrCode == "" || seen[r.qrCode] {
-			t.Fatalf("every grant needs its own code issued by the QR system, got %q", r.qrCode)
-		}
-		seen[r.qrCode] = true
-	}
-}
-
-// ── C1: nadie lista los pases de unidades ajenas ─────────────────────────────
-
-// Caso GS-E3 · listado acotado a unidades del usuario
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: consulta por usuario, no por complejo
-func TestGSE3_ListingQRAndPreAuthIsScopedToTheCallersUnits(t *testing.T) {
-	complexID, user := uuid.New(), uuid.New()
-	repo := &fakeRepo{}
-	svc := newTestService(repo, &fakeQR{failAfter: -1}, complexID)
-
-	if _, err := svc.GetQRCodes(context.Background(), complexID, user); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.GetPreAuthorizations(context.Background(), complexID, user); err != nil {
-		t.Fatal(err)
-	}
-
-	if repo.complexCalls != 0 {
-		t.Fatal("listing must never fall back to the complex-wide query (it exposed neighbours' QR codes)")
-	}
-	if len(repo.forUserCalls) != 2 {
-		t.Fatalf("want 2 user-scoped queries, got %d", len(repo.forUserCalls))
-	}
-	for _, c := range repo.forUserCalls {
-		if c.userID != user || c.complexID != complexID {
-			t.Fatalf("query must be scoped to the caller and their complex, got %+v", c)
-		}
-	}
-	if repo.forUserCalls[0].method != MethodQR || repo.forUserCalls[1].method != MethodPreAuth {
-		t.Fatalf("wrong methods: %+v", repo.forUserCalls)
 	}
 }

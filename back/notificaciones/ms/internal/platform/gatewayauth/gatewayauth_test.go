@@ -11,6 +11,219 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMiddlewareLoadsIdentity(t *testing.T) {
+	testCases := []struct {
+		name              string
+		headers           map[string]string
+		expectedUserID    string
+		expectedComplexID string
+	}{
+		{
+			name:              "should load user and complex when the gateway secret is valid",
+			headers:           map[string]string{HeaderSecret: "s3cret", HeaderUserID: userID, HeaderComplexID: complexID},
+			expectedUserID:    userID,
+			expectedComplexID: complexID,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, id := serve("s3cret", tc.headers)
+
+			require.Equal(t, http.StatusOK, code)
+			assert.Equal(t, tc.expectedUserID, id.UserID.String())
+			assert.Equal(t, tc.expectedComplexID, id.ComplexID.String())
+		})
+	}
+}
+
+func TestMiddlewareRejections(t *testing.T) {
+	testCases := []struct {
+		name           string
+		headers        map[string]string
+		expectedStatus int
+	}{
+		{
+			name:           "should return 401 when the gateway secret is missing",
+			headers:        map[string]string{HeaderUserID: userID},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should return 401 when the gateway secret is wrong",
+			headers:        map[string]string{HeaderSecret: "nope", HeaderUserID: userID},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should return 401 when the user header is missing",
+			headers:        map[string]string{HeaderSecret: "s3cret"},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should return 401 when the user header is malformed",
+			headers:        map[string]string{HeaderSecret: "s3cret", HeaderUserID: "abc"},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should return 422 when the complex header is malformed",
+			headers:        map[string]string{HeaderSecret: "s3cret", HeaderUserID: userID, HeaderComplexID: "abc"},
+			expectedStatus: http.StatusUnprocessableEntity,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, id := serve("s3cret", tc.headers)
+
+			assert.Equal(t, tc.expectedStatus, code)
+			assert.Nil(t, id, "handler must not run")
+		})
+	}
+}
+
+func TestMiddlewareEmptySecret(t *testing.T) {
+	testCases := []struct {
+		name           string
+		headers        map[string]string
+		expectedStatus int
+	}{
+		{
+			name:           "should skip the secret check when the configured secret is empty",
+			headers:        map[string]string{HeaderUserID: userID},
+			expectedStatus: http.StatusOK,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, _ := serve("", tc.headers)
+
+			assert.Equal(t, tc.expectedStatus, code)
+		})
+	}
+}
+
+func TestRequireComplex(t *testing.T) {
+	testCases := []struct {
+		name           string
+		headers        map[string]string
+		expectedStatus int
+	}{
+		{
+			name:           "should return 422 when the complex header is missing",
+			headers:        map[string]string{HeaderUserID: userID},
+			expectedStatus: http.StatusUnprocessableEntity,
+		},
+		{
+			name:           "should pass the request when the complex header is present",
+			headers:        map[string]string{HeaderUserID: userID, HeaderComplexID: complexID},
+			expectedStatus: http.StatusOK,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, _ := serve("", tc.headers, RequireComplex)
+
+			assert.Equal(t, tc.expectedStatus, code)
+		})
+	}
+}
+
+func TestMiddlewareBearer(t *testing.T) {
+	testCases := []struct {
+		name              string
+		headers           map[string]string
+		expectedStatus    int
+		expectedUserID    string
+		expectedComplexID string
+	}{
+		{
+			name:              "should use the sub claim and complex header when the bearer has a sub",
+			headers:           map[string]string{"Authorization": token(`{"sub":"` + userID + `"}`), HeaderComplexID: complexID},
+			expectedStatus:    http.StatusOK,
+			expectedUserID:    userID,
+			expectedComplexID: complexID,
+		},
+		{
+			name:           "should use the user_id claim when the bearer has no sub",
+			headers:        map[string]string{"Authorization": token(`{"user_id":"` + userID + `"}`)},
+			expectedStatus: http.StatusOK,
+			expectedUserID: userID,
+		},
+		{
+			name:           "should return 401 when the bearer is not a jwt",
+			headers:        map[string]string{"Authorization": "Bearer abc"},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should return 401 when the bearer subject is malformed",
+			headers:        map[string]string{"Authorization": token(`{"sub":"abc"}`)},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should return 401 when the bearer has no subject",
+			headers:        map[string]string{"Authorization": token(`{}`)},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should return 401 when the bearer payload is not valid base64",
+			headers:        map[string]string{"Authorization": "Bearer x.%%%.sig"},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should return 401 when the gateway secret is wrong even if the bearer is valid",
+			headers:        map[string]string{HeaderSecret: "nope", "Authorization": token(`{"sub":"` + userID + `"}`)},
+			expectedStatus: http.StatusUnauthorized,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, id := serve("s3cret", tc.headers)
+
+			assert.Equal(t, tc.expectedStatus, code)
+			if tc.expectedStatus != http.StatusOK {
+				assert.Nil(t, id)
+				return
+			}
+			assert.Equal(t, tc.expectedUserID, id.UserID.String())
+			if tc.expectedComplexID != "" {
+				assert.Equal(t, tc.expectedComplexID, id.ComplexID.String())
+			}
+		})
+	}
+}
+
+func TestMiddlewareWithoutBearerVerifier(t *testing.T) {
+	testCases := []struct {
+		name           string
+		headers        map[string]string
+		expectedStatus int
+	}{
+		{
+			name:           "should return 401 when a bearer is sent and no verifier is configured",
+			headers:        map[string]string{"Authorization": token(`{"sub":"` + userID + `"}`)},
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "should keep accepting the gateway path when no verifier is configured",
+			headers:        map[string]string{HeaderSecret: "s3cret", HeaderUserID: userID},
+			expectedStatus: http.StatusOK,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			bearer = nil
+			t.Cleanup(func() { bearer = Unverified{} })
+
+			code, _ := serve("s3cret", tc.headers)
+
+			assert.Equal(t, tc.expectedStatus, code)
+		})
+	}
+}
+
 var (
 	userID    = uuid.NewString()
 	complexID = uuid.NewString()
@@ -41,87 +254,6 @@ func serve(secret string, headers map[string]string, extra ...func(http.Handler)
 	return rec.Code, seen
 }
 
-func TestMiddleware_LoadsIdentity(t *testing.T) {
-	code, id := serve("s3cret", map[string]string{
-		HeaderSecret: "s3cret", HeaderUserID: userID, HeaderComplexID: complexID,
-	})
-
-	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, userID, id.UserID.String())
-	assert.Equal(t, complexID, id.ComplexID.String())
-}
-
-func TestMiddleware_Rejections(t *testing.T) {
-	cases := map[string]struct {
-		headers map[string]string
-		want    int
-	}{
-		"missing secret":    {map[string]string{HeaderUserID: userID}, http.StatusUnauthorized},
-		"wrong secret":      {map[string]string{HeaderSecret: "nope", HeaderUserID: userID}, http.StatusUnauthorized},
-		"missing user":      {map[string]string{HeaderSecret: "s3cret"}, http.StatusUnauthorized},
-		"malformed user":    {map[string]string{HeaderSecret: "s3cret", HeaderUserID: "abc"}, http.StatusUnauthorized},
-		"malformed complex": {map[string]string{HeaderSecret: "s3cret", HeaderUserID: userID, HeaderComplexID: "abc"}, http.StatusUnprocessableEntity},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			code, id := serve("s3cret", tc.headers)
-			assert.Equal(t, tc.want, code)
-			assert.Nil(t, id, "handler must not run")
-		})
-	}
-}
-
-func TestMiddleware_EmptySecretSkipsCheck(t *testing.T) {
-	code, _ := serve("", map[string]string{HeaderUserID: userID})
-	assert.Equal(t, http.StatusOK, code)
-}
-
-func TestRequireComplex(t *testing.T) {
-	code, _ := serve("", map[string]string{HeaderUserID: userID}, RequireComplex)
-	assert.Equal(t, http.StatusUnprocessableEntity, code)
-
-	code, _ = serve("", map[string]string{HeaderUserID: userID, HeaderComplexID: complexID}, RequireComplex)
-	assert.Equal(t, http.StatusOK, code)
-}
-
 func token(payload string) string {
 	return "Bearer x." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".sig"
-}
-
-func TestMiddleware_BearerSubject(t *testing.T) {
-	code, id := serve("s3cret", map[string]string{"Authorization": token(`{"sub":"` + userID + `"}`), HeaderComplexID: complexID})
-	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, userID, id.UserID.String())
-	assert.Equal(t, complexID, id.ComplexID.String())
-
-	code, id = serve("s3cret", map[string]string{"Authorization": token(`{"user_id":"` + userID + `"}`)})
-	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, userID, id.UserID.String())
-
-	for name, auth := range map[string]string{
-		"not a jwt":   "Bearer abc",
-		"bad subject": token(`{"sub":"abc"}`),
-		"no subject":  token(`{}`),
-		"bad base64":  "Bearer x.%%%.sig",
-	} {
-		code, id := serve("s3cret", map[string]string{"Authorization": auth})
-		assert.Equal(t, http.StatusUnauthorized, code, name)
-		assert.Nil(t, id, name)
-	}
-}
-
-func TestMiddleware_GatewaySecretWinsOverBearer(t *testing.T) {
-	code, _ := serve("s3cret", map[string]string{HeaderSecret: "nope", "Authorization": token(`{"sub":"` + userID + `"}`)})
-	assert.Equal(t, http.StatusUnauthorized, code)
-}
-
-func TestMiddleware_BearerRejectedWithoutVerifier(t *testing.T) {
-	bearer = nil
-	t.Cleanup(func() { bearer = Unverified{} })
-	code, id := serve("s3cret", map[string]string{"Authorization": token(`{"sub":"` + userID + `"}`)})
-	assert.Equal(t, http.StatusUnauthorized, code)
-	assert.Nil(t, id)
-	// The gateway path is unaffected.
-	code, _ = serve("s3cret", map[string]string{HeaderSecret: "s3cret", HeaderUserID: userID})
-	assert.Equal(t, http.StatusOK, code)
 }

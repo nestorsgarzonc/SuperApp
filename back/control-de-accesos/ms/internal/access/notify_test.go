@@ -4,14 +4,121 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"controldeaccesos/internal/notifier"
 )
+
+// Caso GS-E4 · notify excluye al actor
+// Técnica: Partición en clases de equivalencia.
+// Entrada: —
+// Debe hacer / esperado: solo el vecino
+func TestGSE4_NotifyAddressesTheUnitResidentsExceptTheActor(t *testing.T) {
+	complexID, unitID := uuid.New(), uuid.New()
+	actor, neighbour := uuid.New(), uuid.New()
+	testCases := []struct {
+		name               string
+		members            []uuid.UUID
+		expectedRecipients []uuid.UUID
+	}{
+		{
+			name:               "should address only the neighbour when the actor is also a unit member",
+			members:            []uuid.UUID{actor, neighbour},
+			expectedRecipients: []uuid.UUID{neighbour},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, n := newNotifyService(tc.members, complexID)
+			grant := &AccessGrant{ID: uuid.New(), ComplexID: complexID, UnitID: unitID, VisitorName: "Juan", Method: MethodQR}
+
+			svc.notify(context.Background(), eventGrantCreated, grant, &actor)
+			e := waitEvent(t, n)
+
+			assert.Equal(t, tc.expectedRecipients, e.UserIDs)
+			require.NotNil(t, e.ComplexID)
+			assert.Equal(t, complexID, *e.ComplexID)
+			assert.Equal(t, notifier.CategoryAccess, e.Category)
+			assert.NotEmpty(t, e.Title)
+			assert.Contains(t, e.Body, "Juan")
+			assert.Equal(t, grant.ID.String(), e.Data["grant_id"])
+		})
+	}
+}
+
+// Caso GS-E5 · notify de validación
+// Técnica: Partición en clases de equivalencia.
+// Entrada: —
+// Debe hacer / esperado: categoría VISITOR, 2 destinatarios
+func TestGSE5_NotifyValidatedUsesTheVisitorCategoryForEveryResident(t *testing.T) {
+	complexID := uuid.New()
+	a, b := uuid.New(), uuid.New()
+	testCases := []struct {
+		name               string
+		members            []uuid.UUID
+		expectedCategory   string
+		expectedRecipients int
+	}{
+		{
+			name:               "should use the VISITOR category and address every resident when the grant is validated",
+			members:            []uuid.UUID{a, b},
+			expectedCategory:   notifier.CategoryVisitor,
+			expectedRecipients: 2,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, n := newNotifyService(tc.members, complexID)
+			grant := &AccessGrant{ID: uuid.New(), ComplexID: complexID, UnitID: uuid.New(), VisitorName: "Juan"}
+
+			svc.notify(context.Background(), eventGrantValidated, grant, nil)
+			e := waitEvent(t, n)
+
+			assert.Equal(t, tc.expectedCategory, e.Category)
+			assert.Len(t, e.UserIDs, tc.expectedRecipients)
+		})
+	}
+}
+
+// Caso GS-E6 · notify sin destinatarios
+// Técnica: Partición en clases de equivalencia.
+// Entrada: —
+// Debe hacer / esperado: no se envía
+func TestGSE6_NotifySkipsWhenThereIsNobodyToTell(t *testing.T) {
+	complexID := uuid.New()
+	actor := uuid.New()
+	testCases := []struct {
+		name    string
+		members []uuid.UUID
+	}{
+		{
+			name:    "should not send a notification when the actor is the only unit member",
+			members: []uuid.UUID{actor},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, n := newNotifyService(tc.members, complexID)
+			grant := &AccessGrant{ID: uuid.New(), ComplexID: complexID, UnitID: uuid.New()}
+
+			svc.notify(context.Background(), eventGrantCancelled, grant, &actor)
+
+			select {
+			case e := <-n.events:
+				assert.Fail(t, "no notification expected", "got %+v", e)
+			case <-time.After(200 * time.Millisecond):
+			}
+		})
+	}
+}
 
 type chanNotifier struct{ events chan notifier.Event }
 
@@ -42,71 +149,7 @@ func waitEvent(t *testing.T, n chanNotifier) notifier.Event {
 	case e := <-n.events:
 		return e
 	case <-time.After(2 * time.Second):
-		t.Fatal("expected a notification, got none")
+		require.FailNow(t, "expected a notification, got none")
 		return notifier.Event{}
-	}
-}
-
-// Caso GS-E4 · notify excluye al actor
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: solo el vecino
-func TestGSE4_NotifyAddressesTheUnitResidentsExceptTheActor(t *testing.T) {
-	complexID, unitID := uuid.New(), uuid.New()
-	actor, neighbour := uuid.New(), uuid.New()
-	svc, n := newNotifyService([]uuid.UUID{actor, neighbour}, complexID)
-	grant := &AccessGrant{ID: uuid.New(), ComplexID: complexID, UnitID: unitID, VisitorName: "Juan", Method: MethodQR}
-
-	svc.notify(context.Background(), eventGrantCreated, grant, &actor)
-	e := waitEvent(t, n)
-
-	if len(e.UserIDs) != 1 || e.UserIDs[0] != neighbour {
-		t.Fatalf("want only the neighbour as recipient, got %v", e.UserIDs)
-	}
-	if e.ComplexID == nil || *e.ComplexID != complexID {
-		t.Fatalf("complex_id not set: %v", e.ComplexID)
-	}
-	if e.Category != notifier.CategoryAccess || e.Title == "" || !strings.Contains(e.Body, "Juan") {
-		t.Fatalf("unexpected content: %+v", e)
-	}
-	if e.Data["grant_id"] != grant.ID.String() {
-		t.Fatalf("grant_id missing from data: %v", e.Data)
-	}
-}
-
-// Caso GS-E5 · notify de validación
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: categoría VISITOR, 2 destinatarios
-func TestGSE5_NotifyValidatedUsesTheVisitorCategoryForEveryResident(t *testing.T) {
-	complexID := uuid.New()
-	a, b := uuid.New(), uuid.New()
-	svc, n := newNotifyService([]uuid.UUID{a, b}, complexID)
-	grant := &AccessGrant{ID: uuid.New(), ComplexID: complexID, UnitID: uuid.New(), VisitorName: "Juan"}
-
-	svc.notify(context.Background(), eventGrantValidated, grant, nil)
-	e := waitEvent(t, n)
-
-	if e.Category != notifier.CategoryVisitor || len(e.UserIDs) != 2 {
-		t.Fatalf("want VISITOR to both residents, got %+v", e)
-	}
-}
-
-// Caso GS-E6 · notify sin destinatarios
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: no se envía
-func TestGSE6_NotifySkipsWhenThereIsNobodyToTell(t *testing.T) {
-	complexID := uuid.New()
-	actor := uuid.New()
-	svc, n := newNotifyService([]uuid.UUID{actor}, complexID)
-	grant := &AccessGrant{ID: uuid.New(), ComplexID: complexID, UnitID: uuid.New()}
-
-	svc.notify(context.Background(), eventGrantCancelled, grant, &actor)
-
-	select {
-	case e := <-n.events:
-		t.Fatalf("no notification expected, got %+v", e)
-	case <-time.After(200 * time.Millisecond):
 	}
 }

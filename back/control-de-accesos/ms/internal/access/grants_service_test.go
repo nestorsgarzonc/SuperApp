@@ -15,11 +15,879 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"controldeaccesos/internal/audit"
 	"controldeaccesos/internal/notifier"
 	"controldeaccesos/internal/qrsystem"
 )
+
+// Caso GS-01 · unidad inexistente
+// Técnica: Tabla de decisión.
+// Entrada: missing, en las 4 operaciones de creación
+// Debe hacer / esperado: ErrUnitNotFound; repo sin llamadas; sin consulta de membresía; QR no
+// emitido; auditoría DENIED (actor, complejo, unidad)
+func TestGS01_UnidadInexistente(t *testing.T) {
+	testCases := []struct {
+		name      string
+		operation string
+	}{
+		{name: "GS-01 should return ErrUnitNotFound when the unit does not exist in CreateQRCode", operation: "CreateQRCode"},
+		{name: "GS-01 should return ErrUnitNotFound when the unit does not exist in CreateQRBatch", operation: "CreateQRBatch"},
+		{name: "GS-01 should return ErrUnitNotFound when the unit does not exist in CreatePreAuth", operation: "CreatePreAuth"},
+		{name: "GS-01 should return ErrUnitNotFound when the unit does not exist in CreateAccessGrant", operation: "CreateAccessGrant"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.dir.missing = true
+			w.build()
+			w.svc.repo = noCallsRepo{t}
+
+			err := w.createOps()[tc.operation]()
+
+			assert.ErrorIs(t, err, ErrUnitNotFound)
+			assert.Zero(t, w.mem.callCount(), "no debe consultarse la membresia de una unidad inexistente")
+			assertDeniedGuard(t, w, err)
+		})
+	}
+}
+
+// Caso GS-02 · unidad de otro conjunto
+// Técnica: Tabla de decisión.
+// Entrada: complexID distinto
+// Debe hacer / esperado: ErrUnitComplexMismatch, igual
+func TestGS02_UnidadDeOtroConjunto(t *testing.T) {
+	testCases := []struct {
+		name      string
+		operation string
+	}{
+		{name: "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreateQRCode", operation: "CreateQRCode"},
+		{name: "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreateQRBatch", operation: "CreateQRBatch"},
+		{name: "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreatePreAuth", operation: "CreatePreAuth"},
+		{name: "GS-02 should return ErrUnitComplexMismatch when the unit belongs to another complex in CreateAccessGrant", operation: "CreateAccessGrant"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.dir.complexID = uuid.New()
+			w.build()
+			w.svc.repo = noCallsRepo{t}
+
+			err := w.createOps()[tc.operation]()
+
+			assert.ErrorIs(t, err, ErrUnitComplexMismatch)
+			assert.Zero(t, w.mem.callCount(), "no debe consultarse la membresia si la unidad es de otro conjunto")
+			assertDeniedGuard(t, w, err)
+		})
+	}
+}
+
+// Caso GS-03 · no miembro
+// Técnica: Tabla de decisión.
+// Entrada: membership ok=false
+// Debe hacer / esperado: ErrUnitAccessDenied; checker llamado 1 vez con (user, unit)
+func TestGS03_UsuarioNoEsMiembro(t *testing.T) {
+	testCases := []struct {
+		name      string
+		operation string
+	}{
+		{name: "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreateQRCode", operation: "CreateQRCode"},
+		{name: "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreateQRBatch", operation: "CreateQRBatch"},
+		{name: "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreatePreAuth", operation: "CreatePreAuth"},
+		{name: "GS-03 should return ErrUnitAccessDenied when the user is not a member in CreateAccessGrant", operation: "CreateAccessGrant"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.mem.ok = false
+			w.svc.repo = noCallsRepo{t}
+
+			err := w.createOps()[tc.operation]()
+
+			assert.ErrorIs(t, err, ErrUnitAccessDenied)
+			require.Len(t, w.mem.calls, 1, "la membresia debe consultarse una vez")
+			assert.Equal(t, w.userID, w.mem.calls[0].user)
+			assert.Equal(t, w.unitID, w.mem.calls[0].unit)
+			assertDeniedGuard(t, w, err)
+		})
+	}
+}
+
+// Caso GS-04 · falla el checker
+// Técnica: Adivinación de errores.
+// Entrada: err
+// Debe hacer / esperado: se propaga el error original (no ErrUnitAccessDenied)
+func TestGS04_FallaElCheckerDeMembresia(t *testing.T) {
+	boom := errors.New("membership db down")
+	testCases := []struct {
+		name      string
+		checkErr  error
+		operation string
+	}{
+		{name: "should propagate the original error and not turn it into a denial when the membership checker fails", checkErr: boom, operation: "CreateAccessGrant"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.mem.err = tc.checkErr
+			w.svc.repo = noCallsRepo{t}
+
+			err := w.createOps()[tc.operation]()
+
+			assert.ErrorIs(t, err, tc.checkErr)
+			assert.NotErrorIs(t, err, ErrUnitAccessDenied)
+			assertDeniedGuard(t, w, err)
+		})
+	}
+}
+
+// Caso GS-05 · checker nil
+// Técnica: Adivinación de errores.
+// Entrada: unitChecker=nil
+// Debe hacer / esperado: ErrUnitAccessDenied
+func TestGS05_CheckerNilDeniegaPorDefecto(t *testing.T) {
+	testCases := []struct {
+		name      string
+		operation string
+	}{
+		{name: "should return ErrUnitAccessDenied when there is no unit checker", operation: "CreatePreAuth"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.svc.unitChecker = nil
+			w.svc.repo = noCallsRepo{t}
+
+			err := w.createOps()[tc.operation]()
+
+			assert.ErrorIs(t, err, ErrUnitAccessDenied)
+			assertDeniedGuard(t, w, err)
+		})
+	}
+}
+
+// Caso GS-06 · falla el directorio
+// Técnica: Adivinación de errores.
+// Entrada: lookupErr
+// Debe hacer / esperado: error envuelto "failed to load unit"; no es ErrUnitNotFound
+func TestGS06_FallaElDirectorio(t *testing.T) {
+	boom := errors.New("directory down")
+	testCases := []struct {
+		name        string
+		lookupErr   error
+		operation   string
+		expectedMsg string
+	}{
+		{name: "should wrap the error as 'failed to load unit' and not as ErrUnitNotFound when the directory fails", lookupErr: boom, operation: "CreateQRCode", expectedMsg: "failed to load unit"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.dir.lookupErr = tc.lookupErr
+			w.build()
+			w.svc.repo = noCallsRepo{t}
+
+			err := w.createOps()[tc.operation]()
+
+			assert.ErrorIs(t, err, tc.lookupErr)
+			assert.ErrorContains(t, err, tc.expectedMsg)
+			assert.NotErrorIs(t, err, ErrUnitNotFound, "un fallo del directorio no es 'unidad inexistente'")
+			assertDeniedGuard(t, w, err)
+		})
+	}
+}
+
+// Caso GS-07 · QR vs PRE_AUTH en CreateAccessGrant (a,b) + error de repo (c)
+// Técnica: Partición en clases de equivalencia.
+// Entrada: método QR/PRE_AUTH
+// Debe hacer / esperado: QR: qrCode del stub llega al repo; PRE_AUTH: Issue 0 y qrCode ""; c:
+// error propagado sin auditoría
+func TestGS07_QRVersusPreAuthEnCreateAccessGrant(t *testing.T) {
+	until := time.Now().Add(time.Hour)
+	boom := errors.New("insert failed")
+	testCases := []struct {
+		name           string
+		method         string
+		qrCodes        []string
+		repoErr        error
+		expectedQRCode string
+		expectedIssued int
+		expectedErr    error
+		expectedAudits int
+	}{
+		{name: "GS-07a should use the code of the QR system when the method is QR", method: MethodQR, qrCodes: []string{"CODE-1"}, expectedQRCode: "CODE-1", expectedIssued: 1, expectedAudits: 1},
+		{name: "GS-07b should not issue a QR when the method is PRE_AUTH", method: MethodPreAuth, expectedAudits: 1},
+		{name: "GS-07c should propagate the repository error without auditing ALLOWED when the insert fails", method: MethodPreAuth, repoErr: boom, expectedErr: boom},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.qr.codes = tc.qrCodes
+			if tc.repoErr != nil {
+				w.repo.errOn["CreateAccessGrant"] = tc.repoErr
+			}
+			req := CreateAccessGrantRequest{UnitID: w.unitID, Method: tc.method, VisitorType: VisitorTypeGuest, VisitorName: "Luis", ValidUntil: until}
+			if tc.method == MethodPreAuth {
+				req.VisitorIDNumber = strp("77")
+			}
+
+			g, err := w.svc.CreateAccessGrant(w.ctx(), w.complexID, w.userID, req)
+
+			if tc.expectedErr != nil {
+				assert.ErrorIs(t, err, tc.expectedErr)
+				assert.Empty(t, w.aud.all())
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, w.repo.createReqs, 1)
+			assert.Equal(t, tc.expectedQRCode, w.repo.createReqs[0].qrCode)
+			issued, _ := w.qr.counts()
+			assert.Equal(t, tc.expectedIssued, issued)
+			assert.Len(t, w.aud.all(), tc.expectedAudits)
+			if tc.method == MethodQR {
+				require.NotNil(t, g.QRCodeHash)
+				assert.Equal(t, tc.expectedQRCode, *g.QRCodeHash)
+				e := w.aud.only(t)
+				assert.Equal(t, audit.ResultAllowed, e.Result)
+				require.NotNil(t, e.ResourceID)
+				assert.Equal(t, g.ID, *e.ResourceID)
+			}
+		})
+	}
+}
+
+// Caso GS-08 · QR caído en CreateQRCode / CreateAccessGrant
+// Técnica: Adivinación de errores.
+// Entrada: issueErr
+// Debe hacer / esperado: ErrUnavailable; repo sin llamadas; DENIED "qr system unavailable"
+func TestGS08_QRCaidoNoEscribeNada(t *testing.T) {
+	down := &qrsystem.UnavailableError{Cause: qrsystem.CauseCircuitOpen, RetryAfter: 5 * time.Second}
+	testCases := []struct {
+		name      string
+		operation string
+	}{
+		{name: "GS-08 should return ErrUnavailable and write nothing when the QR system is down in CreateQRCode", operation: "CreateQRCode"},
+		{name: "GS-08 should return ErrUnavailable and write nothing when the QR system is down in CreateAccessGrant", operation: "CreateAccessGrant"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.qr.issueErr = down
+			w.svc.repo = noCallsRepo{t}
+
+			err := w.createOps()[tc.operation]()
+
+			assert.ErrorIs(t, err, qrsystem.ErrUnavailable)
+			e := w.aud.only(t)
+			assert.Equal(t, audit.ResultDenied, e.Result)
+			assert.Equal(t, "qr system unavailable", e.Reason)
+			assert.Equal(t, ActionCreateGrant, e.Action)
+		})
+	}
+}
+
+// Caso GS-09 · valores por defecto de CreateQRCode (a–f)
+// Técnica: Partición en clases de equivalencia.
+// Entrada: sin nombre, GetUnitName con error, nombre vacío/blanco/error, código de 4000 chars,
+// error de repo
+// Debe hacer / esperado: "Guest"; data URL PNG válido; "Unknown Unit"; "Self"; sin imagen pero
+// creado; error propagado
+func TestGS09_ValoresPorDefectoDeCreateQRCode(t *testing.T) {
+	until := time.Now().Add(time.Hour)
+	boom := errors.New("insert failed")
+	testCases := []struct {
+		name  string
+		setup func(w *world)
+		visit *string
+		check func(t *testing.T, w *world, resp *AccessGrantResponse, err error)
+	}{
+		{
+			name:  "GS-09a should default to Guest and return a valid PNG data URL when no visitor name is given",
+			setup: func(w *world) { w.qr.codes = []string{"ABC123"} },
+			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
+				require.NoError(t, err)
+				assert.Equal(t, "Guest", w.repo.createReqs[0].VisitorName)
+				assert.Equal(t, "Guest", resp.VisitorName)
+				assert.Equal(t, MethodQR, w.repo.createReqs[0].Method)
+				assert.Equal(t, VisitorTypeVisitor, w.repo.createReqs[0].VisitorType)
+				const prefix = "data:image/png;base64,"
+				require.True(t, strings.HasPrefix(resp.QRCodeURL, prefix), "QRCodeURL sin prefijo")
+				png, decodeErr := base64.StdEncoding.DecodeString(strings.TrimPrefix(resp.QRCodeURL, prefix))
+				require.NoError(t, decodeErr)
+				assert.True(t, bytes.HasPrefix(png, []byte("\x89PNG")), "la imagen debe ser un PNG valido")
+				assert.Equal(t, "A-101", resp.UnitName)
+				assert.Equal(t, "Ana", resp.CreatorName)
+				assert.Equal(t, audit.ResultAllowed, w.aud.only(t).Result)
+			},
+		},
+		{
+			name:  "GS-09b should keep the visitor name when it is provided",
+			visit: strp("Marta"),
+			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
+				require.NoError(t, err)
+				assert.Equal(t, "Marta", resp.VisitorName)
+			},
+		},
+		{
+			name:  "GS-09c should use Unknown Unit when the unit name lookup fails",
+			setup: func(w *world) { w.dir.unitErr = errors.New("x"); w.build() },
+			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
+				require.NoError(t, err)
+				assert.Equal(t, "Unknown Unit", resp.UnitName)
+			},
+		},
+		{
+			name:  "GS-09d should use Self when the creator display name is empty",
+			setup: func(w *world) { w.dir.displayName = ""; w.build() },
+			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
+				require.NoError(t, err)
+				assert.Equal(t, "Self", resp.CreatorName)
+			},
+		},
+		{
+			name:  "GS-09d should use Self when the creator display name is blank",
+			setup: func(w *world) { w.dir.displayName = "   "; w.build() },
+			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
+				require.NoError(t, err)
+				assert.Equal(t, "Self", resp.CreatorName)
+			},
+		},
+		{
+			name:  "GS-09d should use Self when the creator display name lookup fails",
+			setup: func(w *world) { w.dir.displayName, w.dir.displayErr = "Ana", errors.New("x"); w.build() },
+			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
+				require.NoError(t, err)
+				assert.Equal(t, "Self", resp.CreatorName)
+			},
+		},
+		{
+			name:  "GS-09e should create the grant without an image when the code is too long",
+			setup: func(w *world) { w.qr.codes = []string{strings.Repeat("A", 4000)} },
+			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
+				require.NoError(t, err)
+				assert.Empty(t, resp.QRCodeURL)
+				assert.NotEqual(t, uuid.Nil, resp.ID)
+			},
+		},
+		{
+			name:  "GS-09f should propagate the error when the repository fails",
+			setup: func(w *world) { w.repo.errOn["CreateAccessGrant"] = boom },
+			check: func(t *testing.T, w *world, resp *AccessGrantResponse, err error) {
+				assert.ErrorIs(t, err, boom)
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			if tc.setup != nil {
+				tc.setup(w)
+			}
+
+			resp, err := w.svc.CreateQRCode(w.ctx(), w.complexID, w.userID, CreateQRCodeRequest{UnitID: w.unitID, VisitorName: tc.visit, ValidUntil: until})
+
+			tc.check(t, w, resp, err)
+		})
+	}
+}
+
+// Caso GS-10 · CreatePreAuth feliz (+error de repo)
+// Técnica: Partición en clases de equivalencia.
+// Entrada: miembros [actor, vecino]
+// Debe hacer / esperado: Method PRE_AUTH, cédula/tipo/detalles al repo; ALLOWED; notify
+// grant_created solo al vecino
+func TestGS10_CreatePreAuthFeliz(t *testing.T) {
+	boom := errors.New("x")
+	testCases := []struct {
+		name string
+		run  func(t *testing.T)
+	}{
+		{
+			name: "GS-10a should persist a PRE_AUTH grant, audit ALLOWED and notify only the neighbour when it is created",
+			run: func(t *testing.T) {
+				w := newWorld()
+				neighbour := uuid.New()
+				w.dir.members = []uuid.UUID{w.userID, neighbour}
+				n := w.withNotifier()
+				from, until := time.Now(), time.Now().Add(3*time.Hour)
+				detail := "entrega"
+
+				g, err := w.svc.CreatePreAuth(w.ctx(), w.complexID, w.userID, CreatePreAuthRequest{UnitID: w.unitID, VisitorName: "Luis", VisitorIDNumber: "C-123", VisitorType: VisitorTypeDelivery, ValidFrom: from, ValidUntil: until, Details: &detail})
+
+				require.NoError(t, err)
+				r := w.repo.createReqs[0]
+				assert.Equal(t, MethodPreAuth, r.Method)
+				require.NotNil(t, r.VisitorIDNumber)
+				assert.Equal(t, "C-123", *r.VisitorIDNumber)
+				assert.Equal(t, VisitorTypeDelivery, r.VisitorType)
+				require.NotNil(t, r.Details)
+				assert.Equal(t, detail, *r.Details)
+				issued, _ := w.qr.counts()
+				assert.Zero(t, issued, "PRE_AUTH no usa el sistema QR")
+				assert.Nil(t, g.QRCodeHash)
+				e := w.aud.only(t)
+				assert.Equal(t, audit.ResultAllowed, e.Result)
+				assert.Equal(t, ActionCreateGrant, e.Action)
+				ev := waitEvent(t, *n)
+				assert.Equal(t, eventGrantCreated, ev.Data["event"])
+				assert.Equal(t, []uuid.UUID{neighbour}, ev.UserIDs, "la notificacion debe ir al vecino y no al actor")
+				assert.Equal(t, notifier.CategoryAccess, ev.Category)
+			},
+		},
+		{
+			name: "GS-10b should propagate the error when the repository fails",
+			run: func(t *testing.T) {
+				w := newWorld()
+				w.repo.errOn["CreateAccessGrant"] = boom
+
+				_, err := w.svc.CreatePreAuth(w.ctx(), w.complexID, w.userID, CreatePreAuthRequest{UnitID: w.unitID})
+
+				assert.ErrorIs(t, err, boom)
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run(t)
+		})
+	}
+}
+
+// Caso GS-11 · Get de otro conjunto
+// Técnica: Tabla de decisión.
+// Entrada: pase de otro complejo
+// Debe hacer / esperado: ErrUnitAccessDenied; membresía no consultada; razón "cross-tenant access
+// attempt"
+func TestGS11_GetAccessGrantDeOtroConjunto(t *testing.T) {
+	testCases := []struct {
+		name           string
+		expectedReason string
+	}{
+		{name: "should return ErrUnitAccessDenied without checking membership when the grant belongs to another complex", expectedReason: "cross-tenant access attempt"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			g := w.grant(func(g *AccessGrant) { g.ComplexID = uuid.New() })
+
+			got, err := w.svc.GetAccessGrant(w.ctx(), w.complexID, w.userID, g.ID)
+
+			assert.ErrorIs(t, err, ErrUnitAccessDenied)
+			assert.Nil(t, got)
+			assert.Zero(t, w.mem.callCount(), "no debe consultarse la membresia de un pase de otro conjunto")
+			e := w.aud.only(t)
+			assert.Equal(t, audit.ResultDenied, e.Result)
+			assert.Equal(t, ActionGetGrant, e.Action)
+			assert.Equal(t, tc.expectedReason, e.Reason)
+		})
+	}
+}
+
+// Caso GS-12 · Get no miembro / inexistente / feliz
+// Técnica: Tabla de decisión.
+// Entrada: —
+// Debe hacer / esperado: denegado + auditoría; ErrAccessGrantNotFound; devuelve el pase
+func TestGS12_GetAccessGrantSinSerMiembro(t *testing.T) {
+	testCases := []struct {
+		name           string
+		isMember       bool
+		existing       bool
+		expectedErr    error
+		expectedAudits int
+	}{
+		{name: "GS-12a should return ErrUnitAccessDenied and audit DENIED when the user is not a member", existing: true, expectedErr: ErrUnitAccessDenied, expectedAudits: 1},
+		{name: "GS-12b should return ErrAccessGrantNotFound when the grant does not exist", isMember: true, expectedErr: ErrAccessGrantNotFound},
+		{name: "GS-12c should return the grant when the user is a member", isMember: true, existing: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.mem.ok = tc.isMember
+			id := uuid.New()
+			if tc.existing {
+				id = w.grant(nil).ID
+			}
+
+			got, err := w.svc.GetAccessGrant(w.ctx(), w.complexID, w.userID, id)
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Len(t, w.aud.all(), tc.expectedAudits)
+			if tc.expectedErr != nil {
+				assert.Nil(t, got)
+			} else {
+				require.NotNil(t, got)
+				assert.Equal(t, id, got.ID)
+			}
+			if tc.expectedAudits == 1 {
+				e := w.aud.only(t)
+				assert.Equal(t, audit.ResultDenied, e.Result)
+				assert.Equal(t, ErrUnitAccessDenied.Error(), e.Reason)
+			}
+		})
+	}
+}
+
+// Caso GS-13 · Cancel otro conjunto / no miembro
+// Técnica: Tabla de decisión.
+// Entrada: —
+// Debe hacer / esperado: denegado; CancelAccessGrant del repo 0 llamadas; pase sigue ACTIVE
+func TestGS13_CancelDeneg(t *testing.T) {
+	testCases := []struct {
+		name  string
+		setup func(w *world) AccessGrant
+	}{
+		{
+			name:  "GS-13a should deny and keep the grant ACTIVE when it belongs to another complex",
+			setup: func(w *world) AccessGrant { return w.grant(func(g *AccessGrant) { g.ComplexID = uuid.New() }) },
+		},
+		{
+			name: "GS-13b should deny and keep the grant ACTIVE when the user is not a member",
+			setup: func(w *world) AccessGrant {
+				w.mem.ok = false
+				return w.grant(nil)
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			g := tc.setup(w)
+
+			err := w.svc.CancelAccessGrant(w.ctx(), w.complexID, w.userID, g.ID)
+
+			assert.ErrorIs(t, err, ErrUnitAccessDenied)
+			assert.Zero(t, w.repo.count("CancelAccessGrant"))
+			assert.Equal(t, StatusActive, w.repo.snapshot(g.ID).Status, "el pase no debe cancelarse")
+			e := w.aud.only(t)
+			assert.Equal(t, audit.ResultDenied, e.Result)
+			assert.Equal(t, ActionCancelGrant, e.Action)
+		})
+	}
+}
+
+// Caso GS-14 · Cancel feliz (+inexistente, +fallo de escritura)
+// Técnica: Transición de estados.
+// Entrada: pase ACTIVE
+// Debe hacer / esperado: ACTIVE→CANCELLED; ALLOWED; notify grant_cancelled al vecino; fallo ⇒ sin
+// ALLOWED
+func TestGS14_CancelFeliz(t *testing.T) {
+	boom := errors.New("update failed")
+	testCases := []struct {
+		name string
+		run  func(t *testing.T)
+	}{
+		{
+			name: "GS-14a should cancel the grant, audit ALLOWED and notify the neighbour when the user is a member",
+			run: func(t *testing.T) {
+				w := newWorld()
+				neighbour := uuid.New()
+				w.dir.members = []uuid.UUID{w.userID, neighbour}
+				n := w.withNotifier()
+				g := w.grant(nil)
+
+				err := w.svc.CancelAccessGrant(w.ctx(), w.complexID, w.userID, g.ID)
+
+				require.NoError(t, err)
+				assert.Equal(t, StatusCancelled, w.repo.snapshot(g.ID).Status)
+				e := w.aud.only(t)
+				assert.Equal(t, audit.ResultAllowed, e.Result)
+				assert.Equal(t, ActionCancelGrant, e.Action)
+				require.NotNil(t, e.ResourceID)
+				assert.Equal(t, g.ID, *e.ResourceID)
+				ev := waitEvent(t, *n)
+				assert.Equal(t, eventGrantCancelled, ev.Data["event"])
+				assert.Equal(t, []uuid.UUID{neighbour}, ev.UserIDs)
+			},
+		},
+		{
+			name: "GS-14b should return ErrAccessGrantNotFound when the grant does not exist",
+			run: func(t *testing.T) {
+				w := newWorld()
+
+				err := w.svc.CancelAccessGrant(w.ctx(), w.complexID, w.userID, uuid.New())
+
+				assert.ErrorIs(t, err, ErrAccessGrantNotFound)
+			},
+		},
+		{
+			name: "GS-14c should not audit ALLOWED when the write fails",
+			run: func(t *testing.T) {
+				w := newWorld()
+				w.repo.errOn["CancelAccessGrant"] = boom
+				g := w.grant(nil)
+
+				err := w.svc.CancelAccessGrant(w.ctx(), w.complexID, w.userID, g.ID)
+
+				assert.ErrorIs(t, err, boom)
+				assert.Empty(t, w.aud.all())
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run(t)
+		})
+	}
+}
+
+// Caso GS-16 · lote
+// Técnica: Valores límite.
+// Entrada: falla 1.er código; n=1; n=100; falla de tx
+// Debe hacer / esperado: 0 escrituras (mock estricto); 1 y 100 pases en 1 transacción con 1/100
+// códigos emitidos; error "failed to create QR batch"
+func TestGS16_LoteLimites(t *testing.T) {
+	boom := errors.New("tx failed")
+	testCases := []struct {
+		name           string
+		quantity       int
+		issueErr       error
+		txErr          error
+		expectedErr    error
+		expectedMsg    string
+		expectedReason string
+	}{
+		{name: "GS-16a should write nothing and audit DENIED when the first code fails", quantity: 5, issueErr: &qrsystem.UnavailableError{Cause: qrsystem.CauseError}, expectedErr: qrsystem.ErrUnavailable, expectedReason: "qr system unavailable"},
+		{name: "GS-16b should create 1 grant in one transaction when the quantity is 1", quantity: 1, expectedReason: "batch of 1"},
+		{name: "GS-16b should create 100 grants in one transaction when the quantity is 100", quantity: 100, expectedReason: "batch of 100"},
+		{name: "GS-16c should wrap the error and not audit ALLOWED when the transaction fails", quantity: 3, txErr: boom, expectedErr: boom, expectedMsg: "failed to create QR batch"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.qr.issueErr = tc.issueErr
+			if tc.issueErr != nil {
+				w.svc.repo = noCallsRepo{t}
+			}
+			if tc.txErr != nil {
+				w.repo.errOn["CreateAccessGrantsTx"] = tc.txErr
+			}
+
+			grants, err := w.svc.CreateQRBatch(w.ctx(), w.complexID, w.userID, CreateQRBatchRequest{UnitID: w.unitID, Quantity: tc.quantity, ValidFrom: time.Now(), ValidUntil: time.Now().Add(2 * time.Hour)})
+
+			if tc.expectedErr != nil {
+				assert.ErrorIs(t, err, tc.expectedErr)
+				if tc.expectedMsg != "" {
+					assert.ErrorContains(t, err, tc.expectedMsg)
+					assert.Empty(t, w.aud.all())
+					return
+				}
+				e := w.aud.only(t)
+				assert.Equal(t, audit.ResultDenied, e.Result)
+				assert.Equal(t, tc.expectedReason, e.Reason)
+				return
+			}
+			require.NoError(t, err)
+			assert.Len(t, grants, tc.quantity)
+			assert.Equal(t, 1, w.repo.count("CreateAccessGrantsTx"), "todo debe ir en UNA transaccion")
+			assert.Zero(t, w.repo.count("CreateAccessGrant"))
+			assert.Len(t, w.repo.txReqs[0], tc.quantity)
+			issued, _ := w.qr.counts()
+			assert.Equal(t, tc.quantity, issued)
+			e := w.aud.only(t)
+			assert.Equal(t, audit.ResultAllowed, e.Result)
+			assert.Equal(t, tc.expectedReason, e.Reason)
+		})
+	}
+}
+
+// Caso GS-17 · QRSystemStatus
+// Técnica: Partición en clases de equivalencia.
+// Entrada: qr nil / stub
+// Debe hacer / esperado: {true,"CLOSED"} / lo del stub
+func TestGS17_QRSystemStatus(t *testing.T) {
+	down := qrsystem.Public{Available: false, State: "OPEN", RetryAfterSeconds: 7}
+	testCases := []struct {
+		name     string
+		wired    bool
+		avail    qrsystem.Public
+		expected qrsystem.Public
+	}{
+		{name: "should report available and CLOSED when there is no QR system", expected: qrsystem.Public{Available: true, State: "CLOSED"}},
+		{name: "should report what the QR system says when it is wired", wired: true, avail: down, expected: down},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			w.qr.avail = tc.avail
+			if !tc.wired {
+				w.svc.qr = nil
+			}
+
+			got := w.svc.QRSystemStatus()
+
+			assert.Equal(t, tc.expected, got)
+		})
+	}
+}
+
+// Caso GS-18 · ramas auxiliares de notify (extra)
+// Técnica: Partición en clases de equivalencia, Adivinación de errores.
+// Entrada: nombres vacíos; error de miembros; evento desconocido; sin notifier / sin pase
+// Debe hacer / esperado: textos por defecto; no se notifica
+func TestGS18_NotifyRamasAuxiliares(t *testing.T) {
+	grant := func(w *world, name string) *AccessGrant {
+		return &AccessGrant{ID: uuid.New(), ComplexID: w.complexID, UnitID: w.unitID, VisitorName: name, Method: MethodQR}
+	}
+	expectNothing := func(t *testing.T, n *chanNotifier, wait time.Duration) {
+		t.Helper()
+		select {
+		case ev := <-n.events:
+			assert.Fail(t, "no se esperaba notificacion", "%+v", ev)
+		case <-time.After(wait):
+		}
+	}
+	testCases := []struct {
+		name string
+		run  func(t *testing.T)
+	}{
+		{
+			name: "GS-18a should use the default texts when the visitor and unit names are blank",
+			run: func(t *testing.T) {
+				w := newWorld()
+				w.dir.members, w.dir.unitName = []uuid.UUID{uuid.New()}, "  "
+				n := w.withNotifier()
+
+				w.svc.notify(w.ctx(), eventGrantCreated, grant(w, "  "), nil)
+
+				ev := waitEvent(t, *n)
+				assert.Contains(t, ev.Body, "Un visitante")
+				assert.Contains(t, ev.Body, "tu unidad")
+			},
+		},
+		{
+			name: "GS-18b should include the visitor and unit names in the body when the grant is cancelled",
+			run: func(t *testing.T) {
+				w := newWorld()
+				w.dir.members = []uuid.UUID{uuid.New()}
+				n := w.withNotifier()
+
+				w.svc.notify(w.ctx(), eventGrantCancelled, grant(w, "Juan"), nil)
+
+				ev := waitEvent(t, *n)
+				assert.Equal(t, "Acceso cancelado", ev.Title)
+				assert.Contains(t, ev.Body, "Juan")
+				assert.Contains(t, ev.Body, "A-101")
+			},
+		},
+		{
+			name: "GS-18c should not notify when resolving the members fails",
+			run: func(t *testing.T) {
+				w := newWorld()
+				w.dir.membersErr = errors.New("directory down")
+				n := w.withNotifier()
+
+				w.svc.notify(w.ctx(), eventGrantCreated, grant(w, "Juan"), nil)
+
+				expectNothing(t, n, 200*time.Millisecond)
+			},
+		},
+		{
+			name: "GS-18d should not notify when the event is unknown",
+			run: func(t *testing.T) {
+				w := newWorld()
+				w.dir.members = []uuid.UUID{uuid.New()}
+				n := w.withNotifier()
+
+				w.svc.notify(w.ctx(), "otro_evento", grant(w, "Juan"), nil)
+
+				expectNothing(t, n, 200*time.Millisecond)
+			},
+		},
+		{
+			name: "GS-18e should do nothing when there is no notifier or no grant",
+			run: func(t *testing.T) {
+				w := newWorld()
+				w.svc.notify(w.ctx(), eventGrantCreated, grant(w, "Juan"), nil) // notifier nil
+				n := w.withNotifier()
+
+				w.svc.notify(w.ctx(), eventGrantCreated, nil, nil)
+
+				expectNothing(t, n, 100*time.Millisecond)
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run(t)
+		})
+	}
+}
+
+// Caso GS-19 · delegaciones y QR no cableado (extra)
+// Técnica: Partición en clases de equivalencia.
+// Entrada: GetUnitAccessGrants, GrantSummary, qr=nil
+// Debe hacer / esperado: argumentos reenviados; qrCode vacío
+func TestGS19_DelegacionesYQRNoCableado(t *testing.T) {
+	testCases := []struct {
+		name string
+		run  func(t *testing.T)
+	}{
+		{
+			name: "GS-19a should filter by unit and status when GetUnitAccessGrants is called",
+			run: func(t *testing.T) {
+				w := newWorld()
+				w.svc.repo = unitGrantsRepo{Repository: w.repo, want: w.unitID, t: t}
+				status := StatusActive
+
+				_, err := w.svc.GetUnitAccessGrants(w.ctx(), w.unitID, &status)
+
+				assert.NoError(t, err)
+			},
+		},
+		{
+			name: "GS-19b should return what the repository reports when GrantSummary is called",
+			run: func(t *testing.T) {
+				w := newWorld()
+				w.svc.repo = summaryRepo{Repository: w.repo, sum: &GrantSummary{Total: 9, Active: 4}}
+
+				got, err := w.svc.GrantSummary(w.ctx(), w.complexID)
+
+				require.NoError(t, err)
+				assert.Equal(t, 9, got.Total)
+				assert.Equal(t, 4, got.Active)
+			},
+		},
+		{
+			name: "GS-19c should send an empty qrCode to the repository when there is no QR system",
+			run: func(t *testing.T) {
+				w := newWorld()
+				w.svc.qr = nil
+
+				_, err := w.svc.CreateAccessGrant(w.ctx(), w.complexID, w.userID, CreateAccessGrantRequest{UnitID: w.unitID, Method: MethodQR, VisitorType: VisitorTypeGuest, VisitorName: "Luis", ValidUntil: w.validUntil()})
+
+				require.NoError(t, err)
+				assert.Empty(t, w.repo.createReqs[0].qrCode, "el repo deriva el codigo")
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run(t)
+		})
+	}
+}
+
+// ── dobles y utilidades ─────────────────────────────────────────────────────
 
 func (w *world) validUntil() time.Time { return time.Now().Add(2 * time.Hour) }
 
@@ -50,626 +918,21 @@ func (w *world) createOps() map[string]func() error {
 // (el mock estricto ya falla si se toca), QR no emitido y auditoría DENIED.
 func assertDeniedGuard(t *testing.T, w *world, err error) {
 	t.Helper()
-	if issued, _ := w.qr.counts(); issued != 0 {
-		t.Fatalf("no debe emitirse ningun QR antes de pasar las guardas (emitidos=%d)", issued)
-	}
+	issued, _ := w.qr.counts()
+	assert.Zero(t, issued, "no debe emitirse ningun QR antes de pasar las guardas")
 	e := w.aud.only(t)
-	if e.Result != audit.ResultDenied || e.Action != ActionCreateGrant || e.Reason != err.Error() {
-		t.Fatalf("auditoria inesperada: %+v (err=%v)", e, err)
-	}
-	if e.ActorID == nil || *e.ActorID != w.userID || e.ComplexID == nil || *e.ComplexID != w.complexID || e.ResourceID == nil || *e.ResourceID != w.unitID {
-		t.Fatalf("la auditoria debe identificar actor, complejo y unidad: %+v", e)
-	}
-}
-
-// Caso GS-01 · unidad inexistente
-// Técnica: Tabla de decisión.
-// Entrada: missing, en las 4 operaciones de creación
-// Debe hacer / esperado: ErrUnitNotFound; repo sin llamadas; sin consulta de membresía; QR no
-// emitido; auditoría DENIED (actor, complejo, unidad)
-func TestGS01_UnidadInexistente(t *testing.T) {
-	for name := range newWorld().createOps() {
-		t.Run("GS-01 "+name, func(t *testing.T) {
-			w := newWorld()
-			w.dir.missing = true
-			w.build()
-			w.svc.repo = noCallsRepo{t}
-			err := w.createOps()[name]()
-			if !errors.Is(err, ErrUnitNotFound) {
-				t.Fatalf("want ErrUnitNotFound, got %v", err)
-			}
-			if w.mem.callCount() != 0 {
-				t.Fatal("no debe consultarse la membresia de una unidad inexistente")
-			}
-			assertDeniedGuard(t, w, err)
-		})
-	}
-}
-
-// Caso GS-02 · unidad de otro conjunto
-// Técnica: Tabla de decisión.
-// Entrada: complexID distinto
-// Debe hacer / esperado: ErrUnitComplexMismatch, igual
-func TestGS02_UnidadDeOtroConjunto(t *testing.T) {
-	for name := range newWorld().createOps() {
-		t.Run("GS-02 "+name, func(t *testing.T) {
-			w := newWorld()
-			w.dir.complexID = uuid.New()
-			w.build()
-			w.svc.repo = noCallsRepo{t}
-			err := w.createOps()[name]()
-			if !errors.Is(err, ErrUnitComplexMismatch) {
-				t.Fatalf("want ErrUnitComplexMismatch, got %v", err)
-			}
-			if w.mem.callCount() != 0 {
-				t.Fatal("no debe consultarse la membresia si la unidad es de otro conjunto")
-			}
-			assertDeniedGuard(t, w, err)
-		})
-	}
-}
-
-// Caso GS-03 · no miembro
-// Técnica: Tabla de decisión.
-// Entrada: membership ok=false
-// Debe hacer / esperado: ErrUnitAccessDenied; checker llamado 1 vez con (user, unit)
-func TestGS03_UsuarioNoEsMiembro(t *testing.T) {
-	for name := range newWorld().createOps() {
-		t.Run("GS-03 "+name, func(t *testing.T) {
-			w := newWorld()
-			w.mem.ok = false
-			w.svc.repo = noCallsRepo{t}
-			err := w.createOps()[name]()
-			if !errors.Is(err, ErrUnitAccessDenied) {
-				t.Fatalf("want ErrUnitAccessDenied, got %v", err)
-			}
-			if c := w.mem.calls; len(c) != 1 || c[0].user != w.userID || c[0].unit != w.unitID {
-				t.Fatalf("la membresia debe consultarse una vez con (usuario, unidad): %+v", c)
-			}
-			assertDeniedGuard(t, w, err)
-		})
-	}
-}
-
-// Caso GS-04 · falla el checker
-// Técnica: Adivinación de errores.
-// Entrada: err
-// Debe hacer / esperado: se propaga el error original (no ErrUnitAccessDenied)
-func TestGS04_FallaElCheckerDeMembresia(t *testing.T) {
-	boom := errors.New("membership db down")
-	w := newWorld()
-	w.mem.err = boom
-	w.svc.repo = noCallsRepo{t}
-	err := w.createOps()["CreateAccessGrant"]()
-	if !errors.Is(err, boom) || errors.Is(err, ErrUnitAccessDenied) {
-		t.Fatalf("debe propagarse el error original, no convertirse en denegacion: %v", err)
-	}
-	assertDeniedGuard(t, w, err)
-}
-
-// Caso GS-05 · checker nil
-// Técnica: Adivinación de errores.
-// Entrada: unitChecker=nil
-// Debe hacer / esperado: ErrUnitAccessDenied
-func TestGS05_CheckerNilDeniegaPorDefecto(t *testing.T) {
-	w := newWorld()
-	w.svc.unitChecker = nil
-	w.svc.repo = noCallsRepo{t}
-	err := w.createOps()["CreatePreAuth"]()
-	if !errors.Is(err, ErrUnitAccessDenied) {
-		t.Fatalf("want ErrUnitAccessDenied, got %v", err)
-	}
-	assertDeniedGuard(t, w, err)
-}
-
-// Caso GS-06 · falla el directorio
-// Técnica: Adivinación de errores.
-// Entrada: lookupErr
-// Debe hacer / esperado: error envuelto "failed to load unit"; no es ErrUnitNotFound
-func TestGS06_FallaElDirectorio(t *testing.T) {
-	boom := errors.New("directory down")
-	w := newWorld()
-	w.dir.lookupErr = boom
-	w.build()
-	w.svc.repo = noCallsRepo{t}
-	err := w.createOps()["CreateQRCode"]()
-	if !errors.Is(err, boom) || !strings.Contains(err.Error(), "failed to load unit") {
-		t.Fatalf("error envuelto 'failed to load unit' esperado, hubo %v", err)
-	}
-	if errors.Is(err, ErrUnitNotFound) {
-		t.Fatal("un fallo del directorio no es 'unidad inexistente'")
-	}
-	assertDeniedGuard(t, w, err)
-}
-
-// Caso GS-07 · QR vs PRE_AUTH en CreateAccessGrant (a,b) + error de repo (c)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: método QR/PRE_AUTH
-// Debe hacer / esperado: QR: qrCode del stub llega al repo; PRE_AUTH: Issue 0 y qrCode ""; c:
-// error propagado sin auditoría
-func TestGS07_QRVersusPreAuthEnCreateAccessGrant(t *testing.T) {
-	until := time.Now().Add(time.Hour)
-	t.Run("GS-07a QR usa el codigo del sistema QR", func(t *testing.T) {
-		w := newWorld()
-		w.qr.codes = []string{"CODE-1"}
-		g, err := w.svc.CreateAccessGrant(w.ctx(), w.complexID, w.userID, CreateAccessGrantRequest{UnitID: w.unitID, Method: MethodQR, VisitorType: VisitorTypeGuest, VisitorName: "Luis", ValidUntil: until})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(w.repo.createReqs) != 1 || w.repo.createReqs[0].qrCode != "CODE-1" {
-			t.Fatalf("el repo debe recibir el codigo emitido: %+v", w.repo.createReqs)
-		}
-		if g.QRCodeHash == nil || *g.QRCodeHash != "CODE-1" {
-			t.Fatalf("el pase creado debe llevar el codigo: %+v", g.QRCodeHash)
-		}
-		if e := w.aud.only(t); e.Result != audit.ResultAllowed || e.ResourceID == nil || *e.ResourceID != g.ID {
-			t.Fatalf("auditoria inesperada: %+v", e)
-		}
-	})
-	t.Run("GS-07b PRE_AUTH no emite QR", func(t *testing.T) {
-		w := newWorld()
-		_, err := w.svc.CreateAccessGrant(w.ctx(), w.complexID, w.userID, CreateAccessGrantRequest{UnitID: w.unitID, Method: MethodPreAuth, VisitorType: VisitorTypeGuest, VisitorName: "Luis", VisitorIDNumber: strp("77"), ValidUntil: until})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if issued, _ := w.qr.counts(); issued != 0 {
-			t.Fatalf("PRE_AUTH no debe llamar a Issue (emitidos=%d)", issued)
-		}
-		if w.repo.createReqs[0].qrCode != "" {
-			t.Fatalf("qrCode debe ir vacio: %q", w.repo.createReqs[0].qrCode)
-		}
-	})
-	t.Run("GS-07c error del repo se propaga sin auditar ALLOWED", func(t *testing.T) {
-		w := newWorld()
-		boom := errors.New("insert failed")
-		w.repo.errOn["CreateAccessGrant"] = boom
-		_, err := w.svc.CreateAccessGrant(w.ctx(), w.complexID, w.userID, CreateAccessGrantRequest{UnitID: w.unitID, Method: MethodPreAuth, VisitorType: VisitorTypeGuest, VisitorName: "Luis", VisitorIDNumber: strp("77"), ValidUntil: until})
-		if !errors.Is(err, boom) || len(w.aud.all()) != 0 {
-			t.Fatalf("err=%v auditoria=%+v", err, w.aud.all())
-		}
-	})
-}
-
-// Caso GS-08 · QR caído en CreateQRCode / CreateAccessGrant
-// Técnica: Adivinación de errores.
-// Entrada: issueErr
-// Debe hacer / esperado: ErrUnavailable; repo sin llamadas; DENIED "qr system unavailable"
-func TestGS08_QRCaidoNoEscribeNada(t *testing.T) {
-	down := &qrsystem.UnavailableError{Cause: qrsystem.CauseCircuitOpen, RetryAfter: 5 * time.Second}
-	for _, name := range []string{"CreateQRCode", "CreateAccessGrant"} {
-		t.Run("GS-08 "+name, func(t *testing.T) {
-			w := newWorld()
-			w.qr.issueErr = down
-			w.svc.repo = noCallsRepo{t}
-			err := w.createOps()[name]()
-			if !errors.Is(err, qrsystem.ErrUnavailable) {
-				t.Fatalf("want ErrUnavailable, got %v", err)
-			}
-			e := w.aud.only(t)
-			if e.Result != audit.ResultDenied || e.Reason != "qr system unavailable" || e.Action != ActionCreateGrant {
-				t.Fatalf("auditoria inesperada: %+v", e)
-			}
-		})
-	}
-}
-
-// Caso GS-09 · valores por defecto de CreateQRCode (a–f)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: sin nombre, GetUnitName con error, nombre vacío/blanco/error, código de 4000 chars,
-// error de repo
-// Debe hacer / esperado: "Guest"; data URL PNG válido; "Unknown Unit"; "Self"; sin imagen pero
-// creado; error propagado
-func TestGS09_ValoresPorDefectoDeCreateQRCode(t *testing.T) {
-	until := time.Now().Add(time.Hour)
-	run := func(w *world, name *string) *AccessGrantResponse {
-		t.Helper()
-		resp, err := w.svc.CreateQRCode(w.ctx(), w.complexID, w.userID, CreateQRCodeRequest{UnitID: w.unitID, VisitorName: name, ValidUntil: until})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resp
-	}
-	t.Run("GS-09a sin nombre -> Guest, imagen PNG en data URL", func(t *testing.T) {
-		w := newWorld()
-		w.qr.codes = []string{"ABC123"}
-		resp := run(w, nil)
-		if w.repo.createReqs[0].VisitorName != "Guest" || resp.VisitorName != "Guest" {
-			t.Fatalf("nombre por defecto: %q", resp.VisitorName)
-		}
-		if w.repo.createReqs[0].Method != MethodQR || w.repo.createReqs[0].VisitorType != VisitorTypeVisitor {
-			t.Fatalf("metodo/tipo: %+v", w.repo.createReqs[0])
-		}
-		const prefix = "data:image/png;base64,"
-		if !strings.HasPrefix(resp.QRCodeURL, prefix) {
-			t.Fatalf("QRCodeURL sin prefijo: %.30q", resp.QRCodeURL)
-		}
-		png, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(resp.QRCodeURL, prefix))
-		if err != nil || !bytes.HasPrefix(png, []byte("\x89PNG")) {
-			t.Fatalf("la imagen debe ser un PNG valido (err=%v)", err)
-		}
-		if resp.UnitName != "A-101" || resp.CreatorName != "Ana" {
-			t.Fatalf("unit/creator: %q / %q", resp.UnitName, resp.CreatorName)
-		}
-		if e := w.aud.only(t); e.Result != audit.ResultAllowed {
-			t.Fatalf("auditoria inesperada: %+v", e)
-		}
-	})
-	t.Run("GS-09b nombre provisto se respeta", func(t *testing.T) {
-		w := newWorld()
-		resp := run(w, strp("Marta"))
-		if resp.VisitorName != "Marta" {
-			t.Fatalf("nombre: %q", resp.VisitorName)
-		}
-	})
-	t.Run("GS-09c falla el nombre de unidad -> Unknown Unit", func(t *testing.T) {
-		w := newWorld()
-		w.dir.unitErr = errors.New("x")
-		w.build()
-		if resp := run(w, nil); resp.UnitName != "Unknown Unit" {
-			t.Fatalf("UnitName: %q", resp.UnitName)
-		}
-	})
-	t.Run("GS-09d creador sin nombre -> Self", func(t *testing.T) {
-		for name, dn := range map[string]stubDirectory{
-			"vacio":     {displayName: ""},
-			"en blanco": {displayName: "   "},
-			"con error": {displayName: "Ana", displayErr: errors.New("x")},
-		} {
-			w := newWorld()
-			w.dir.displayName, w.dir.displayErr = dn.displayName, dn.displayErr
-			w.build()
-			if resp := run(w, nil); resp.CreatorName != "Self" {
-				t.Fatalf("%s: CreatorName=%q", name, resp.CreatorName)
-			}
-		}
-	})
-	t.Run("GS-09e codigo demasiado largo: sin imagen pero el pase se crea", func(t *testing.T) {
-		w := newWorld()
-		w.qr.codes = []string{strings.Repeat("A", 4000)}
-		resp := run(w, nil)
-		if resp.QRCodeURL != "" || resp.ID == uuid.Nil {
-			t.Fatalf("QRCodeURL=%.20q id=%v", resp.QRCodeURL, resp.ID)
-		}
-	})
-	t.Run("GS-09f error del repo se propaga", func(t *testing.T) {
-		w := newWorld()
-		boom := errors.New("insert failed")
-		w.repo.errOn["CreateAccessGrant"] = boom
-		_, err := w.svc.CreateQRCode(w.ctx(), w.complexID, w.userID, CreateQRCodeRequest{UnitID: w.unitID, ValidUntil: until})
-		if !errors.Is(err, boom) {
-			t.Fatalf("err=%v", err)
-		}
-	})
-}
-
-// Caso GS-10 · CreatePreAuth feliz (+error de repo)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: miembros [actor, vecino]
-// Debe hacer / esperado: Method PRE_AUTH, cédula/tipo/detalles al repo; ALLOWED; notify
-// grant_created solo al vecino
-func TestGS10_CreatePreAuthFeliz(t *testing.T) {
-	w := newWorld()
-	neighbour := uuid.New()
-	w.dir.members = []uuid.UUID{w.userID, neighbour}
-	n := w.withNotifier()
-	from, until := time.Now(), time.Now().Add(3*time.Hour)
-	detail := "entrega"
-	g, err := w.svc.CreatePreAuth(w.ctx(), w.complexID, w.userID, CreatePreAuthRequest{UnitID: w.unitID, VisitorName: "Luis", VisitorIDNumber: "C-123", VisitorType: VisitorTypeDelivery, ValidFrom: from, ValidUntil: until, Details: &detail})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := w.repo.createReqs[0]
-	if r.Method != MethodPreAuth || r.VisitorIDNumber == nil || *r.VisitorIDNumber != "C-123" || r.VisitorType != VisitorTypeDelivery || r.Details == nil || *r.Details != detail {
-		t.Fatalf("peticion al repo inesperada: %+v", r)
-	}
-	if issued, _ := w.qr.counts(); issued != 0 || g.QRCodeHash != nil {
-		t.Fatal("PRE_AUTH no usa el sistema QR")
-	}
-	if e := w.aud.only(t); e.Result != audit.ResultAllowed || e.Action != ActionCreateGrant {
-		t.Fatalf("auditoria inesperada: %+v", e)
-	}
-	ev := waitEvent(t, *n)
-	if ev.Data["event"] != eventGrantCreated || len(ev.UserIDs) != 1 || ev.UserIDs[0] != neighbour || ev.Category != notifier.CategoryAccess {
-		t.Fatalf("la notificacion debe ir al vecino y no al actor: %+v", ev)
-	}
-	t.Run("GS-10b error del repo", func(t *testing.T) {
-		w := newWorld()
-		boom := errors.New("x")
-		w.repo.errOn["CreateAccessGrant"] = boom
-		if _, err := w.svc.CreatePreAuth(w.ctx(), w.complexID, w.userID, CreatePreAuthRequest{UnitID: w.unitID}); !errors.Is(err, boom) {
-			t.Fatalf("err=%v", err)
-		}
-	})
-}
-
-// Caso GS-11 · Get de otro conjunto
-// Técnica: Tabla de decisión.
-// Entrada: pase de otro complejo
-// Debe hacer / esperado: ErrUnitAccessDenied; membresía no consultada; razón "cross-tenant access
-// attempt"
-func TestGS11_GetAccessGrantDeOtroConjunto(t *testing.T) {
-	w := newWorld()
-	g := w.grant(func(g *AccessGrant) { g.ComplexID = uuid.New() })
-	got, err := w.svc.GetAccessGrant(w.ctx(), w.complexID, w.userID, g.ID)
-	if !errors.Is(err, ErrUnitAccessDenied) || got != nil {
-		t.Fatalf("want ErrUnitAccessDenied y nil, got %v / %+v", err, got)
-	}
-	if w.mem.callCount() != 0 {
-		t.Fatal("no debe consultarse la membresia de un pase de otro conjunto")
-	}
-	e := w.aud.only(t)
-	if e.Result != audit.ResultDenied || e.Action != ActionGetGrant || e.Reason != "cross-tenant access attempt" {
-		t.Fatalf("auditoria inesperada: %+v", e)
-	}
-}
-
-// Caso GS-12 · Get no miembro / inexistente / feliz
-// Técnica: Tabla de decisión.
-// Entrada: —
-// Debe hacer / esperado: denegado + auditoría; ErrAccessGrantNotFound; devuelve el pase
-func TestGS12_GetAccessGrantSinSerMiembro(t *testing.T) {
-	t.Run("GS-12a no miembro", func(t *testing.T) {
-		w := newWorld()
-		w.mem.ok = false
-		g := w.grant(nil)
-		got, err := w.svc.GetAccessGrant(w.ctx(), w.complexID, w.userID, g.ID)
-		if !errors.Is(err, ErrUnitAccessDenied) || got != nil {
-			t.Fatalf("got %v / %+v", err, got)
-		}
-		if e := w.aud.only(t); e.Result != audit.ResultDenied || e.Reason != ErrUnitAccessDenied.Error() {
-			t.Fatalf("auditoria inesperada: %+v", e)
-		}
-	})
-	t.Run("GS-12b pase inexistente", func(t *testing.T) {
-		w := newWorld()
-		if _, err := w.svc.GetAccessGrant(w.ctx(), w.complexID, w.userID, uuid.New()); !errors.Is(err, ErrAccessGrantNotFound) {
-			t.Fatalf("err=%v", err)
-		}
-	})
-	t.Run("GS-12c miembro recibe el pase", func(t *testing.T) {
-		w := newWorld()
-		g := w.grant(nil)
-		got, err := w.svc.GetAccessGrant(w.ctx(), w.complexID, w.userID, g.ID)
-		if err != nil || got.ID != g.ID {
-			t.Fatalf("got %v / %+v", err, got)
-		}
-	})
-}
-
-// Caso GS-13 · Cancel otro conjunto / no miembro
-// Técnica: Tabla de decisión.
-// Entrada: —
-// Debe hacer / esperado: denegado; CancelAccessGrant del repo 0 llamadas; pase sigue ACTIVE
-func TestGS13_CancelDeneg(t *testing.T) {
-	for name, setup := range map[string]func(w *world) AccessGrant{
-		"GS-13a otro conjunto": func(w *world) AccessGrant { return w.grant(func(g *AccessGrant) { g.ComplexID = uuid.New() }) },
-		"GS-13b no miembro": func(w *world) AccessGrant {
-			w.mem.ok = false
-			return w.grant(nil)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			w := newWorld()
-			g := setup(w)
-			err := w.svc.CancelAccessGrant(w.ctx(), w.complexID, w.userID, g.ID)
-			if !errors.Is(err, ErrUnitAccessDenied) {
-				t.Fatalf("want ErrUnitAccessDenied, got %v", err)
-			}
-			if w.repo.count("CancelAccessGrant") != 0 || w.repo.snapshot(g.ID).Status != StatusActive {
-				t.Fatal("el pase no debe cancelarse")
-			}
-			if e := w.aud.only(t); e.Result != audit.ResultDenied || e.Action != ActionCancelGrant {
-				t.Fatalf("auditoria inesperada: %+v", e)
-			}
-		})
-	}
-}
-
-// Caso GS-14 · Cancel feliz (+inexistente, +fallo de escritura)
-// Técnica: Transición de estados.
-// Entrada: pase ACTIVE
-// Debe hacer / esperado: ACTIVE→CANCELLED; ALLOWED; notify grant_cancelled al vecino; fallo ⇒ sin
-// ALLOWED
-func TestGS14_CancelFeliz(t *testing.T) {
-	w := newWorld()
-	neighbour := uuid.New()
-	w.dir.members = []uuid.UUID{w.userID, neighbour}
-	n := w.withNotifier()
-	g := w.grant(nil)
-	if err := w.svc.CancelAccessGrant(w.ctx(), w.complexID, w.userID, g.ID); err != nil {
-		t.Fatal(err)
-	}
-	if w.repo.snapshot(g.ID).Status != StatusCancelled {
-		t.Fatal("el pase debe quedar CANCELLED")
-	}
-	if e := w.aud.only(t); e.Result != audit.ResultAllowed || e.Action != ActionCancelGrant || e.ResourceID == nil || *e.ResourceID != g.ID {
-		t.Fatalf("auditoria inesperada: %+v", e)
-	}
-	ev := waitEvent(t, *n)
-	if ev.Data["event"] != eventGrantCancelled || len(ev.UserIDs) != 1 || ev.UserIDs[0] != neighbour {
-		t.Fatalf("notificacion inesperada: %+v", ev)
-	}
-	t.Run("GS-14b pase inexistente", func(t *testing.T) {
-		w := newWorld()
-		if err := w.svc.CancelAccessGrant(w.ctx(), w.complexID, w.userID, uuid.New()); !errors.Is(err, ErrAccessGrantNotFound) {
-			t.Fatalf("err=%v", err)
-		}
-	})
-	t.Run("GS-14c falla la escritura: sin auditoria ALLOWED", func(t *testing.T) {
-		w := newWorld()
-		boom := errors.New("update failed")
-		w.repo.errOn["CancelAccessGrant"] = boom
-		g := w.grant(nil)
-		if err := w.svc.CancelAccessGrant(w.ctx(), w.complexID, w.userID, g.ID); !errors.Is(err, boom) || len(w.aud.all()) != 0 {
-			t.Fatalf("err=%v aud=%+v", err, w.aud.all())
-		}
-	})
-}
-
-// Caso GS-16 · lote
-// Técnica: Valores límite.
-// Entrada: falla 1.er código; n=1; n=100; falla de tx
-// Debe hacer / esperado: 0 escrituras (mock estricto); 1 y 100 pases en 1 transacción con 1/100
-// códigos emitidos; error "failed to create QR batch"
-func TestGS16_LoteLimites(t *testing.T) {
-	until := time.Now().Add(2 * time.Hour)
-	batch := func(w *world, n int) ([]*AccessGrant, error) {
-		return w.svc.CreateQRBatch(w.ctx(), w.complexID, w.userID, CreateQRBatchRequest{UnitID: w.unitID, Quantity: n, ValidFrom: time.Now(), ValidUntil: until})
-	}
-	t.Run("GS-16a falla el primer codigo: 0 escrituras", func(t *testing.T) {
-		w := newWorld()
-		w.qr.issueErr = &qrsystem.UnavailableError{Cause: qrsystem.CauseError}
-		w.svc.repo = noCallsRepo{t}
-		if _, err := batch(w, 5); !errors.Is(err, qrsystem.ErrUnavailable) {
-			t.Fatalf("err=%v", err)
-		}
-		if e := w.aud.only(t); e.Result != audit.ResultDenied || e.Reason != "qr system unavailable" {
-			t.Fatalf("auditoria inesperada: %+v", e)
-		}
-	})
-	for _, n := range []int{1, 100} {
-		t.Run("GS-16b cantidad "+itoa(n), func(t *testing.T) {
-			w := newWorld()
-			grants, err := batch(w, n)
-			if err != nil || len(grants) != n {
-				t.Fatalf("se esperaban %d pases, hubo %d (%v)", n, len(grants), err)
-			}
-			if w.repo.count("CreateAccessGrantsTx") != 1 || w.repo.count("CreateAccessGrant") != 0 || len(w.repo.txReqs[0]) != n {
-				t.Fatalf("todo debe ir en UNA transaccion de %d", n)
-			}
-			if issued, _ := w.qr.counts(); issued != n {
-				t.Fatalf("codigos emitidos=%d", issued)
-			}
-			if e := w.aud.only(t); e.Result != audit.ResultAllowed || e.Reason != "batch of "+itoa(n) {
-				t.Fatalf("auditoria inesperada: %+v", e)
-			}
-		})
-	}
-	t.Run("GS-16c falla la transaccion: error envuelto", func(t *testing.T) {
-		w := newWorld()
-		boom := errors.New("tx failed")
-		w.repo.errOn["CreateAccessGrantsTx"] = boom
-		_, err := batch(w, 3)
-		if !errors.Is(err, boom) || !strings.Contains(err.Error(), "failed to create QR batch") || len(w.aud.all()) != 0 {
-			t.Fatalf("err=%v aud=%+v", err, w.aud.all())
-		}
-	})
+	assert.Equal(t, audit.ResultDenied, e.Result)
+	assert.Equal(t, ActionCreateGrant, e.Action)
+	assert.Equal(t, err.Error(), e.Reason)
+	require.NotNil(t, e.ActorID, "la auditoria debe identificar al actor")
+	assert.Equal(t, w.userID, *e.ActorID)
+	require.NotNil(t, e.ComplexID, "la auditoria debe identificar el complejo")
+	assert.Equal(t, w.complexID, *e.ComplexID)
+	require.NotNil(t, e.ResourceID, "la auditoria debe identificar la unidad")
+	assert.Equal(t, w.unitID, *e.ResourceID)
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
-
-// Caso GS-17 · QRSystemStatus
-// Técnica: Partición en clases de equivalencia.
-// Entrada: qr nil / stub
-// Debe hacer / esperado: {true,"CLOSED"} / lo del stub
-func TestGS17_QRSystemStatus(t *testing.T) {
-	w := newWorld()
-	w.svc.qr = nil
-	if got := w.svc.QRSystemStatus(); got != (qrsystem.Public{Available: true, State: "CLOSED"}) {
-		t.Fatalf("sin QR: %+v", got)
-	}
-	w.qr.avail = qrsystem.Public{Available: false, State: "OPEN", RetryAfterSeconds: 7}
-	w.svc.qr = w.qr
-	if got := w.svc.QRSystemStatus(); got != w.qr.avail {
-		t.Fatalf("con QR: %+v", got)
-	}
-}
-
-// Caso GS-18 · ramas auxiliares de notify (extra)
-// Técnica: Partición en clases de equivalencia, Adivinación de errores.
-// Entrada: nombres vacíos; error de miembros; evento desconocido; sin notifier / sin pase
-// Debe hacer / esperado: textos por defecto; no se notifica
-func TestGS18_NotifyRamasAuxiliares(t *testing.T) {
-	grant := func(w *world, name string) *AccessGrant {
-		return &AccessGrant{ID: uuid.New(), ComplexID: w.complexID, UnitID: w.unitID, VisitorName: name, Method: MethodQR}
-	}
-	t.Run("GS-18a sin nombre de visitante ni de unidad usa los textos por defecto", func(t *testing.T) {
-		w := newWorld()
-		w.dir.members, w.dir.unitName = []uuid.UUID{uuid.New()}, "  "
-		n := w.withNotifier()
-		w.svc.notify(w.ctx(), eventGrantCreated, grant(w, "  "), nil)
-		ev := waitEvent(t, *n)
-		if !strings.Contains(ev.Body, "Un visitante") || !strings.Contains(ev.Body, "tu unidad") {
-			t.Fatalf("cuerpo: %q", ev.Body)
-		}
-	})
-	t.Run("GS-18b el nombre de la unidad aparece en el cuerpo (cancelacion)", func(t *testing.T) {
-		w := newWorld()
-		w.dir.members = []uuid.UUID{uuid.New()}
-		n := w.withNotifier()
-		w.svc.notify(w.ctx(), eventGrantCancelled, grant(w, "Juan"), nil)
-		ev := waitEvent(t, *n)
-		if ev.Title != "Acceso cancelado" || !strings.Contains(ev.Body, "Juan") || !strings.Contains(ev.Body, "A-101") {
-			t.Fatalf("evento: %+v", ev)
-		}
-	})
-	t.Run("GS-18c falla al resolver miembros: no se notifica", func(t *testing.T) {
-		w := newWorld()
-		w.dir.membersErr = errors.New("directory down")
-		n := w.withNotifier()
-		w.svc.notify(w.ctx(), eventGrantCreated, grant(w, "Juan"), nil)
-		select {
-		case ev := <-n.events:
-			t.Fatalf("no se esperaba notificacion: %+v", ev)
-		case <-time.After(200 * time.Millisecond):
-		}
-	})
-	t.Run("GS-18d evento desconocido: no se notifica", func(t *testing.T) {
-		w := newWorld()
-		w.dir.members = []uuid.UUID{uuid.New()}
-		n := w.withNotifier()
-		w.svc.notify(w.ctx(), "otro_evento", grant(w, "Juan"), nil)
-		select {
-		case ev := <-n.events:
-			t.Fatalf("no se esperaba notificacion: %+v", ev)
-		case <-time.After(200 * time.Millisecond):
-		}
-	})
-	t.Run("GS-18e sin notifier o sin pase: no hace nada", func(t *testing.T) {
-		w := newWorld()
-		w.svc.notify(w.ctx(), eventGrantCreated, grant(w, "Juan"), nil) // notifier nil
-		n := w.withNotifier()
-		w.svc.notify(w.ctx(), eventGrantCreated, nil, nil)
-		select {
-		case ev := <-n.events:
-			t.Fatalf("no se esperaba notificacion: %+v", ev)
-		case <-time.After(100 * time.Millisecond):
-		}
-	})
-}
-
-// Caso GS-19 · delegaciones y QR no cableado (extra)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: GetUnitAccessGrants, GrantSummary, qr=nil
-// Debe hacer / esperado: argumentos reenviados; qrCode vacío
-func TestGS19_DelegacionesYQRNoCableado(t *testing.T) {
-	t.Run("GS-19a GetUnitAccessGrants filtra por unidad y estado", func(t *testing.T) {
-		w := newWorld()
-		w.svc.repo = unitGrantsRepo{Repository: w.repo, want: w.unitID, t: t}
-		st := StatusActive
-		if _, err := w.svc.GetUnitAccessGrants(w.ctx(), w.unitID, &st); err != nil {
-			t.Fatal(err)
-		}
-	})
-	t.Run("GS-19b GrantSummary devuelve lo del repo", func(t *testing.T) {
-		w := newWorld()
-		w.svc.repo = summaryRepo{Repository: w.repo, sum: &GrantSummary{Total: 9, Active: 4}}
-		got, err := w.svc.GrantSummary(w.ctx(), w.complexID)
-		if err != nil || got.Total != 9 || got.Active != 4 {
-			t.Fatalf("got %+v / %v", got, err)
-		}
-	})
-	t.Run("GS-19c sin sistema QR el repo deriva el codigo (qrCode vacio)", func(t *testing.T) {
-		w := newWorld()
-		w.svc.qr = nil
-		if _, err := w.svc.CreateAccessGrant(w.ctx(), w.complexID, w.userID, CreateAccessGrantRequest{UnitID: w.unitID, Method: MethodQR, VisitorType: VisitorTypeGuest, VisitorName: "Luis", ValidUntil: w.validUntil()}); err != nil {
-			t.Fatal(err)
-		}
-		if w.repo.createReqs[0].qrCode != "" {
-			t.Fatalf("qrCode debia ir vacio: %q", w.repo.createReqs[0].qrCode)
-		}
-	})
-}
 
 // unitGrantsRepo / summaryRepo: STUBs de una sola respuesta sobre memRepo (el resto delega).
 type unitGrantsRepo struct {
@@ -679,8 +942,9 @@ type unitGrantsRepo struct {
 }
 
 func (r unitGrantsRepo) GetUnitAccessGrants(_ context.Context, unit uuid.UUID, status *string) ([]*AccessGrant, error) {
-	if unit != r.want || status == nil || *status != StatusActive {
-		r.t.Errorf("args inesperados: %v %v", unit, status)
+	assert.Equal(r.t, r.want, unit)
+	if assert.NotNil(r.t, status) {
+		assert.Equal(r.t, StatusActive, *status)
 	}
 	return nil, nil
 }
