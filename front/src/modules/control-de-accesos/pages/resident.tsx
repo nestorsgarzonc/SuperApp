@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../../../shared/auth/AuthContext';
 import { useAsync } from '../../../shared/useAsync';
 import { ApiError } from '../../../shared/api/client';
-import { fmtDay, fmtLongDate, fmtRange, fmtTime, toLocalInput } from '../../../shared/format';
+import { fmtDay, fmtLongDate, fmtRange, fmtTime, toApiDateTime, toLocalInput } from '../../../shared/format';
 import { ErrorBox, Field, Loading, PageHead } from '../../../shared/ui';
 import { accessApi } from '../api';
 import { useQrDataUrl } from '../useQrDataUrl';
@@ -121,7 +121,7 @@ function vehicleOf(g: AccessGrant) {
   return m ? m[1] : '';
 }
 
-const combine = (day: string, time: string) => new Date(`${day}T${time}`).toISOString();
+const combine = toApiDateTime;
 
 const hm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 /** Por defecto el pase empieza ahora y dura 4 horas (sin pasar de la medianoche). */
