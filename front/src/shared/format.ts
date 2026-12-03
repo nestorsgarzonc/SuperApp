@@ -32,3 +32,9 @@ export const toLocalInput = (d: Date) => {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 };
+
+/**
+ * Fecha y hora locales del formulario → instante ISO 8601 en UTC, el formato
+ * que espera el backend para valid_from / valid_until (contrato front ↔ gateway).
+ */
+export const toApiDateTime = (day: string, time: string) => new Date(`${day}T${time}`).toISOString();

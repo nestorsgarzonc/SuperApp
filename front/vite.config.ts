@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { loadEnv, type ProxyOptions } from 'vite';
 
@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
     base: env.VITE_BASE_PATH || '/',
     plugins: [react()],
     server: { port: 5173, proxy: apiProxy },
-    test: { environment: 'jsdom', setupFiles: './src/test/setup.ts', restoreMocks: true },
+    // Las pruebas de integración (integration/) tienen su propia config y levantan Docker.
+    test: { environment: 'jsdom', setupFiles: './src/test/setup.ts', restoreMocks: true, exclude: [...configDefaults.exclude, 'integration/**'] },
   };
 });
