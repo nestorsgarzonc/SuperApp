@@ -1,67 +1,145 @@
 package accesslog
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 )
 
-// Caso AL-E1..E5 · validaciones existentes
-// Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
-// Debe hacer / esperado: sin cambio
-func TestALE3_CheckTransition(t *testing.T) {
-	cases := []struct {
-		name       string
-		last, want string
-		err        error
+func TestCheckTransition_ALE3(t *testing.T) {
+	testCases := []struct {
+		name        string
+		last        string
+		want        string
+		expectedErr error
 	}{
-		{"first movement can be entry", "", MovementEntry, nil},
-		{"first movement can be exit", "", MovementExit, nil},
-		{"entry after exit", MovementExit, MovementEntry, nil},
-		{"exit after entry", MovementEntry, MovementExit, nil},
-		{"entry while inside", MovementEntry, MovementEntry, ErrAlreadyInside},
-		{"exit while outside", MovementExit, MovementExit, ErrAlreadyOutside},
+		{
+			name:        "should allow an entry when it is the first movement",
+			last:        "",
+			want:        MovementEntry,
+			expectedErr: nil,
+		},
+		{
+			name:        "should allow an exit when it is the first movement",
+			last:        "",
+			want:        MovementExit,
+			expectedErr: nil,
+		},
+		{
+			name:        "should allow an entry when the last movement was an exit",
+			last:        MovementExit,
+			want:        MovementEntry,
+			expectedErr: nil,
+		},
+		{
+			name:        "should allow an exit when the last movement was an entry",
+			last:        MovementEntry,
+			want:        MovementExit,
+			expectedErr: nil,
+		},
+		{
+			name:        "should return ErrAlreadyInside when entering while inside",
+			last:        MovementEntry,
+			want:        MovementEntry,
+			expectedErr: ErrAlreadyInside,
+		},
+		{
+			name:        "should return ErrAlreadyOutside when exiting while outside",
+			last:        MovementExit,
+			want:        MovementExit,
+			expectedErr: ErrAlreadyOutside,
+		},
 	}
-	for _, tc := range cases {
+
+	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := checkTransition(tc.last, tc.want); !errors.Is(err, tc.err) {
-				t.Fatalf("checkTransition(%q, %q) = %v, want %v", tc.last, tc.want, err, tc.err)
-			}
+			err := checkTransition(tc.last, tc.want)
+
+			assert.ErrorIs(t, err, tc.expectedErr)
 		})
 	}
 }
 
-// Caso AL-E1..E5 · validaciones existentes
-// Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
-// Debe hacer / esperado: sin cambio
-func TestALE4_StatusFrom(t *testing.T) {
-	for last, want := range map[string]string{
-		"":            StatusUnknown,
-		MovementEntry: StatusInside,
-		MovementExit:  StatusOutside,
-	} {
-		if got := statusFrom(last); got != want {
-			t.Errorf("statusFrom(%q) = %q, want %q", last, got, want)
-		}
+func TestStatusFrom_ALE4(t *testing.T) {
+	testCases := []struct {
+		name     string
+		last     string
+		expected string
+	}{
+		{
+			name:     "should return unknown when there is no last movement",
+			last:     "",
+			expected: StatusUnknown,
+		},
+		{
+			name:     "should return inside when the last movement is an entry",
+			last:     MovementEntry,
+			expected: StatusInside,
+		},
+		{
+			name:     "should return outside when the last movement is an exit",
+			last:     MovementExit,
+			expected: StatusOutside,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := statusFrom(tc.last)
+
+			assert.Equal(t, tc.expected, got)
+		})
 	}
 }
 
-// Caso AL-E1..E5 · validaciones existentes
-// Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
-// Debe hacer / esperado: sin cambio
-func TestALE5_ValidacionDeResidentMovementRequest(t *testing.T) {
-	ok := ResidentMovementRequest{ClientID: uuid.New(), Movement: MovementEntry}
-	if errs := ok.validate(); len(errs) != 0 {
-		t.Fatalf("unexpected errors: %v", errs)
+func TestResidentMovementRequestValidate_ALE5(t *testing.T) {
+	testCases := []struct {
+		name          string
+		request       ResidentMovementRequest
+		expectedField string // "" = must be valid
+	}{
+		{
+			name:          "should be valid when client_id is set and the movement is an entry",
+			request:       ResidentMovementRequest{ClientID: uuid.New(), Movement: MovementEntry},
+			expectedField: "",
+		},
+		{
+			name:          "should fail on client_id when it is missing",
+			request:       ResidentMovementRequest{Movement: MovementExit},
+			expectedField: "client_id",
+		},
+		{
+			name:          "should fail on movement when it is empty",
+			request:       ResidentMovementRequest{ClientID: uuid.New(), Movement: ""},
+			expectedField: "movement",
+		},
+		{
+			name:          "should fail on movement when a resident registers an ATTEMPT",
+			request:       ResidentMovementRequest{ClientID: uuid.New(), Movement: MovementAttempt},
+			expectedField: "movement",
+		},
+		{
+			name:          "should fail on movement when it is IN",
+			request:       ResidentMovementRequest{ClientID: uuid.New(), Movement: "IN"},
+			expectedField: "movement",
+		},
+		{
+			name:          "should fail on movement when it is lowercase",
+			request:       ResidentMovementRequest{ClientID: uuid.New(), Movement: "entry"},
+			expectedField: "movement",
+		},
 	}
-	if errs := (ResidentMovementRequest{Movement: MovementExit}).validate(); len(errs["client_id"]) == 0 {
-		t.Fatal("expected error for missing client_id")
-	}
-	// A resident can't register an ATTEMPT or anything else: only ENTRY/EXIT.
-	for _, m := range []string{"", MovementAttempt, "IN", "entry"} {
-		if errs := (ResidentMovementRequest{ClientID: uuid.New(), Movement: m}).validate(); len(errs["movement"]) == 0 {
-			t.Errorf("movement %q should be rejected", m)
-		}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := tc.request.validate()
+
+			if tc.expectedField == "" {
+				assert.Empty(t, errs)
+				return
+			}
+			assert.NotEmpty(t, errs[tc.expectedField])
+		})
 	}
 }

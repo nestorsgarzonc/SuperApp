@@ -1,10 +1,6 @@
 package c4tests
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -12,11 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	api "superapp/auth/internal"
 	"superapp/auth/internal/core/domain"
-	"superapp/auth/internal/core/ports/security"
 	"superapp/auth/internal/core/usecases/authorization"
 	shared "superapp/auth/internal/presentation/shared"
+	"superapp/auth/internal/testdoubles/fake"
+	"superapp/auth/internal/testdoubles/stub"
+	"superapp/auth/internal/testutil"
 )
 
 const (
@@ -26,184 +27,247 @@ const (
 	tenantB  = "00000000-0000-4000-8000-0000000000b2"
 )
 
-func check(svc *authorization.Service, user, code string, tenant *string) (bool, error) {
-	res, err := svc.CheckPermission(ctx, authorization.CheckPermissionRequester{UserID: user, PermissionCode: code, TenantID: tenant})
-	return res.Allowed, err
-}
-
-// ===================== AUTORIZACION (AZ-01 a AZ-07) =====================
-
-func TestAZ01_SinPermisosSeDeniegaPorDefecto(t *testing.T) {
-	repo := newMemRepo()
-	ok, err := check(authorization.New(repo), callerID, "auth.roles.read", nil)
-	if err != nil || ok {
-		t.Fatalf("allowed=%v err=%v", ok, err)
-	}
-}
-
-func TestAZ02_PermisoConcedidoSePermite(t *testing.T) {
-	repo := newMemRepo()
-	repo.grant(callerID, "auth.roles.read", nil)
-	ok, err := check(authorization.New(repo), callerID, "auth.roles.read", nil)
-	if err != nil || !ok {
-		t.Fatalf("allowed=%v err=%v", ok, err)
-	}
-}
-
-func TestAZ03_CodigoDePermisoInvalidoNoConsultaLaBase(t *testing.T) {
-	repo := newMemRepo()
-	for _, code := range []string{"", "Invalid Code", "sinpunto", "Auth.Roles.Read"} {
-		_, err := check(authorization.New(repo), callerID, code, nil)
-		if !errors.Is(err, domain.ErrInvalidArgument) {
-			t.Fatalf("codigo %q: error = %v", code, err)
-		}
-	}
-	if repo.permCalls != 0 {
-		t.Fatal("se consulto la base con un codigo invalido")
-	}
-}
-
-// verificador de tokens (stub): "good" identifica a callerID.
-type stubVerifier struct{}
-
-func (stubVerifier) Verify(raw string) (*security.TokenClaims, error) {
-	if raw == "good" {
-		return &security.TokenClaims{Subject: callerID, SessionID: "s1"}, nil
-	}
-	return nil, errors.New("token invalido")
-}
-
-func checkPermissionHTTP(repo *memRepo, body string) *httptest.ResponseRecorder {
-	handler := api.New(shared.Services{TokenVerifier: stubVerifier{}, Authorization: authorization.New(repo)}, nil)
-	r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/check-permission", strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer good")
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, r)
-	return w
-}
-
-func TestAZ04_ConsultarOtroUsuarioSinPermisoDa403(t *testing.T) {
-	repo := newMemRepo()
-	repo.grant(targetID, "auth.roles.read", nil)
-	w := checkPermissionHTTP(repo, `{"user_id":"`+targetID+`","permission":"auth.roles.read"}`)
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, cuerpo=%s", w.Code, w.Body.String())
-	}
-	if strings.Contains(w.Body.String(), `"allowed"`) {
-		t.Fatal("se filtro informacion del otro usuario")
-	}
-}
-
-func TestAZ05_ConsultarOtroUsuarioConAuthUsersReadFunciona(t *testing.T) {
-	repo := newMemRepo()
-	repo.grant(callerID, "auth.users.read", nil)
-	repo.grant(targetID, "auth.roles.read", nil)
-	w := checkPermissionHTTP(repo, `{"user_id":"`+targetID+`","permission":"auth.roles.read"}`)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"allowed":true`) {
-		t.Fatalf("status = %d, cuerpo=%s", w.Code, w.Body.String())
-	}
-}
-
-func TestAZ06_ElConjuntoIndicadoLlegaTalCualAlRepositorio(t *testing.T) {
-	repo := newMemRepo()
-	repo.grant(callerID, "auth.roles.read", strPtr(tenantA))
-	svc := authorization.New(repo)
-	okA, _ := check(svc, callerID, "auth.roles.read", strPtr(tenantA))
-	if repo.lastPerm.TenantID == nil || *repo.lastPerm.TenantID != tenantA {
-		t.Fatalf("conjunto enviado al repositorio: %v", repo.lastPerm.TenantID)
-	}
-	okB, _ := check(svc, callerID, "auth.roles.read", strPtr(tenantB))
-	if !okA || okB {
-		t.Fatalf("conjunto A=%v (esperado true), conjunto B=%v (esperado false)", okA, okB)
-	}
-}
-
-func TestAZ07_SinConjuntoNoSeInventaUno(t *testing.T) {
-	repo := newMemRepo()
-	repo.grant(callerID, "auth.roles.read", strPtr(tenantA))
-	ok, _ := check(authorization.New(repo), callerID, "auth.roles.read", nil)
-	if repo.lastPerm.TenantID != nil {
-		t.Fatalf("se invento un conjunto: %v", *repo.lastPerm.TenantID)
-	}
-	if ok {
-		t.Fatal("un permiso de conjunto se concedio sin indicar el conjunto")
-	}
-}
-
-func strPtr(s string) *string { return &s }
-
-// ===================== CONTEXTO DE CONJUNTO (CT-01 a CT-07) =====================
-
 var gatewaySecret = []byte("0123456789abcdef0123456789abcdef")
 
-func tenantRequest(secret []byte, user, tenant string, secondsAgo int, tamper bool) *http.Request {
-	ts := strconv.FormatInt(time.Now().Unix()-int64(secondsAgo), 10)
-	mac := hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(user + "\n" + tenant + "\n" + ts))
-	sig := hex.EncodeToString(mac.Sum(nil))
-	if tamper {
-		sig = "00" + sig[2:]
+func TestCheckPermission(t *testing.T) {
+	testCases := []struct {
+		name            string
+		granted         bool
+		grantedTenant   *string
+		code            string
+		tenant          *string
+		expectedAllowed bool
+		expectedErr     error
+		expectedQueries int
+		expectedTenant  *string
+	}{
+		{
+			name:            "should deny by default when there are no permissions",
+			code:            "auth.roles.read",
+			expectedQueries: 1,
+			expectedAllowed: false,
+			expectedErr:     nil,
+			expectedTenant:  nil,
+		},
+		{
+			name:            "should allow when the permission is granted",
+			granted:         true,
+			code:            "auth.roles.read",
+			expectedAllowed: true,
+			expectedQueries: 1,
+			expectedErr:     nil,
+			expectedTenant:  nil,
+		},
+		{
+			name:            "should return ErrInvalidArgument without querying when the code is empty",
+			code:            "",
+			expectedErr:     domain.ErrInvalidArgument,
+			expectedAllowed: false,
+			expectedQueries: 0,
+			expectedTenant:  nil,
+		},
+		{
+			name:            "should return ErrInvalidArgument without querying when the code has spaces",
+			code:            "Invalid Code",
+			expectedErr:     domain.ErrInvalidArgument,
+			expectedAllowed: false,
+			expectedQueries: 0,
+			expectedTenant:  nil,
+		},
+		{
+			name:            "should return ErrInvalidArgument without querying when the code has no dot",
+			code:            "sinpunto",
+			expectedErr:     domain.ErrInvalidArgument,
+			expectedAllowed: false,
+			expectedQueries: 0,
+			expectedTenant:  nil,
+		},
+		{
+			name:            "should return ErrInvalidArgument without querying when the code is capitalized",
+			code:            "Auth.Roles.Read",
+			expectedErr:     domain.ErrInvalidArgument,
+			expectedAllowed: false,
+			expectedQueries: 0,
+			expectedTenant:  nil,
+		},
+		{
+			name:            "should allow and send the tenant untouched when the permission belongs to that tenant",
+			granted:         true,
+			grantedTenant:   testutil.Ptr(tenantA),
+			code:            "auth.roles.read",
+			tenant:          testutil.Ptr(tenantA),
+			expectedAllowed: true,
+			expectedQueries: 1,
+			expectedTenant:  testutil.Ptr(tenantA),
+			expectedErr:     nil,
+		},
+		{
+			name:            "should deny when the permission belongs to another tenant",
+			granted:         true,
+			grantedTenant:   testutil.Ptr(tenantA),
+			code:            "auth.roles.read",
+			tenant:          testutil.Ptr(tenantB),
+			expectedQueries: 1,
+			expectedTenant:  testutil.Ptr(tenantB),
+			expectedAllowed: false,
+			expectedErr:     nil,
+		},
+		{
+			name:            "should not invent a tenant when none is given",
+			granted:         true,
+			grantedTenant:   testutil.Ptr(tenantA),
+			code:            "auth.roles.read",
+			expectedQueries: 1,
+			expectedAllowed: false,
+			expectedErr:     nil,
+			expectedTenant:  nil,
+		},
 	}
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.Header.Set("X-Tenant-ID", tenant)
-	r.Header.Set("X-Gateway-Timestamp", ts)
-	r.Header.Set("X-Gateway-Signature", sig)
-	return r
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := fake.NewRepository()
+			if tc.granted {
+				repo.Grant(callerID, "auth.roles.read", tc.grantedTenant)
+			}
+
+			res, err := authorization.New(repo).CheckPermission(ctx, authorization.CheckPermissionRequester{UserID: callerID, PermissionCode: tc.code, TenantID: tc.tenant})
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedAllowed, res.Allowed)
+			assert.Equal(t, tc.expectedQueries, repo.PermissionCalls)
+			assert.Equal(t, tc.expectedTenant, repo.LastPermission.TenantID)
+		})
+	}
 }
 
-func TestCT01_FirmaValidaDevuelveElConjunto(t *testing.T) {
-	a := shared.New(shared.Services{}, gatewaySecret)
-	got, err := a.Tenant(tenantRequest(gatewaySecret, callerID, tenantA, 0, false), callerID)
-	if err != nil || got == nil || *got != tenantA {
-		t.Fatalf("tenant=%v err=%v", got, err)
+func TestHandler_CheckPermission(t *testing.T) {
+	testCases := []struct {
+		name               string
+		callerCanReadUsers bool
+		expectedStatus     int
+		expectedBody       string
+	}{
+		{
+			name:           "should return 403 without leaking data when checking another user without auth.users.read",
+			expectedStatus: http.StatusForbidden,
+			expectedBody:   "",
+		},
+		{
+			name:               "should answer allowed when checking another user with auth.users.read",
+			callerCanReadUsers: true,
+			expectedStatus:     http.StatusOK,
+			expectedBody:       `"allowed":true`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := fake.NewRepository()
+			repo.Grant(targetID, "auth.roles.read", nil)
+			if tc.callerCanReadUsers {
+				repo.Grant(callerID, "auth.users.read", nil)
+			}
+			handler := api.New(shared.Services{TokenVerifier: stub.Verifier{ValidToken: "good", Subject: callerID}, Authorization: authorization.New(repo)}, nil)
+			r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/check-permission", strings.NewReader(`{"user_id":"`+targetID+`","permission":"auth.roles.read"}`))
+			r.Header.Set("Authorization", "Bearer good")
+			w := httptest.NewRecorder()
+
+			handler.ServeHTTP(w, r)
+
+			require.Equal(t, tc.expectedStatus, w.Code, w.Body.String())
+			if tc.expectedBody == "" {
+				assert.NotContains(t, w.Body.String(), `"allowed"`)
+				return
+			}
+			assert.Contains(t, w.Body.String(), tc.expectedBody)
+		})
 	}
 }
 
-func TestCT02_FirmaAlteradaSeRechaza(t *testing.T) {
-	a := shared.New(shared.Services{}, gatewaySecret)
-	_, err := a.Tenant(tenantRequest(gatewaySecret, callerID, tenantA, 0, true), callerID)
-	if !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("error = %v", err)
+func TestTenant(t *testing.T) {
+	testCases := []struct {
+		name           string
+		secret         []byte
+		withHeaders    bool
+		secondsAgo     int64
+		tampered       bool
+		expectedTenant *string
+		expectedErr    error
+	}{
+		{
+			name:           "should return the tenant when the signature is valid",
+			secret:         gatewaySecret,
+			withHeaders:    true,
+			expectedTenant: testutil.Ptr(tenantA),
+			expectedErr:    nil,
+		},
+		{
+			name:           "should return ErrForbidden when the signature is tampered",
+			secret:         gatewaySecret,
+			withHeaders:    true,
+			tampered:       true,
+			expectedErr:    domain.ErrForbidden,
+			expectedTenant: nil,
+		},
+		{
+			name:           "should return the tenant when the signature is 59 seconds old",
+			secret:         gatewaySecret,
+			withHeaders:    true,
+			secondsAgo:     59,
+			expectedTenant: testutil.Ptr(tenantA),
+			expectedErr:    nil,
+		},
+		{
+			name:           "should return ErrForbidden when the signature is 61 seconds old",
+			secret:         gatewaySecret,
+			withHeaders:    true,
+			secondsAgo:     61,
+			expectedErr:    domain.ErrForbidden,
+			expectedTenant: nil,
+		},
+		{
+			name:           "should return ErrForbidden when the signature date is in the future",
+			secret:         gatewaySecret,
+			withHeaders:    true,
+			secondsAgo:     -61,
+			expectedErr:    domain.ErrForbidden,
+			expectedTenant: nil,
+		},
+		{
+			name:           "should not invent a tenant when there are no headers",
+			secret:         gatewaySecret,
+			expectedTenant: nil,
+			expectedErr:    nil,
+		},
+		{
+			name:           "should return ErrForbidden when the secret has fewer than 32 bytes",
+			secret:         []byte("secreto-corto"),
+			withHeaders:    true,
+			expectedErr:    domain.ErrForbidden,
+			expectedTenant: nil,
+		},
 	}
-}
 
-func TestCT03_FirmaDeHace59SegundosSeAcepta(t *testing.T) {
-	a := shared.New(shared.Services{}, gatewaySecret)
-	got, err := a.Tenant(tenantRequest(gatewaySecret, callerID, tenantA, 59, false), callerID)
-	if err != nil || got == nil {
-		t.Fatalf("tenant=%v err=%v", got, err)
-	}
-}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := shared.New(shared.Services{}, tc.secret)
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			if tc.withHeaders {
+				ts := strconv.FormatInt(time.Now().Unix()-tc.secondsAgo, 10)
+				signature := testutil.HMACHex(tc.secret, callerID+"\n"+tenantA+"\n"+ts)
+				if tc.tampered {
+					signature = "00" + signature[2:]
+				}
+				r.Header.Set("X-Tenant-ID", tenantA)
+				r.Header.Set("X-Gateway-Timestamp", ts)
+				r.Header.Set("X-Gateway-Signature", signature)
+			}
 
-func TestCT04_FirmaDeHace61SegundosSeRechaza(t *testing.T) {
-	a := shared.New(shared.Services{}, gatewaySecret)
-	_, err := a.Tenant(tenantRequest(gatewaySecret, callerID, tenantA, 61, false), callerID)
-	if !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("error = %v", err)
-	}
-}
+			got, err := a.Tenant(r, callerID)
 
-func TestCT05_FirmaConFechaFuturaSeRechaza(t *testing.T) {
-	a := shared.New(shared.Services{}, gatewaySecret)
-	_, err := a.Tenant(tenantRequest(gatewaySecret, callerID, tenantA, -61, false), callerID)
-	if !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestCT06_SinCabeceraNoSeInventaConjunto(t *testing.T) {
-	a := shared.New(shared.Services{}, gatewaySecret)
-	got, err := a.Tenant(httptest.NewRequest(http.MethodGet, "/", nil), callerID)
-	if err != nil || got != nil {
-		t.Fatalf("tenant=%v err=%v", got, err)
-	}
-}
-
-func TestCT07_SecretoDeMenosDe32BytesNuncaAutoriza(t *testing.T) {
-	short := []byte("secreto-corto")
-	a := shared.New(shared.Services{}, short)
-	_, err := a.Tenant(tenantRequest(short, callerID, tenantA, 0, false), callerID)
-	if !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("error = %v", err)
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedTenant, got)
+		})
 	}
 }

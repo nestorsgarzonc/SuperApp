@@ -1,141 +1,211 @@
 package c4tests
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	api "superapp/auth/internal"
 	"superapp/auth/internal/core/domain"
-	authrefresh "superapp/auth/internal/core/usecases/auth/refresh"
 	shared "superapp/auth/internal/presentation/shared"
+	"superapp/auth/internal/testdoubles/stub"
 )
 
-// stubRefresh: stub del caso de uso que devuelve el error configurado y cuenta las llamadas.
-type stubRefresh struct {
-	err   error
-	calls int
-}
-
-func (s *stubRefresh) Execute(context.Context, authrefresh.Requester) (authrefresh.Presenter, error) {
-	s.calls++
-	return authrefresh.Presenter{}, s.err
-}
-
-func post(h http.Handler, path, body string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	return w
-}
-
-const refreshBody = `{"refresh_token":"abc"}`
-
-// ===================== RESPUESTAS HTTP (HT-01 a HT-09) =====================
-
-func TestHT01_CadaErrorDeDominioSeTraduceAlCodigoCorrecto(t *testing.T) {
-	cases := []struct {
-		err  error
-		code int
+func TestHandler_ErrorMapping(t *testing.T) {
+	testCases := []struct {
+		name           string
+		err            error
+		expectedStatus int
+		expectedAbsent []string
 	}{
-		{domain.ErrInvalidToken, http.StatusUnauthorized},
-		{domain.ErrInvalidCredentials, http.StatusUnauthorized},
-		{domain.ErrForbidden, http.StatusForbidden},
-		{domain.ErrAccountDisabled, http.StatusForbidden},
-		{domain.ErrNotFound, http.StatusNotFound},
-		{domain.ErrConflict, http.StatusConflict},
-		{domain.ErrEmailTaken, http.StatusConflict},
-		{domain.ErrInvalidArgument, http.StatusBadRequest},
+		{
+			name:           "should return 401 when the token is invalid",
+			err:            domain.ErrInvalidToken,
+			expectedStatus: http.StatusUnauthorized,
+			expectedAbsent: nil,
+		},
+		{
+			name:           "should return 401 when the credentials are invalid",
+			err:            domain.ErrInvalidCredentials,
+			expectedStatus: http.StatusUnauthorized,
+			expectedAbsent: nil,
+		},
+		{
+			name:           "should return 403 when the action is forbidden",
+			err:            domain.ErrForbidden,
+			expectedStatus: http.StatusForbidden,
+			expectedAbsent: nil,
+		},
+		{
+			name:           "should return 403 when the account is disabled",
+			err:            domain.ErrAccountDisabled,
+			expectedStatus: http.StatusForbidden,
+			expectedAbsent: nil,
+		},
+		{
+			name:           "should return 404 when the resource is not found",
+			err:            domain.ErrNotFound,
+			expectedStatus: http.StatusNotFound,
+			expectedAbsent: nil,
+		},
+		{
+			name:           "should return 409 when there is a conflict",
+			err:            domain.ErrConflict,
+			expectedStatus: http.StatusConflict,
+			expectedAbsent: nil,
+		},
+		{
+			name:           "should return 409 when the email is taken",
+			err:            domain.ErrEmailTaken,
+			expectedStatus: http.StatusConflict,
+			expectedAbsent: nil,
+		},
+		{
+			name:           "should return 400 when the argument is invalid",
+			err:            domain.ErrInvalidArgument,
+			expectedStatus: http.StatusBadRequest,
+			expectedAbsent: nil,
+		},
+		{
+			name:           "should return 500 without leaking details when the error is unknown",
+			err:            errors.New("pq: password authentication failed for user admin"),
+			expectedStatus: http.StatusInternalServerError,
+			expectedAbsent: []string{"pq:", "admin"},
+		},
 	}
-	for _, c := range cases {
-		h := api.New(shared.Services{Refresh: &stubRefresh{err: c.err}}, nil)
-		if w := post(h, "/api/v1/auth/refresh", refreshBody); w.Code != c.code {
-			t.Fatalf("%v: status = %d, se esperaba %d", c.err, w.Code, c.code)
-		}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := api.New(shared.Services{Refresh: &stub.Refresh{Err: tc.err}}, nil)
+
+			w := post(h, "/api/v1/auth/refresh", `{"refresh_token":"abc"}`)
+
+			assert.Equal(t, tc.expectedStatus, w.Code)
+			for _, absent := range tc.expectedAbsent {
+				assert.NotContains(t, w.Body.String(), absent)
+			}
+		})
 	}
 }
 
-func TestHT02_ErrorDesconocidoDa500SinFiltrarDetalles(t *testing.T) {
-	secret := errors.New("pq: password authentication failed for user admin")
-	h := api.New(shared.Services{Refresh: &stubRefresh{err: secret}}, nil)
-	w := post(h, "/api/v1/auth/refresh", refreshBody)
-	if w.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d", w.Code)
+func TestHandler_RejectedBody(t *testing.T) {
+	testCases := []struct {
+		name string
+		body string
+
+		expectedStatus int
+		expectedCalls  int
+	}{
+		{
+			name:           "should return 400 without calling the use case when the body exceeds 1MB",
+			body:           `{"refresh_token":"` + strings.Repeat("a", (1<<20)+10) + `"}`,
+			expectedStatus: http.StatusBadRequest,
+			expectedCalls:  0,
+		},
+		{
+			name:           "should return 400 without calling the use case when there is an unknown field",
+			body:           `{"refresh_token":"abc","extra":1}`,
+			expectedStatus: http.StatusBadRequest,
+			expectedCalls:  0,
+		},
+		{
+			name:           "should return 400 without calling the use case when there are two json values",
+			body:           `{"refresh_token":"abc"}{"refresh_token":"abc"}`,
+			expectedStatus: http.StatusBadRequest,
+			expectedCalls:  0,
+		},
+		{
+			name:           "should return 400 without calling the use case when the json is invalid",
+			body:           `{"refresh_token":`,
+			expectedStatus: http.StatusBadRequest,
+			expectedCalls:  0,
+		},
 	}
-	if strings.Contains(w.Body.String(), "pq:") || strings.Contains(w.Body.String(), "admin") {
-		t.Fatalf("se filtro un detalle interno: %s", w.Body.String())
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			useCase := &stub.Refresh{}
+			h := api.New(shared.Services{Refresh: useCase}, nil)
+
+			w := post(h, "/api/v1/auth/refresh", tc.body)
+
+			assert.Equal(t, tc.expectedStatus, w.Code)
+			assert.Equal(t, tc.expectedCalls, useCase.Calls)
+		})
 	}
 }
 
-func TestHT03_CuerpoDeMasDe1MBSeRechazaSinLlamarAlCasoDeUso(t *testing.T) {
-	stub := &stubRefresh{}
-	h := api.New(shared.Services{Refresh: stub}, nil)
-	big := `{"refresh_token":"` + strings.Repeat("a", (1<<20)+10) + `"}`
-	w := post(h, "/api/v1/auth/refresh", big)
-	if w.Code != http.StatusBadRequest || stub.calls != 0 {
-		t.Fatalf("status = %d, llamadas = %d", w.Code, stub.calls)
+func TestHandler_Method(t *testing.T) {
+	testCases := []struct {
+		name           string
+		method         string
+		expectedStatus int
+	}{
+		{
+			name:           "should return 405 when the method is not supported",
+			method:         "TRACE",
+			expectedStatus: http.StatusMethodNotAllowed,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := api.New(shared.Services{}, nil)
+			w := httptest.NewRecorder()
+
+			h.ServeHTTP(w, httptest.NewRequest(tc.method, "/api/v1/auth/login", nil))
+
+			assert.Equal(t, tc.expectedStatus, w.Code)
+		})
 	}
 }
 
-func TestHT04_CampoDesconocidoSeRechaza(t *testing.T) {
-	stub := &stubRefresh{}
-	h := api.New(shared.Services{Refresh: stub}, nil)
-	w := post(h, "/api/v1/auth/refresh", `{"refresh_token":"abc","extra":1}`)
-	if w.Code != http.StatusBadRequest || stub.calls != 0 {
-		t.Fatalf("status = %d, llamadas = %d", w.Code, stub.calls)
+func TestHandler_Login(t *testing.T) {
+	testCases := []struct {
+		name             string
+		seedUser         bool
+		body             string
+		expectedStatus   int
+		expectedContains string
+		expectedAbsent   string
+	}{
+		{
+			name:             "should return 400 without creating a session when the device name exceeds 128 characters",
+			seedUser:         true,
+			body:             `{"email":"` + okEmail + `","password":"` + okPassword + `","device_name":"` + strings.Repeat("d", 129) + `"}`,
+			expectedStatus:   http.StatusBadRequest,
+			expectedContains: "",
+			expectedAbsent:   "",
+		},
+		{
+			name:             "should return a generic 401 without naming the email when the login fails",
+			body:             `{"email":"nadie@example.test","password":"x"}`,
+			expectedStatus:   http.StatusUnauthorized,
+			expectedContains: "invalid_credentials",
+			expectedAbsent:   "nadie@example.test",
+		},
 	}
-}
 
-func TestHT05_DosValoresJSONSeRechazan(t *testing.T) {
-	stub := &stubRefresh{}
-	h := api.New(shared.Services{Refresh: stub}, nil)
-	w := post(h, "/api/v1/auth/refresh", refreshBody+refreshBody)
-	if w.Code != http.StatusBadRequest || stub.calls != 0 {
-		t.Fatalf("status = %d, llamadas = %d", w.Code, stub.calls)
-	}
-}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(thirtyDays)
+			if tc.seedUser {
+				e.repo.SeedUser(okEmail, okPassword, "ACTIVE")
+			}
+			h := api.New(shared.Services{Login: e.login}, nil)
 
-func TestHT06_JSONInvalidoSeRechaza(t *testing.T) {
-	stub := &stubRefresh{}
-	h := api.New(shared.Services{Refresh: stub}, nil)
-	w := post(h, "/api/v1/auth/refresh", `{"refresh_token":`)
-	if w.Code != http.StatusBadRequest || stub.calls != 0 {
-		t.Fatalf("status = %d, llamadas = %d", w.Code, stub.calls)
-	}
-}
+			w := post(h, "/api/v1/auth/login", tc.body)
 
-func TestHT07_MetodoNoSoportadoDa405(t *testing.T) {
-	h := api.New(shared.Services{}, nil)
-	r := httptest.NewRequest("TRACE", "/api/v1/auth/login", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("status = %d", w.Code)
-	}
-}
-
-func TestHT08_NombreDeDispositivoDeMasDe128CaracteresSeRechaza(t *testing.T) {
-	e := newEnv(thirtyDays)
-	e.repo.seedUser(okEmail, okPassword, "ACTIVE")
-	h := api.New(shared.Services{Login: e.login}, nil)
-	body := `{"email":"` + okEmail + `","password":"` + okPassword + `","device_name":"` + strings.Repeat("d", 129) + `"}`
-	w := post(h, "/api/v1/auth/login", body)
-	if w.Code != http.StatusBadRequest || e.repo.createSessionCalls != 0 {
-		t.Fatalf("status = %d, sesiones = %d", w.Code, e.repo.createSessionCalls)
-	}
-}
-
-func TestHT09_LoginFallidoDa401GenericoSinNombrarElCorreo(t *testing.T) {
-	e := newEnv(thirtyDays)
-	h := api.New(shared.Services{Login: e.login}, nil)
-	w := post(h, "/api/v1/auth/login", `{"email":"nadie@example.test","password":"x"}`)
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d", w.Code)
-	}
-	if strings.Contains(w.Body.String(), "nadie@example.test") || !strings.Contains(w.Body.String(), "invalid_credentials") {
-		t.Fatalf("respuesta inesperada: %s", w.Body.String())
+			assert.Equal(t, tc.expectedStatus, w.Code)
+			assert.Zero(t, e.repo.CreateSessionCalls)
+			assert.Contains(t, w.Body.String(), tc.expectedContains)
+			if tc.expectedAbsent != "" {
+				assert.NotContains(t, w.Body.String(), tc.expectedAbsent)
+			}
+		})
 	}
 }

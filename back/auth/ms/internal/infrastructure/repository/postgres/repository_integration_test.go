@@ -12,9 +12,11 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"superapp/auth/internal/core/domain"
 	coreRepository "superapp/auth/internal/core/ports/repository"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/stretchr/testify/require"
 )
 
 // TestRepositoryPostgresIntegration is opt-in because it runs the real setup
@@ -28,24 +30,18 @@ func TestRepositoryPostgresIntegration(t *testing.T) {
 	defer cancel()
 
 	workingDir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	setup := exec.CommandContext(ctx, "go", "run", "../../../../cmd/setup")
 	setup.Dir = workingDir
 	setup.Env = append(os.Environ(), "AUTH_DATABASE_URL="+dsn, "AUTH_DB_DIR="+filepath.Clean(filepath.Join(workingDir, "../../../../../db")))
-	if output, err := setup.CombinedOutput(); err != nil {
-		t.Fatalf("apply real Auth migrations/seeds: %v\n%s", err, output)
-	}
+	output, err := setup.CombinedOutput()
+	require.NoError(t, err, "apply real Auth migrations/seeds: %s", output)
 
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer db.Close()
-	if err = db.PingContext(ctx); err != nil {
-		t.Fatal(err)
-	}
+	err = db.PingContext(ctx)
+	require.NoError(t, err)
 	r := New(db)
 	userID, _ := newUUID()
 	actorID, _ := newUUID()
@@ -63,24 +59,18 @@ func TestRepositoryPostgresIntegration(t *testing.T) {
 	}
 	t.Cleanup(cleanup)
 
-	if _, err = r.CreateUser(ctx, coreRepository.CreateUserParams{ID: userID, Email: userID + "@integration.test", PasswordHash: "test-hash", FullName: "Integration user"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = r.CreateUser(ctx, coreRepository.CreateUserParams{ID: actorID, Email: actorID + "@integration.test", PasswordHash: "test-hash", FullName: "Integration actor"}); err != nil {
-		t.Fatal(err)
-	}
-	if err = r.CreateRole(ctx, domain.Role{ID: roleID, Code: roleCode, Name: "Integration role", Scope: "TENANT", TenantID: &tenantID, Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err = r.CreatePermission(ctx, domain.Permission{ID: permissionID, Code: permissionCode, Description: "Integration permission"}); err != nil {
-		t.Fatal(err)
-	}
-	if err = r.GrantPermission(ctx, coreRepository.RolePermissionParams{RoleID: roleID, PermissionID: permissionID, TenantID: &tenantID}); err != nil {
-		t.Fatal(err)
-	}
-	if err = r.AssignRole(ctx, coreRepository.AssignRoleParams{UserID: userID, RoleID: roleID, TenantID: &tenantID, ActorID: actorID}); err != nil {
-		t.Fatal(err)
-	}
+	_, err = r.CreateUser(ctx, coreRepository.CreateUserParams{ID: userID, Email: userID + "@integration.test", PasswordHash: "test-hash", FullName: "Integration user"})
+	require.NoError(t, err)
+	_, err = r.CreateUser(ctx, coreRepository.CreateUserParams{ID: actorID, Email: actorID + "@integration.test", PasswordHash: "test-hash", FullName: "Integration actor"})
+	require.NoError(t, err)
+	err = r.CreateRole(ctx, domain.Role{ID: roleID, Code: roleCode, Name: "Integration role", Scope: "TENANT", TenantID: &tenantID, Enabled: true})
+	require.NoError(t, err)
+	err = r.CreatePermission(ctx, domain.Permission{ID: permissionID, Code: permissionCode, Description: "Integration permission"})
+	require.NoError(t, err)
+	err = r.GrantPermission(ctx, coreRepository.RolePermissionParams{RoleID: roleID, PermissionID: permissionID, TenantID: &tenantID})
+	require.NoError(t, err)
+	err = r.AssignRole(ctx, coreRepository.AssignRoleParams{UserID: userID, RoleID: roleID, TenantID: &tenantID, ActorID: actorID})
+	require.NoError(t, err)
 	allowed, err := r.PermissionAllowed(ctx, coreRepository.PermissionAllowedParams{UserID: userID, PermissionCode: permissionCode, TenantID: &tenantID})
 	if err != nil || !allowed {
 		t.Fatalf("tenant permission not effective: allowed=%v err=%v", allowed, err)
@@ -119,9 +109,8 @@ func TestRepositoryPostgresIntegration(t *testing.T) {
 	}); !errors.Is(err, domain.ErrInvalidToken) {
 		t.Fatalf("replayed refresh token accepted: %v", err)
 	}
-	if err = r.RevokeAllSessions(ctx, userID); err != nil {
-		t.Fatal(err)
-	}
+	err = r.RevokeAllSessions(ctx, userID)
+	require.NoError(t, err)
 	if _, err = r.RotateRefresh(ctx, coreRepository.RotateRefreshParams{
 		OldHash: rotatedHash, NewHash: "2222222222222222222222222222222222222222222222222222222222222222", NewTokenID: refreshID, ExpiresAt: expires, Now: time.Now(),
 	}); !errors.Is(err, domain.ErrInvalidToken) {
@@ -145,24 +134,20 @@ func TestRevocationSinkIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer db.Close()
 	sink := &recordingSink{}
 	r := New(db).WithRevocationSink(sink)
 
 	userID, _ := newUUID()
 	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DELETE FROM auth_users WHERE id=$1`, userID) })
-	if _, err = r.CreateUser(ctx, coreRepository.CreateUserParams{ID: userID, Email: userID + "@integration.test", PasswordHash: "h", FullName: "Revocation user"}); err != nil {
-		t.Fatal(err)
-	}
+	_, err = r.CreateUser(ctx, coreRepository.CreateUserParams{ID: userID, Email: userID + "@integration.test", PasswordHash: "h", FullName: "Revocation user"})
+	require.NoError(t, err)
 	expires := time.Now().Add(time.Hour)
 	newSession := func(hash string) string {
 		sid, _ := newUUID()
-		if err := r.CreateSession(ctx, coreRepository.CreateSessionParams{SessionID: sid, UserID: userID, RefreshHash: hash, ExpiresAt: expires}); err != nil {
-			t.Fatal(err)
-		}
+		err := r.CreateSession(ctx, coreRepository.CreateSessionParams{SessionID: sid, UserID: userID, RefreshHash: hash, ExpiresAt: expires})
+		require.NoError(t, err)
 		return sid
 	}
 	// Unique per run: refresh token hashes are globally unique.
@@ -188,28 +173,24 @@ func TestRevocationSinkIntegration(t *testing.T) {
 	}
 
 	s1 := newSession(hash('1'))
-	if err = r.RevokeRefresh(ctx, hash('1')); err != nil {
-		t.Fatal(err)
-	}
+	err = r.RevokeRefresh(ctx, hash('1'))
+	require.NoError(t, err)
 	expect("logout", s1)
 
 	s2 := newSession(hash('2'))
-	if err = r.RevokeSession(ctx, coreRepository.RevokeSessionParams{UserID: userID, SessionID: s2}); err != nil {
-		t.Fatal(err)
-	}
+	err = r.RevokeSession(ctx, coreRepository.RevokeSessionParams{UserID: userID, SessionID: s2})
+	require.NoError(t, err)
 	expect("revoke one session", s2)
 
 	s3, s4 := newSession(hash('3')), newSession(hash('4'))
-	if err = r.RevokeAllSessions(ctx, userID); err != nil {
-		t.Fatal(err)
-	}
+	err = r.RevokeAllSessions(ctx, userID)
+	require.NoError(t, err)
 	expect("logout-all (only still-active sessions)", s3, s4)
 
 	s5 := newSession(hash('5'))
 	next, _ := newUUID()
-	if _, err = r.RotateRefresh(ctx, coreRepository.RotateRefreshParams{OldHash: hash('5'), NewHash: hash('6'), NewTokenID: next, ExpiresAt: expires, Now: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
+	_, err = r.RotateRefresh(ctx, coreRepository.RotateRefreshParams{OldHash: hash('5'), NewHash: hash('6'), NewTokenID: next, ExpiresAt: expires, Now: time.Now()})
+	require.NoError(t, err)
 	if len(sink.got) != 0 {
 		t.Fatalf("a normal refresh revoked something: %v", sink.got)
 	}
@@ -221,8 +202,7 @@ func TestRevocationSinkIntegration(t *testing.T) {
 
 	s8 := newSession(hash('8'))
 	disabled := "DISABLED"
-	if err = r.UpdateUser(ctx, coreRepository.UpdateUserParams{ID: userID, Status: &disabled}); err != nil {
-		t.Fatal(err)
-	}
+	err = r.UpdateUser(ctx, coreRepository.UpdateUserParams{ID: userID, Status: &disabled})
+	require.NoError(t, err)
 	expect("account disabled", s8)
 }

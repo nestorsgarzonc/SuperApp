@@ -5,8 +5,8 @@ package middleware
 // Aislamiento (sin t.Parallel en este paquete: JWT_SECRET, GATEWAY_SECRET y ENV
 // son estado global del proceso):
 //   - entorno        -> fixture controlado con t.Setenv (no hay costura sin refactor).
-//   - checkers       -> stubs con spy (stubComplexChecker, stubUnitChecker, stubStaffChecker).
-//   - siguiente handler -> spy (spyNext) que captura el contexto recibido.
+//   - checkers       -> stubs con logs (stub.ComplexChecker, stub.UnitChecker, stub.StaffChecker).
+//   - siguiente handler -> logs (spy.Next) que captura el contexto recibido.
 //   - respuesta HTTP -> httptest.NewRecorder (sin red ni sockets).
 //   - reloj          -> tokens con expiración relativa (±60 s); nunca se prueba la igualdad
 //     exacta exp==now porque auth.go lee time.Now() sin costura.
@@ -14,22 +14,1410 @@ package middleware
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	apperrors "controldeaccesos/internal/platform/errors"
+	"controldeaccesos/internal/testdoubles/spy"
+	"controldeaccesos/internal/testdoubles/stub"
+	"controldeaccesos/internal/testutil"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+// ---------------------------------------------------------------------------
+// MW-01 … MW-06: validación de tokens HS256 y cabecera Authorization
+// ---------------------------------------------------------------------------
+
+func TestValidateJWT_MW01(t *testing.T) {
+	t.Setenv("JWT_SECRET", unitSecret)
+	t.Setenv("GATEWAY_SECRET", "")
+	user := uuid.NewString()
+	generated, err := GenerateJWTWithExpiry(user, "u@x.co", "GUARD", "", -time.Minute)
+	require.NoError(t, err)
+	hdr := map[string]any{"alg": "HS256", "typ": "JWT"}
+
+	testCases := []struct {
+		name        string
+		token       string
+		expectedErr string // "" = válido
+	}{
+		{
+			name:        "should reject the token as expired when it was generated 1 minute in the past",
+			token:       generated,
+			expectedErr: "token expired",
+		},
+		{
+			name:        "should reject the token as expired when exp is 2 seconds in the past",
+			token:       testutil.ForgeHS256Token(hdr, hsClaims(user, time.Now().Add(-2*time.Second)), unitSecret),
+			expectedErr: "token expired",
+		},
+		{
+			name:        "should accept the token when exp is 60 seconds in the future",
+			token:       testutil.ForgeHS256Token(hdr, hsClaims(user, time.Now().Add(60*time.Second)), unitSecret),
+			expectedErr: "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			claims, validateErr := ValidateJWT(tc.token)
+			next := &spy.Next{}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+
+			rec := serve(AuthMiddleware(next), req)
+
+			if tc.expectedErr == "" {
+				require.NoError(t, validateErr)
+				assert.Equal(t, user, claims.UserID)
+				assert.Equal(t, http.StatusOK, rec.Code)
+				assert.Equal(t, 1, next.Calls)
+				return
+			}
+			assert.EqualError(t, validateErr, tc.expectedErr)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
+			assert.Zero(t, next.Calls)
+			assert.Contains(t, errorMessage(t, rec), tc.expectedErr)
+		})
+	}
+}
+
+func TestValidateJWT_MW02(t *testing.T) {
+	t.Setenv("JWT_SECRET", unitSecret)
+	user := uuid.NewString()
+	good := validToken(t, user, "RESIDENT", "")
+	parts := strings.Split(good, ".")
+	// Escalada de privilegios: se cambia el rol en el payload conservando la firma original.
+	elevated := hsClaims(user, time.Now().Add(time.Hour))
+	elevated["role"] = "ADMIN"
+	// Último carácter de la firma cambiado.
+	replacement := byte('A')
+	if parts[2][len(parts[2])-1] == 'A' {
+		replacement = 'B'
+	}
+
+	testCases := []struct {
+		name        string
+		token       string
+		expectedErr string
+	}{
+		{
+			name:        "should return invalid signature when the payload changed but the signature is the original",
+			token:       parts[0] + "." + testutil.EncodeSegment(elevated) + "." + parts[2],
+			expectedErr: "invalid signature",
+		},
+		{
+			name:        "should return invalid signature when the last signature character changed",
+			token:       parts[0] + "." + parts[1] + "." + parts[2][:len(parts[2])-1] + string(replacement),
+			expectedErr: "invalid signature",
+		},
+		{
+			name:        "should return invalid signature when it was signed with another key",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "HS256", "typ": "JWT"}, hsClaims(user, time.Now().Add(time.Hour)), "otra-clave"),
+			expectedErr: "invalid signature",
+		},
+		{
+			name:        "should return invalid signature when the signature is empty",
+			token:       parts[0] + "." + parts[1] + ".",
+			expectedErr: "invalid signature",
+		},
+		{
+			name:        "should accept the intact token when nothing was tampered (positive control)",
+			token:       good,
+			expectedErr: "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			claims, err := ValidateJWT(tc.token)
+
+			if tc.expectedErr == "" {
+				require.NoError(t, err)
+				assert.Equal(t, "RESIDENT", claims.Role)
+				return
+			}
+			assert.EqualError(t, err, tc.expectedErr)
+		})
+	}
+}
+
+func TestValidateJWT_MW03(t *testing.T) {
+	t.Setenv("JWT_SECRET", unitSecret)
+	user := uuid.NewString()
+	claims := hsClaims(user, time.Now().Add(time.Hour))
+
+	testCases := []struct {
+		name        string
+		token       string
+		expectedErr string // "" = aceptado
+		anyError    bool   // el mensaje exacto no es parte del contrato
+	}{
+		{
+			name:        "should reject with unsupported algorithm when alg is none without signature",
+			token:       testutil.EncodeSegment(map[string]any{"alg": "none", "typ": "JWT"}) + "." + testutil.EncodeSegment(claims) + ".",
+			expectedErr: "unsupported JWT algorithm",
+		},
+		{
+			name:        "should reject with unsupported algorithm when alg is HS512 with a valid signature",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "HS512", "typ": "JWT"}, claims, unitSecret),
+			expectedErr: "unsupported JWT algorithm",
+		},
+		{
+			name:        "should reject with unsupported algorithm when alg is lowercase hs256",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "hs256", "typ": "JWT"}, claims, unitSecret),
+			expectedErr: "unsupported JWT algorithm",
+		},
+		{
+			name:        "should reject with unsupported algorithm when alg is missing",
+			token:       testutil.ForgeHS256Token(map[string]any{"typ": "JWT"}, claims, unitSecret),
+			expectedErr: "unsupported JWT algorithm",
+		},
+		{
+			name:        "should reject with unsupported type when typ is JWS",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "HS256", "typ": "JWS"}, claims, unitSecret),
+			expectedErr: "unsupported JWT type",
+		},
+		{
+			name:        "should accept the token when typ is missing",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "HS256"}, claims, unitSecret),
+			expectedErr: "",
+		},
+		{
+			name:        "should reject the token when RS256 is not configured",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "RS256", "typ": "JWT"}, claims, unitSecret),
+			anyError:    true,
+			expectedErr: "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ValidateJWT(tc.token)
+
+			switch {
+			case tc.expectedErr == "" && !tc.anyError:
+				require.NoError(t, err)
+				assert.Equal(t, user, got.UserID)
+			case tc.anyError:
+				assert.Error(t, err)
+				assert.Nil(t, got, "no debe devolver claims")
+			default:
+				assert.EqualError(t, err, tc.expectedErr)
+				assert.Nil(t, got)
+			}
+		})
+	}
+}
+
+func TestValidateJWT_MW04(t *testing.T) {
+	t.Setenv("JWT_SECRET", unitSecret)
+	okHdr := testutil.EncodeSegment(map[string]any{"alg": "HS256", "typ": "JWT"})
+	okPayload := testutil.EncodeSegment(hsClaims(uuid.NewString(), time.Now().Add(time.Hour)))
+	notJSON := base64.RawURLEncoding.EncodeToString([]byte("no-json"))
+
+	testCases := []struct {
+		name        string
+		token       string
+		expectedErr string // subcadena
+	}{
+		{
+			name:        "should return invalid token format when the token is empty",
+			token:       "",
+			expectedErr: "invalid token format",
+		},
+		{
+			name:        "should return invalid token format when the token has one part",
+			token:       "abc",
+			expectedErr: "invalid token format",
+		},
+		{
+			name:        "should return invalid token format when the token has two parts",
+			token:       okHdr + "." + okPayload,
+			expectedErr: "invalid token format",
+		},
+		{
+			name:        "should return invalid token format when the token has four parts",
+			token:       okHdr + "." + okPayload + ".x.y",
+			expectedErr: "invalid token format",
+		},
+		{
+			name:        "should fail to decode the header when it is not base64",
+			token:       "***." + okPayload + ".sig",
+			expectedErr: "failed to decode header",
+		},
+		{
+			name:        "should fail to parse the header when it is base64 but not json",
+			token:       notJSON + "." + okPayload + ".sig",
+			expectedErr: "failed to parse header",
+		},
+		{
+			name:        "should fail to decode the payload when it is not base64",
+			token:       okHdr + ".***.sig",
+			expectedErr: "failed to decode payload",
+		},
+		{
+			name:        "should fail to parse the claims when the payload is base64 but not json",
+			token:       okHdr + "." + notJSON + ".sig",
+			expectedErr: "failed to parse claims",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			claims, err := ValidateJWT(tc.token)
+
+			assert.ErrorContains(t, err, tc.expectedErr)
+			assert.Nil(t, claims)
+		})
+	}
+}
+
+func TestValidateJWT_MW05(t *testing.T) {
+	testCases := []struct {
+		name        string
+		secret      string
+		expectedErr string
+	}{
+		{
+			name:        "should neither validate, generate nor authenticate when JWT_SECRET is empty",
+			secret:      "",
+			expectedErr: "JWT_SECRET not configured",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("JWT_SECRET", tc.secret)
+			user := uuid.NewString()
+			// Token firmado con la clave vacía: el atacante supone que "sin secreto" valida cualquier cosa.
+			forged := testutil.ForgeHS256Token(map[string]any{"alg": "HS256", "typ": "JWT"}, hsClaims(user, time.Now().Add(time.Hour)), "")
+			next := &spy.Next{}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Authorization", "Bearer "+forged)
+
+			_, validateErr := ValidateJWT(forged)
+			token, generateErr := GenerateJWT(user, "u@x.co", "GUARD", "")
+			rec := serve(AuthMiddleware(next), req)
+
+			assert.EqualError(t, validateErr, tc.expectedErr)
+			assert.EqualError(t, generateErr, tc.expectedErr)
+			assert.Empty(t, token)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
+			assert.Zero(t, next.Calls)
+		})
+	}
+}
+
+func TestAuthMiddleware_MW06(t *testing.T) {
+	t.Setenv("JWT_SECRET", unitSecret)
+	t.Setenv("GATEWAY_SECRET", "")
+	user, cx := uuid.NewString(), uuid.NewString()
+	good := validToken(t, user, "GUARD", cx)
+
+	testCases := []struct {
+		name           string
+		header         string
+		setHeader      bool
+		expectedStatus int
+		expectedMsg    string
+	}{
+		{
+			name:           "should return 401 when the header is missing",
+			expectedStatus: 401,
+			expectedMsg:    "Missing authorization header",
+		},
+		{
+			name:           "should return 401 when the scheme is Token",
+			header:         "Token " + good,
+			setHeader:      true,
+			expectedStatus: 401,
+			expectedMsg:    "Invalid authorization header format",
+		},
+		{
+			name:           "should return 401 when Bearer has no token",
+			header:         "Bearer",
+			setHeader:      true,
+			expectedStatus: 401,
+			expectedMsg:    "Invalid authorization header format",
+		},
+		{
+			name:           "should return 401 when Bearer has two tokens",
+			header:         "Bearer a b",
+			setHeader:      true,
+			expectedStatus: 401,
+			expectedMsg:    "Invalid authorization header format",
+		},
+		{
+			name:           "should return 401 when the scheme is lowercase",
+			header:         "bearer " + good,
+			setHeader:      true,
+			expectedStatus: 401,
+			expectedMsg:    "Invalid authorization header format",
+		},
+		{
+			name:           "should return 401 when Bearer carries a garbage token",
+			header:         "Bearer basura",
+			setHeader:      true,
+			expectedStatus: 401,
+			expectedMsg:    "Invalid token:",
+		},
+		{
+			name:           "should return 200 and load the identity when the Bearer token is valid",
+			header:         "Bearer " + good,
+			setHeader:      true,
+			expectedStatus: 200,
+			expectedMsg:    "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			next := &spy.Next{}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			if tc.setHeader {
+				req.Header.Set("Authorization", tc.header)
+			}
+
+			rec := serve(AuthMiddleware(next), req)
+
+			require.Equal(t, tc.expectedStatus, rec.Code)
+			if tc.expectedStatus != 200 {
+				assert.Zero(t, next.Calls, "next no debe ejecutarse")
+				assert.Contains(t, errorMessage(t, rec), tc.expectedMsg)
+				return
+			}
+			require.Equal(t, 1, next.Calls)
+			assert.Equal(t, user, GetUserID(next.Ctx))
+			assert.Equal(t, cx, GetComplexID(next.Ctx))
+			assert.Equal(t, "GUARD", GetUserRole(next.Ctx))
+			email, _ := next.Ctx.Value(EmailKey).(string)
+			assert.Equal(t, "u@x.co", email)
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// MW-07: identidad inyectada por el gateway (complementa MW-E1..E4)
+// ---------------------------------------------------------------------------
+
+func TestAuthMiddleware_MW07(t *testing.T) {
+	t.Setenv("GATEWAY_SECRET", "gw-unit-secret")
+	t.Setenv("JWT_SECRET", unitSecret)
+	user, cx := uuid.NewString(), uuid.NewString()
+	validJWT := validToken(t, uuid.NewString(), "ADMIN", "")
+	const notGateway = "request did not come through the gateway"
+
+	testCases := []struct {
+		name            string
+		headers         map[string]string
+		expectedStatus  int
+		expectedMsg     string
+		expectedUser    string
+		expectedComplex string
+		expectedRole    string
+	}{
+		{
+			name:            "should return 401 when the gateway secret is wrong",
+			headers:         map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user},
+			expectedStatus:  401,
+			expectedMsg:     notGateway,
+			expectedUser:    "",
+			expectedComplex: "",
+			expectedRole:    "",
+		},
+		{
+			name:            "should return 401 when the secret has the right prefix but is longer",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret-x", "X-User-ID": user},
+			expectedStatus:  401,
+			expectedMsg:     notGateway,
+			expectedUser:    "",
+			expectedComplex: "",
+			expectedRole:    "",
+		},
+		{
+			name:            "should return 401 when the secret is right but X-User-ID is missing",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret"},
+			expectedStatus:  401,
+			expectedMsg:     "authentication required",
+			expectedUser:    "",
+			expectedComplex: "",
+			expectedRole:    "",
+		},
+		{
+			name:            "should return 401 when X-Complex-ID is invalid",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": "no-uuid"},
+			expectedStatus:  401,
+			expectedMsg:     "invalid complex ID format",
+			expectedUser:    "",
+			expectedComplex: "",
+			expectedRole:    "",
+		},
+		{
+			name:            "should normalize the role to GUARD when it has spaces and lowercase",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": cx, "X-Complex-Role": "  guard "},
+			expectedStatus:  200,
+			expectedUser:    user,
+			expectedComplex: cx,
+			expectedRole:    "GUARD",
+			expectedMsg:     "",
+		},
+		{
+			name:            "should not set a role in the context when no role is sent",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": cx},
+			expectedStatus:  200,
+			expectedUser:    user,
+			expectedComplex: cx,
+			expectedMsg:     "",
+			expectedRole:    "",
+		},
+		{
+			name:            "should return 401 and not fall back to a valid JWT when the gateway secret is wrong",
+			headers:         map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user, "Authorization": "Bearer " + validJWT},
+			expectedStatus:  401,
+			expectedMsg:     notGateway,
+			expectedUser:    "",
+			expectedComplex: "",
+			expectedRole:    "",
+		},
+		{
+			name:            "should prefer the gateway identity when a valid JWT is also sent",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "Authorization": "Bearer " + validJWT},
+			expectedStatus:  200,
+			expectedUser:    user,
+			expectedMsg:     "",
+			expectedComplex: "",
+			expectedRole:    "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			next := &spy.Next{}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+
+			rec := serve(AuthMiddleware(next), req)
+
+			require.Equal(t, tc.expectedStatus, rec.Code)
+			if tc.expectedStatus != 200 {
+				assert.Zero(t, next.Calls, "next no debe ejecutarse")
+				assert.Equal(t, tc.expectedMsg, errorMessage(t, rec))
+				return
+			}
+			require.Equal(t, 1, next.Calls)
+			assert.Equal(t, tc.expectedUser, GetUserID(next.Ctx))
+			assert.Equal(t, tc.expectedComplex, GetComplexID(next.Ctx))
+			assert.Equal(t, tc.expectedRole, GetUserRole(next.Ctx))
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// MW-08 / MW-08b: RequireComplexAccessMiddleware
+// ---------------------------------------------------------------------------
+
+func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
+	user, cx := uuid.New(), uuid.New()
+	boom := errors.New("db down")
+
+	testCases := []struct {
+		name           string
+		ctxUser        string
+		complexHeader  string
+		checker        *stub.ComplexChecker
+		expectedStatus int
+		expectedMsg    string
+		expectedCalls  int
+	}{
+		{
+			name:           "should return 401 when there is no user",
+			complexHeader:  cx.String(),
+			checker:        &stub.ComplexChecker{OK: true},
+			expectedStatus: 401,
+			expectedMsg:    "authentication required",
+			expectedCalls:  0,
+		},
+		{
+			name:           "should return 401 when the user is not a uuid",
+			ctxUser:        "admin",
+			complexHeader:  cx.String(),
+			checker:        &stub.ComplexChecker{OK: true},
+			expectedStatus: 401,
+			expectedMsg:    "invalid user ID",
+			expectedCalls:  0,
+		},
+		{
+			name:           "should return 400 when there is no complex",
+			ctxUser:        user.String(),
+			checker:        &stub.ComplexChecker{OK: true},
+			expectedStatus: 400,
+			expectedMsg:    "complex ID is required",
+			expectedCalls:  0,
+		},
+		{
+			name:           "should return 400 when the complex is invalid",
+			ctxUser:        user.String(),
+			complexHeader:  "xyz",
+			checker:        &stub.ComplexChecker{OK: true},
+			expectedStatus: 400,
+			expectedMsg:    "invalid complex ID format",
+			expectedCalls:  0,
+		},
+		{
+			name:           "should return 500 when the checker fails",
+			ctxUser:        user.String(),
+			complexHeader:  cx.String(),
+			checker:        &stub.ComplexChecker{Err: boom},
+			expectedStatus: 500,
+			expectedMsg:    "failed to verify complex access",
+			expectedCalls:  1,
+		},
+		{
+			name:           "should still return 500 when the checker fails even with ok=true",
+			ctxUser:        user.String(),
+			complexHeader:  cx.String(),
+			checker:        &stub.ComplexChecker{OK: true, Err: boom},
+			expectedStatus: 500,
+			expectedMsg:    "failed to verify complex access",
+			expectedCalls:  1,
+		},
+		{
+			name:           "should return 403 when the user does not belong to the complex",
+			ctxUser:        user.String(),
+			complexHeader:  cx.String(),
+			checker:        &stub.ComplexChecker{OK: false},
+			expectedStatus: 403,
+			expectedMsg:    "you do not have access to this complex",
+			expectedCalls:  1,
+		},
+		{
+			name:           "should run the handler when the user belongs to the complex",
+			ctxUser:        user.String(),
+			complexHeader:  cx.String(),
+			checker:        &stub.ComplexChecker{OK: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+			expectedMsg:    "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			next := &spy.Next{}
+			req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctxWithUser(tc.ctxUser, "", ""))
+			if tc.complexHeader != "" {
+				req.Header.Set("X-Complex-ID", tc.complexHeader)
+			}
+
+			rec := serve(RequireComplexAccessMiddleware(tc.checker)(next), req)
+
+			require.Equal(t, tc.expectedStatus, rec.Code)
+			assert.Equal(t, tc.expectedCalls, tc.checker.Calls)
+			if tc.expectedStatus != 200 {
+				assert.Zero(t, next.Calls, "next no debe ejecutarse")
+				assert.Equal(t, tc.expectedMsg, errorMessage(t, rec))
+				return
+			}
+			assert.Equal(t, 1, next.Calls)
+			assert.Equal(t, cx.String(), GetComplexID(next.Ctx))
+			assert.Equal(t, user, tc.checker.GotUser)
+			assert.Equal(t, cx, tc.checker.GotComplex)
+			assert.Equal(t, user.String(), GetUserID(next.Ctx), "el usuario debe conservarse en el contexto")
+		})
+	}
+}
+
+func TestRequireComplexAccessMiddleware_MW08b(t *testing.T) {
+	user := uuid.New().String()
+	ids := make([]string, 6)
+	for i := range ids {
+		ids[i] = uuid.NewString()
+	}
+	type sources struct {
+		urlComplexId, urlComplex_id, claim, header, qComplex_id, qComplexId string
+	}
+
+	testCases := []struct {
+		name            string
+		in              sources
+		expectedComplex string // "" => 400
+		expectedMsg     string
+	}{
+		{
+			name:            "should pick the complexId url param when every source is present",
+			in:              sources{ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]},
+			expectedComplex: ids[0],
+			expectedMsg:     "",
+		},
+		{
+			name:            "should pick complex_id when there is no complexId param",
+			in:              sources{"", ids[1], ids[2], ids[3], ids[4], ids[5]},
+			expectedComplex: ids[1],
+			expectedMsg:     "",
+		},
+		{
+			name:            "should pick the claim when there are no url params",
+			in:              sources{"", "", ids[2], ids[3], ids[4], ids[5]},
+			expectedComplex: ids[2],
+			expectedMsg:     "",
+		},
+		{
+			name:            "should pick the header when there is no claim",
+			in:              sources{"", "", "", ids[3], ids[4], ids[5]},
+			expectedComplex: ids[3],
+			expectedMsg:     "",
+		},
+		{
+			name:            "should pick the complex_id query when there is no header",
+			in:              sources{"", "", "", "", ids[4], ids[5]},
+			expectedComplex: ids[4],
+			expectedMsg:     "",
+		},
+		{
+			name:            "should pick the complexId query when it is the only source",
+			in:              sources{"", "", "", "", "", ids[5]},
+			expectedComplex: ids[5],
+			expectedMsg:     "",
+		},
+		{
+			name:            "should return 400 when the url param is invalid even if the claim is valid",
+			in:              sources{"basura", "", ids[2], "", "", ""},
+			expectedMsg:     "invalid complex ID format",
+			expectedComplex: "",
+		},
+		{
+			name:            "should return 400 when the claim is invalid even if the header is valid",
+			in:              sources{"", "", "basura", ids[3], "", ""},
+			expectedMsg:     "invalid complex ID format",
+			expectedComplex: "",
+		},
+		{
+			name:            "should return 400 when the header is invalid even if the query is valid",
+			in:              sources{"", "", "", "basura", ids[4], ""},
+			expectedMsg:     "invalid complex ID format",
+			expectedComplex: "",
+		},
+		{
+			name:            "should ignore later invalid candidates when an earlier one is valid",
+			in:              sources{"", "", ids[2], "basura", "basura", "basura"},
+			expectedComplex: ids[2],
+			expectedMsg:     "",
+		},
+		{
+			name:            "should return 400 when there is no source at all",
+			in:              sources{},
+			expectedMsg:     "complex ID is required",
+			expectedComplex: "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			checker := &stub.ComplexChecker{OK: true}
+			next := &spy.Next{}
+			query := url.Values{}
+			if tc.in.qComplex_id != "" {
+				query.Set("complex_id", tc.in.qComplex_id)
+			}
+			if tc.in.qComplexId != "" {
+				query.Set("complexId", tc.in.qComplexId)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/?"+query.Encode(), nil)
+			req = req.WithContext(ctxWithUser(user, tc.in.claim, ""))
+			if tc.in.header != "" {
+				req.Header.Set("X-Complex-ID", tc.in.header)
+			}
+			var params []string
+			if tc.in.urlComplexId != "" {
+				params = append(params, "complexId", tc.in.urlComplexId)
+			}
+			if tc.in.urlComplex_id != "" {
+				params = append(params, "complex_id", tc.in.urlComplex_id)
+			}
+			req = testutil.WithURLParams(req, params...)
+
+			rec := serve(RequireComplexAccessMiddleware(checker)(next), req)
+
+			if tc.expectedComplex == "" {
+				assert.Equal(t, http.StatusBadRequest, rec.Code)
+				assert.Zero(t, checker.Calls)
+				assert.Zero(t, next.Calls)
+				assert.Equal(t, tc.expectedMsg, errorMessage(t, rec))
+				return
+			}
+			assert.Equal(t, 200, rec.Code)
+			assert.Equal(t, tc.expectedComplex, checker.GotComplex.String())
+			assert.Equal(t, tc.expectedComplex, GetComplexID(next.Ctx))
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// MW-09: RequireUnitAccessMiddleware
+// ---------------------------------------------------------------------------
+
+func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
+	user, unit, other := uuid.New(), uuid.New(), uuid.New()
+	boom := errors.New("db down")
+
+	testCases := []struct {
+		name           string
+		ctxUser        string
+		urlUnitId      string // param "unitId"
+		urlUnit_id     string // param "unit_id"
+		qUnit_id       string // query unit_id
+		qUnitId        string // query unitId
+		checker        *stub.UnitChecker
+		expectedStatus int
+		expectedMsg    string
+		expectedCalls  int
+		expectedUnit   uuid.UUID
+	}{
+		{
+			name:           "should return 401 when there is no user",
+			urlUnitId:      unit.String(),
+			checker:        &stub.UnitChecker{OK: true},
+			expectedStatus: 401,
+			expectedMsg:    "authentication required",
+			expectedCalls:  0,
+			expectedUnit:   uuid.Nil,
+		},
+		{
+			name:           "should return 401 when the user is not a uuid",
+			ctxUser:        "admin",
+			urlUnitId:      unit.String(),
+			checker:        &stub.UnitChecker{OK: true},
+			expectedStatus: 401,
+			expectedMsg:    "authentication required",
+			expectedCalls:  0,
+			expectedUnit:   uuid.Nil,
+		},
+		{
+			name:           "should return 400 when there is no unit",
+			ctxUser:        user.String(),
+			checker:        &stub.UnitChecker{OK: true},
+			expectedStatus: 400,
+			expectedMsg:    "unit ID is required",
+			expectedCalls:  0,
+			expectedUnit:   uuid.Nil,
+		},
+		{
+			name:           "should return 400 when the unit is invalid",
+			ctxUser:        user.String(),
+			urlUnitId:      "xyz",
+			checker:        &stub.UnitChecker{OK: true},
+			expectedStatus: 400,
+			expectedMsg:    "invalid unit ID format",
+			expectedCalls:  0,
+			expectedUnit:   uuid.Nil,
+		},
+		{
+			name:           "should return 500 when the checker fails",
+			ctxUser:        user.String(),
+			urlUnitId:      unit.String(),
+			checker:        &stub.UnitChecker{Err: boom},
+			expectedStatus: 500,
+			expectedMsg:    "failed to verify unit access",
+			expectedCalls:  1,
+			expectedUnit:   unit,
+		},
+		{
+			name:           "should return 403 when the user does not belong to the unit",
+			ctxUser:        user.String(),
+			urlUnitId:      unit.String(),
+			checker:        &stub.UnitChecker{OK: false},
+			expectedStatus: 403,
+			expectedMsg:    "you do not have access to this unit",
+			expectedCalls:  1,
+			expectedUnit:   unit,
+		},
+		{
+			name:           "should run the handler when the unitId url param belongs to the user",
+			ctxUser:        user.String(),
+			urlUnitId:      unit.String(),
+			checker:        &stub.UnitChecker{OK: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+			expectedUnit:   unit,
+			expectedMsg:    "",
+		},
+		{
+			name:           "should read the unit_id url param when it is the only source",
+			ctxUser:        user.String(),
+			urlUnit_id:     unit.String(),
+			checker:        &stub.UnitChecker{OK: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+			expectedUnit:   unit,
+			expectedMsg:    "",
+		},
+		{
+			name:           "should read the unit_id query when it is the only source",
+			ctxUser:        user.String(),
+			qUnit_id:       unit.String(),
+			checker:        &stub.UnitChecker{OK: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+			expectedUnit:   unit,
+			expectedMsg:    "",
+		},
+		{
+			name:           "should read the unitId query when it is the only source",
+			ctxUser:        user.String(),
+			qUnitId:        unit.String(),
+			checker:        &stub.UnitChecker{OK: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+			expectedUnit:   unit,
+			expectedMsg:    "",
+		},
+		{
+			name:           "should prefer the url param over the query when both are present",
+			ctxUser:        user.String(),
+			urlUnitId:      unit.String(),
+			qUnit_id:       other.String(),
+			checker:        &stub.UnitChecker{OK: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+			expectedUnit:   unit,
+			expectedMsg:    "",
+		},
+		{
+			name:           "should return 400 when the first candidate is invalid even if the query is valid",
+			ctxUser:        user.String(),
+			urlUnitId:      "basura",
+			qUnit_id:       unit.String(),
+			checker:        &stub.UnitChecker{OK: true},
+			expectedStatus: 400,
+			expectedMsg:    "invalid unit ID format",
+			expectedCalls:  0,
+			expectedUnit:   uuid.Nil,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			next := &spy.Next{}
+			query := url.Values{}
+			if tc.qUnit_id != "" {
+				query.Set("unit_id", tc.qUnit_id)
+			}
+			if tc.qUnitId != "" {
+				query.Set("unitId", tc.qUnitId)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/?"+query.Encode(), nil).WithContext(ctxWithUser(tc.ctxUser, "", ""))
+			var params []string
+			if tc.urlUnitId != "" {
+				params = append(params, "unitId", tc.urlUnitId)
+			}
+			if tc.urlUnit_id != "" {
+				params = append(params, "unit_id", tc.urlUnit_id)
+			}
+			req = testutil.WithURLParams(req, params...)
+
+			rec := serve(RequireUnitAccessMiddleware(tc.checker)(next), req)
+
+			require.Equal(t, tc.expectedStatus, rec.Code)
+			assert.Equal(t, tc.expectedCalls, tc.checker.Calls)
+			if tc.expectedCalls > 0 {
+				assert.Equal(t, tc.expectedUnit, tc.checker.GotUnit)
+				assert.Equal(t, user, tc.checker.GotUser)
+			}
+			if tc.expectedStatus != 200 {
+				assert.Zero(t, next.Calls, "next no debe ejecutarse")
+				assert.Equal(t, tc.expectedMsg, errorMessage(t, rec))
+				return
+			}
+			assert.Equal(t, 1, next.Calls)
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// MW-10: RequireRoleMiddleware
+// ---------------------------------------------------------------------------
+
+func TestRequireRoleMiddleware_MW10(t *testing.T) {
+	testCases := []struct {
+		name           string
+		role           string
+		allowed        []string
+		expectedStatus int
+	}{
+		{
+			name:           "should run the handler when the role is in the list",
+			role:           "GUARD",
+			allowed:        []string{"GUARD", "ADMIN"},
+			expectedStatus: 200,
+		},
+		{
+			name:           "should run the handler when the role is the second of the list",
+			role:           "ADMIN",
+			allowed:        []string{"GUARD", "ADMIN"},
+			expectedStatus: 200,
+		},
+		{
+			name:           "should return 403 when the role is not in the list",
+			role:           "RESIDENT",
+			allowed:        []string{"GUARD", "ADMIN"},
+			expectedStatus: 403,
+		},
+		{
+			name:           "should return 403 when there is no role in the context",
+			role:           "",
+			allowed:        []string{"GUARD", "ADMIN"},
+			expectedStatus: 403,
+		},
+		{
+			name:           "should return 403 when the allowed list is empty",
+			role:           "ADMIN",
+			allowed:        nil,
+			expectedStatus: 403,
+		},
+		{
+			name:           "should return 403 when the role differs only by case",
+			role:           "guard",
+			allowed:        []string{"GUARD"},
+			expectedStatus: 403,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			next := &spy.Next{}
+			req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctxWithUser("", "", tc.role))
+
+			rec := serve(RequireRoleMiddleware(tc.allowed...)(next), req)
+
+			require.Equal(t, tc.expectedStatus, rec.Code)
+			if tc.expectedStatus == 200 {
+				assert.Equal(t, 1, next.Calls)
+				return
+			}
+			assert.Zero(t, next.Calls, "next no debe ejecutarse")
+			assert.Equal(t, "your role does not have access to this operation", errorMessage(t, rec))
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// MW-11: OptionalAuthMiddleware
+// ---------------------------------------------------------------------------
+
+func TestOptionalAuthMiddleware_MW11(t *testing.T) {
+	t.Setenv("JWT_SECRET", unitSecret)
+	t.Setenv("GATEWAY_SECRET", "")
+	user, cx := uuid.NewString(), uuid.NewString()
+	good := validToken(t, user, "GUARD", cx)
+	expired, _ := GenerateJWTWithExpiry(user, "u@x.co", "GUARD", cx, -time.Minute)
+	tampered := good[:len(good)-2] + "AA"
+	if tampered == good {
+		tampered = good[:len(good)-2] + "BB"
+	}
+
+	testCases := []struct {
+		name         string
+		header       string
+		setHeader    bool
+		expectedUser string
+	}{
+		{
+			name:         "should continue without identity when there is no header",
+			header:       "",
+			setHeader:    false,
+			expectedUser: "",
+		},
+		{
+			name:         "should continue without identity when the token is garbage",
+			header:       "Bearer basura",
+			setHeader:    true,
+			expectedUser: "",
+		},
+		{
+			name:         "should continue without identity when the token is expired",
+			header:       "Bearer " + expired,
+			setHeader:    true,
+			expectedUser: "",
+		},
+		{
+			name:         "should continue without identity when the signature was tampered",
+			header:       "Bearer " + tampered,
+			setHeader:    true,
+			expectedUser: "",
+		},
+		{
+			name:         "should continue without identity when the scheme is not Bearer",
+			header:       "Token " + good,
+			setHeader:    true,
+			expectedUser: "",
+		},
+		{
+			name:         "should load the identity when the token is valid",
+			header:       "Bearer " + good,
+			setHeader:    true,
+			expectedUser: user,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			next := &spy.Next{}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			if tc.setHeader {
+				req.Header.Set("Authorization", tc.header)
+			}
+
+			rec := serve(OptionalAuthMiddleware(next), req)
+
+			assert.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, 1, next.Calls)
+			assert.Equal(t, tc.expectedUser, GetUserID(next.Ctx))
+			if tc.expectedUser != "" {
+				assert.Equal(t, cx, GetComplexID(next.Ctx))
+				assert.Equal(t, "GUARD", GetUserRole(next.Ctx))
+				return
+			}
+			assert.Empty(t, GetComplexID(next.Ctx), "no debe haber identidad parcial")
+			assert.Empty(t, GetUserRole(next.Ctx), "no debe haber identidad parcial")
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// MW-12: ApplyEnvironmentAuth
+// ---------------------------------------------------------------------------
+
+func TestApplyEnvironmentAuth_MW12(t *testing.T) {
+	t.Setenv("JWT_SECRET", unitSecret)
+	t.Setenv("GATEWAY_SECRET", "")
+	user := uuid.NewString()
+	good := validToken(t, user, "GUARD", "")
+
+	testCases := []struct {
+		name           string
+		env            string
+		token          string // "" = sin cabecera
+		expectedStatus int
+		expectedUser   string
+		expectedCalled bool
+	}{
+		{
+			name:           "should require a token when ENV is empty",
+			env:            "",
+			expectedStatus: 401,
+			expectedUser:   "",
+			expectedCalled: false,
+		},
+		{
+			name:           "should require a token when ENV is production",
+			env:            "production",
+			expectedStatus: 401,
+			expectedUser:   "",
+			expectedCalled: false,
+		},
+		{
+			name:           "should load the user when ENV is production and the token is valid",
+			env:            "production",
+			token:          good,
+			expectedStatus: 200,
+			expectedUser:   user,
+			expectedCalled: true,
+		},
+		{
+			name:           "should require a token when ENV is an unknown value like staging",
+			env:            "staging",
+			expectedStatus: 401,
+			expectedUser:   "",
+			expectedCalled: false,
+		},
+		{
+			name:           "should require a token when ENV is Development with a capital (fail-closed)",
+			env:            "Development",
+			expectedStatus: 401,
+			expectedUser:   "",
+			expectedCalled: false,
+		},
+		{
+			name:           "should let the request pass when ENV is development and there is no token",
+			env:            "development",
+			expectedStatus: 200,
+			expectedCalled: true,
+			expectedUser:   "",
+		},
+		{
+			name:           "should pass without a user when ENV is development and the token is invalid",
+			env:            "development",
+			token:          "basura",
+			expectedStatus: 200,
+			expectedCalled: true,
+			expectedUser:   "",
+		},
+		{
+			name:           "should load the user when ENV is development and the token is valid",
+			env:            "development",
+			token:          good,
+			expectedStatus: 200,
+			expectedUser:   user,
+			expectedCalled: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ENV", tc.env)
+			next := &spy.Next{}
+			r := chi.NewRouter()
+			ApplyEnvironmentAuth(r)
+			r.Get("/", next.ServeHTTP)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			if tc.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+
+			rec := serve(r, req)
+
+			assert.Equal(t, tc.expectedStatus, rec.Code)
+			assert.Equal(t, tc.expectedCalled, next.Calls == 1)
+			if tc.expectedCalled {
+				assert.Equal(t, tc.expectedUser, GetUserID(next.Ctx))
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// MW-13 / MW-14: casos adicionales (helpers de contexto, generación de JWT, RequireStaff)
+// ---------------------------------------------------------------------------
+
+func TestGenerateJWT_MW13(t *testing.T) {
+	t.Setenv("JWT_SECRET", unitSecret)
+	user, cx := uuid.NewString(), uuid.NewString()
+	empty := context.Background()
+
+	testCases := []struct {
+		name             string
+		check            func(t *testing.T) map[string]any
+		expectedResponse map[string]any
+	}{
+		{
+			name: "should return coherent claims with a ~24h lifetime when a JWT is generated",
+			check: func(t *testing.T) map[string]any {
+				before := time.Now().Unix()
+				token := validToken(t, user, "ADMIN", cx)
+				after := time.Now().Unix()
+
+				c, err := ValidateJWT(token)
+
+				require.NoError(t, err)
+				keepsUserIDResult := c.UserID == user
+				emailResult := c.Email
+				roleResult := c.Role
+				keepsComplexIDResult := c.ComplexID == cx
+				assert.GreaterOrEqual(t, c.IssuedAt, before)
+				assert.LessOrEqual(t, c.IssuedAt, after)
+				// Margen de ±2 s alrededor de 24 h por redondeo a segundos.
+				assert.InDelta(t, int64(24*time.Hour/time.Second), c.ExpiresAt-c.IssuedAt, 2)
+				return map[string]any{
+					"keepsUserID":    keepsUserIDResult,
+					"email":          emailResult,
+					"role":           roleResult,
+					"keepsComplexID": keepsComplexIDResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"keepsUserID":    true,
+				"email":          "u@x.co",
+				"role":           "ADMIN",
+				"keepsComplexID": true,
+			},
+		},
+		{
+			name: "should return empty strings when the context has no values",
+			check: func(t *testing.T) map[string]any {
+				emptyUserIDResult := len(GetUserID(empty)) == 0
+				emptyComplexIDResult := len(GetComplexID(empty)) == 0
+				emptyRoleResult := len(GetUserRole(empty)) == 0
+				return map[string]any{
+					"emptyUserID":    emptyUserIDResult,
+					"emptyComplexID": emptyComplexIDResult,
+					"emptyRole":      emptyRoleResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"emptyUserID":    true,
+				"emptyComplexID": true,
+				"emptyRole":      true,
+			},
+		},
+		{
+			name: "should fail when GetUserIDAsUUID has no user",
+			check: func(t *testing.T) map[string]any {
+				_, err := GetUserIDAsUUID(empty)
+				failsResult := err != nil
+				return map[string]any{
+					"fails": failsResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"fails": true,
+			},
+		},
+		{
+			name: "should fail when GetComplexIDAsUUID has no complex",
+			check: func(t *testing.T) map[string]any {
+				_, err := GetComplexIDAsUUID(empty)
+				failsResult := err != nil
+				return map[string]any{
+					"fails": failsResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"fails": true,
+			},
+		},
+		{
+			name: "should fail when GetUserIDAsUUID has a non-uuid value",
+			check: func(t *testing.T) map[string]any {
+				_, err := GetUserIDAsUUID(ctxWithUser("no-uuid", "", ""))
+				failsResult := err != nil
+				return map[string]any{
+					"fails": failsResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"fails": true,
+			},
+		},
+		{
+			name: "should fail when GetComplexIDAsUUID has a non-uuid value",
+			check: func(t *testing.T) map[string]any {
+				_, err := GetComplexIDAsUUID(ctxWithUser("", "no-uuid", ""))
+				failsResult := err != nil
+				return map[string]any{
+					"fails": failsResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"fails": true,
+			},
+		},
+		{
+			name: "should not count a non-string value as the user when it sits under the same key",
+			check: func(t *testing.T) map[string]any {
+				emptyUserIDResult := len(GetUserID(context.WithValue(empty, UserIDKey, 42))) == 0
+				return map[string]any{
+					"emptyUserID": emptyUserIDResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"emptyUserID": true,
+			},
+		},
+		{
+			name: "should return the user as uuid when the context has a valid user",
+			check: func(t *testing.T) map[string]any {
+				got, err := GetUserIDAsUUID(ctxWithUser(user, "", ""))
+
+				require.NoError(t, err)
+				returnsUserResult := got.String() == user
+				return map[string]any{
+					"returnsUser": returnsUserResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"returnsUser": true,
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			response := tc.check(t)
+
+			assert.Equal(t, tc.expectedResponse, response)
+		})
+	}
+}
+
+func TestRequireStaffMiddleware_MW14(t *testing.T) {
+	user, cx := uuid.NewString(), uuid.NewString()
+
+	testCases := []struct {
+		name           string
+		ctx            context.Context
+		checker        *stub.StaffChecker
+		expectedStatus int
+		expectedCalls  int
+	}{
+		{
+			name:           "should return 401 when there is no user",
+			ctx:            ctxWithUser("", cx, "GUARD"),
+			checker:        &stub.StaffChecker{OK: true},
+			expectedStatus: 401,
+			expectedCalls:  0,
+		},
+		{
+			name:           "should return 401 when the user is not a uuid",
+			ctx:            ctxWithUser("x", cx, "GUARD"),
+			checker:        &stub.StaffChecker{OK: true},
+			expectedStatus: 401,
+			expectedCalls:  0,
+		},
+		{
+			name:           "should return 400 when the complex in the context is not a uuid",
+			ctx:            ctxWithUser(user, "x", "GUARD"),
+			checker:        &stub.StaffChecker{OK: true},
+			expectedStatus: 400,
+			expectedCalls:  0,
+		},
+		{
+			name:           "should return 403 when the user is not staff of the complex",
+			ctx:            ctxWithUser(user, cx, "GUARD"),
+			checker:        &stub.StaffChecker{OK: false},
+			expectedStatus: 403,
+			expectedCalls:  1,
+		},
+		{
+			name:           "should run the handler when the user is staff of the complex",
+			ctx:            ctxWithUser(user, cx, "ADMIN"),
+			checker:        &stub.StaffChecker{OK: true},
+			expectedStatus: 200,
+			expectedCalls:  1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			next := &spy.Next{}
+
+			rec := serve(RequireStaffMiddleware(tc.checker, "GUARD", "ADMIN")(next), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(tc.ctx))
+
+			assert.Equal(t, tc.expectedStatus, rec.Code)
+			assert.Equal(t, tc.expectedCalls, tc.checker.Calls)
+			assert.Equal(t, tc.expectedStatus == 200, next.Calls == 1)
+			if tc.expectedCalls == 1 {
+				assert.Equal(t, GetUserRole(tc.ctx), tc.checker.GotRole, "el checker debe recibir el rol del claim")
+			}
+			if tc.expectedStatus == 403 {
+				assert.Equal(t, "you are not GUARD of this complex", errorMessage(t, rec))
+			}
+		})
+	}
+}
 
 const unitSecret = "unit-test-secret"
 
@@ -37,85 +1425,9 @@ const unitSecret = "unit-test-secret"
 // Dobles
 // ---------------------------------------------------------------------------
 
-// spyNext es un SPY del handler siguiente: registra si se invocó y el contexto
-// con el que se invocó.
-type spyNext struct {
-	calls int
-	ctx   context.Context
-}
-
-func (s *spyNext) ServeHTTP(_ http.ResponseWriter, r *http.Request) {
-	s.calls++
-	s.ctx = r.Context()
-}
-
-// stubComplexChecker es un STUB (respuesta fija) con SPY de argumentos. Supone
-// que el middleware llama a IsUserAssociatedWithComplex exactamente con el
-// usuario y el complejo ya parseados.
-type stubComplexChecker struct {
-	ok         bool
-	err        error
-	calls      int
-	gotUser    uuid.UUID
-	gotComplex uuid.UUID
-}
-
-func (s *stubComplexChecker) IsUserAssociatedWithComplex(_ context.Context, u, c uuid.UUID) (bool, error) {
-	s.calls++
-	s.gotUser, s.gotComplex = u, c
-	return s.ok, s.err
-}
-
-// stubUnitChecker: igual que el anterior, para unidades.
-type stubUnitChecker struct {
-	ok      bool
-	err     error
-	calls   int
-	gotUser uuid.UUID
-	gotUnit uuid.UUID
-}
-
-func (s *stubUnitChecker) IsUserAssociatedWithUnit(_ context.Context, u, unit uuid.UUID) (bool, error) {
-	s.calls++
-	s.gotUser, s.gotUnit = u, unit
-	return s.ok, s.err
-}
-
-// stubStaffChecker: STUB + SPY para RequireStaffMiddleware (ramas que no cubren
-// los casos existentes MW-E5..E7).
-type stubStaffChecker struct {
-	ok      bool
-	calls   int
-	gotRole string
-}
-
-func (s *stubStaffChecker) IsStaffOfComplex(_ context.Context, _, _ uuid.UUID, role string) (bool, error) {
-	s.calls++
-	s.gotRole = role
-	return s.ok, nil
-}
-
 // ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
-
-func enc(v any) string {
-	b, _ := json.Marshal(v)
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-func hs256Sig(msg, secret string) string {
-	h := hmac.New(sha256.New, []byte(secret))
-	h.Write([]byte(msg))
-	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
-}
-
-// forgeToken fabrica a mano un token con la cabecera y el payload dados, firmado
-// con HMAC-SHA256 y la clave indicada (sirve también para alg falsos).
-func forgeToken(header map[string]any, claims map[string]any, secret string) string {
-	msg := enc(header) + "." + enc(claims)
-	return msg + "." + hs256Sig(msg, secret)
-}
 
 func hsClaims(user string, exp time.Time) map[string]any {
 	return map[string]any{"user_id": user, "email": "u@x.co", "role": "GUARD", "iat": time.Now().Unix(), "exp": exp.Unix()}
@@ -124,9 +1436,7 @@ func hsClaims(user string, exp time.Time) map[string]any {
 func validToken(t *testing.T, user, role, complexID string) string {
 	t.Helper()
 	tok, err := GenerateJWT(user, "u@x.co", role, complexID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return tok
 }
 
@@ -134,12 +1444,8 @@ func validToken(t *testing.T, user, role, complexID string) string {
 func errorMessage(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
 	var resp apperrors.ErrorResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("cuerpo no es el sobre de error: %q (%v)", rec.Body.String(), err)
-	}
-	if resp.Success {
-		t.Fatalf("success debe ser false: %q", rec.Body.String())
-	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp), "cuerpo no es el sobre de error: %q", rec.Body.String())
+	require.False(t, resp.Success, "success debe ser false: %q", rec.Body.String())
 	return resp.Error.Message
 }
 
@@ -158,839 +1464,8 @@ func ctxWithUser(user, complexID, role string) context.Context {
 	return ctx
 }
 
-// withURLParams añade parámetros de ruta de chi al request.
-func withURLParams(r *http.Request, kv ...string) *http.Request {
-	rc := chi.NewRouteContext()
-	for i := 0; i < len(kv); i += 2 {
-		rc.URLParams.Add(kv[i], kv[i+1])
-	}
-	return r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rc))
-}
-
 func serve(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
 	return rec
-}
-
-// ---------------------------------------------------------------------------
-// MW-01 … MW-06: validación de tokens HS256 y cabecera Authorization
-// ---------------------------------------------------------------------------
-
-// Caso MW-01 · HS256 vencido
-// Técnica: Valores límite.
-// Entrada: GenerateJWTWithExpiry(-1m); exp=now-2s; exp=now+60s
-// Debe hacer / esperado: token expired (función y 401 vía middleware, next 0 veces); +60 s válido
-func TestMW01_TokenHS256VencidoEsRechazado(t *testing.T) {
-	t.Setenv("JWT_SECRET", unitSecret)
-	t.Setenv("GATEWAY_SECRET", "")
-	user := uuid.NewString()
-
-	generated, err := GenerateJWTWithExpiry(user, "u@x.co", "GUARD", "", -time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hdr := map[string]any{"alg": "HS256", "typ": "JWT"}
-
-	cases := []struct {
-		name    string
-		token   string
-		wantErr string
-	}{
-		{"MW-01a GenerateJWTWithExpiry -1min", generated, "token expired"},
-		{"MW-01b exp 2 s en el pasado", forgeToken(hdr, hsClaims(user, time.Now().Add(-2*time.Second)), unitSecret), "token expired"},
-		{"MW-01c exp 60 s en el futuro es valido", forgeToken(hdr, hsClaims(user, time.Now().Add(60*time.Second)), unitSecret), ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			// Nivel función
-			claims, err := ValidateJWT(tc.token)
-			if tc.wantErr == "" {
-				if err != nil || claims.UserID != user {
-					t.Fatalf("claims=%+v err=%v", claims, err)
-				}
-			} else if err == nil || err.Error() != tc.wantErr {
-				t.Fatalf("err=%v, quiero %q", err, tc.wantErr)
-			}
-			// Nivel middleware
-			next := &spyNext{}
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			req.Header.Set("Authorization", "Bearer "+tc.token)
-			rec := serve(AuthMiddleware(next), req)
-			if tc.wantErr == "" {
-				if rec.Code != http.StatusOK || next.calls != 1 {
-					t.Fatalf("status=%d calls=%d", rec.Code, next.calls)
-				}
-				return
-			}
-			if rec.Code != http.StatusUnauthorized || next.calls != 0 {
-				t.Fatalf("status=%d calls=%d, quiero 401 y 0", rec.Code, next.calls)
-			}
-			if msg := errorMessage(t, rec); !strings.Contains(msg, tc.wantErr) {
-				t.Fatalf("mensaje %q debe contener %q", msg, tc.wantErr)
-			}
-		})
-	}
-}
-
-// Caso MW-02 · Firma alterada
-// Técnica: Adivinación de errores.
-// Entrada: payload con rol ADMIN y firma original; último carácter de firma cambiado; otra clave;
-// firma vacía
-// Debe hacer / esperado: invalid signature; control positivo del token íntegro
-func TestMW02_FirmaAlteradaEsRechazada(t *testing.T) {
-	t.Setenv("JWT_SECRET", unitSecret)
-	user := uuid.NewString()
-	good := validToken(t, user, "RESIDENT", "")
-	parts := strings.Split(good, ".")
-
-	// Escalada de privilegios: se cambia el rol en el payload conservando la firma original.
-	elevated := hsClaims(user, time.Now().Add(time.Hour))
-	elevated["role"] = "ADMIN"
-	tamperedPayload := parts[0] + "." + enc(elevated) + "." + parts[2]
-
-	// Último carácter de la firma cambiado.
-	last := parts[2][len(parts[2])-1]
-	repl := byte('A')
-	if last == 'A' {
-		repl = 'B'
-	}
-	tamperedSig := parts[0] + "." + parts[1] + "." + parts[2][:len(parts[2])-1] + string(repl)
-
-	cases := []struct {
-		name  string
-		token string
-	}{
-		{"MW-02a payload alterado con firma original", tamperedPayload},
-		{"MW-02b ultimo caracter de la firma alterado", tamperedSig},
-		{"MW-02c firmado con otra clave", forgeToken(map[string]any{"alg": "HS256", "typ": "JWT"}, hsClaims(user, time.Now().Add(time.Hour)), "otra-clave")},
-		{"MW-02d firma vacia", parts[0] + "." + parts[1] + "."},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := ValidateJWT(tc.token); err == nil || err.Error() != "invalid signature" {
-				t.Fatalf("err=%v, quiero invalid signature", err)
-			}
-		})
-	}
-	// Control positivo: el token íntegro sí valida (el oráculo no es trivial).
-	if c, err := ValidateJWT(good); err != nil || c.Role != "RESIDENT" {
-		t.Fatalf("token integro: %+v %v", c, err)
-	}
-}
-
-// Caso MW-03 · alg/typ no permitidos
-// Técnica: Partición en clases de equivalencia.
-// Entrada: none sin firma, HS512 con firma válida, hs256, alg ausente, typ:JWS, typ ausente, RS256
-// sin configurar
-// Debe hacer / esperado: unsupported JWT algorithm / unsupported JWT type; typ ausente aceptado;
-// RS256 sin configurar rechazado
-func TestMW03_AlgoritmoYTipoNoPermitidos(t *testing.T) {
-	t.Setenv("JWT_SECRET", unitSecret)
-	user := uuid.NewString()
-	claims := hsClaims(user, time.Now().Add(time.Hour))
-
-	cases := []struct {
-		name    string
-		token   string
-		wantErr string // "" = aceptado
-	}{
-		{"MW-03a alg none sin firma", enc(map[string]any{"alg": "none", "typ": "JWT"}) + "." + enc(claims) + ".", "unsupported JWT algorithm"},
-		{"MW-03b alg HS512 con firma valida", forgeToken(map[string]any{"alg": "HS512", "typ": "JWT"}, claims, unitSecret), "unsupported JWT algorithm"},
-		{"MW-03c alg en minusculas hs256", forgeToken(map[string]any{"alg": "hs256", "typ": "JWT"}, claims, unitSecret), "unsupported JWT algorithm"},
-		{"MW-03d alg ausente", forgeToken(map[string]any{"typ": "JWT"}, claims, unitSecret), "unsupported JWT algorithm"},
-		{"MW-03e typ JWS", forgeToken(map[string]any{"alg": "HS256", "typ": "JWS"}, claims, unitSecret), "unsupported JWT type"},
-		{"MW-03f typ ausente se acepta", forgeToken(map[string]any{"alg": "HS256"}, claims, unitSecret), ""},
-		{"MW-03g RS256 sin configurar", forgeToken(map[string]any{"alg": "RS256", "typ": "JWT"}, claims, unitSecret), "RS256 not configured"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			c, err := ValidateJWT(tc.token)
-			if tc.wantErr == "" {
-				if err != nil || c.UserID != user {
-					t.Fatalf("c=%+v err=%v", c, err)
-				}
-				return
-			}
-			if err == nil {
-				t.Fatalf("token aceptado, quiero error %q", tc.wantErr)
-			}
-			if tc.wantErr == "RS256 not configured" {
-				// Mensaje exacto de rs256.go no es parte del contrato de C8: basta con rechazo y sin claims.
-				if c != nil {
-					t.Fatalf("no debe devolver claims: %+v", c)
-				}
-				return
-			}
-			if err.Error() != tc.wantErr || c != nil {
-				t.Fatalf("err=%v claims=%+v, quiero %q", err, c, tc.wantErr)
-			}
-		})
-	}
-}
-
-// Caso MW-04 · Formato
-// Técnica: Partición en clases de equivalencia, Valores límite.
-// Entrada: "", 1, 2, 4 partes; cabecera no base64 / no JSON; payload no base64 / no JSON
-// Debe hacer / esperado: invalid token format / failed to decode header / failed to parse header /
-// failed to decode payload / failed to parse claims
-func TestMW04_FormatoDeTokenInvalido(t *testing.T) {
-	t.Setenv("JWT_SECRET", unitSecret)
-	okHdr := enc(map[string]any{"alg": "HS256", "typ": "JWT"})
-	okPayload := enc(hsClaims(uuid.NewString(), time.Now().Add(time.Hour)))
-
-	cases := []struct {
-		name    string
-		token   string
-		wantErr string // subcadena
-	}{
-		{"MW-04a vacio", "", "invalid token format"},
-		{"MW-04b una parte", "abc", "invalid token format"},
-		{"MW-04c dos partes", okHdr + "." + okPayload, "invalid token format"},
-		{"MW-04d cuatro partes", okHdr + "." + okPayload + ".x.y", "invalid token format"},
-		{"MW-04e cabecera no es base64", "***." + okPayload + ".sig", "failed to decode header"},
-		{"MW-04f cabecera base64 pero no JSON", base64.RawURLEncoding.EncodeToString([]byte("no-json")) + "." + okPayload + ".sig", "failed to parse header"},
-		{"MW-04g payload no es base64", okHdr + ".***.sig", "failed to decode payload"},
-		{"MW-04h payload base64 pero no JSON", okHdr + "." + base64.RawURLEncoding.EncodeToString([]byte("no-json")) + ".sig", "failed to parse claims"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			c, err := ValidateJWT(tc.token)
-			if err == nil || c != nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("claims=%+v err=%v, quiero error con %q", c, err, tc.wantErr)
-			}
-		})
-	}
-}
-
-// Caso MW-05 · JWT_SECRET vacío (fail-closed)
-// Técnica: Adivinación de errores.
-// Entrada: token forjado con clave "" ; GenerateJWT
-// Debe hacer / esperado: JWT_SECRET not configured en validar y generar; 401 en middleware
-func TestMW05_SinJWTSecretNoSeEmiteNiSeAcepta(t *testing.T) {
-	user := uuid.NewString()
-	// Token firmado con la clave vacía: el atacante supone que "sin secreto" valida cualquier cosa.
-	forged := forgeToken(map[string]any{"alg": "HS256", "typ": "JWT"}, hsClaims(user, time.Now().Add(time.Hour)), "")
-
-	t.Setenv("JWT_SECRET", "")
-	if _, err := ValidateJWT(forged); err == nil || err.Error() != "JWT_SECRET not configured" {
-		t.Fatalf("validar: err=%v, quiero JWT_SECRET not configured", err)
-	}
-	if tok, err := GenerateJWT(user, "u@x.co", "GUARD", ""); err == nil || tok != "" || err.Error() != "JWT_SECRET not configured" {
-		t.Fatalf("generar: tok=%q err=%v", tok, err)
-	}
-
-	next := &spyNext{}
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Authorization", "Bearer "+forged)
-	rec := serve(AuthMiddleware(next), req)
-	if rec.Code != http.StatusUnauthorized || next.calls != 0 {
-		t.Fatalf("status=%d calls=%d, quiero 401 y 0", rec.Code, next.calls)
-	}
-}
-
-// Caso MW-06 · Cabecera Authorization
-// Técnica: Partición en clases de equivalencia.
-// Entrada: ausente, Token x, Bearer, Bearer a b, bearer x, Bearer basura, válido
-// Debe hacer / esperado: 401 con mensaje exacto; válido → 200 y ctx con user/complex/role/email
-func TestMW06_CabeceraAuthorization(t *testing.T) {
-	t.Setenv("JWT_SECRET", unitSecret)
-	t.Setenv("GATEWAY_SECRET", "")
-	user, cx := uuid.NewString(), uuid.NewString()
-	good := validToken(t, user, "GUARD", cx)
-
-	cases := []struct {
-		name    string
-		header  string
-		set     bool
-		want    int
-		wantMsg string
-	}{
-		{"MW-06a ausente", "", false, 401, "Missing authorization header"},
-		{"MW-06b esquema Token", "Token " + good, true, 401, "Invalid authorization header format"},
-		{"MW-06c Bearer sin token", "Bearer", true, 401, "Invalid authorization header format"},
-		{"MW-06d Bearer con dos tokens", "Bearer a b", true, 401, "Invalid authorization header format"},
-		{"MW-06e esquema en minusculas", "bearer " + good, true, 401, "Invalid authorization header format"},
-		{"MW-06f Bearer con token basura", "Bearer basura", true, 401, "Invalid token:"},
-		{"MW-06g Bearer valido", "Bearer " + good, true, 200, ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			if tc.set {
-				req.Header.Set("Authorization", tc.header)
-			}
-			rec := serve(AuthMiddleware(next), req)
-			if rec.Code != tc.want {
-				t.Fatalf("status=%d, quiero %d", rec.Code, tc.want)
-			}
-			if tc.want == 200 {
-				if next.calls != 1 {
-					t.Fatalf("next calls=%d", next.calls)
-				}
-				ctx := next.ctx
-				if GetUserID(ctx) != user || GetComplexID(ctx) != cx || GetUserRole(ctx) != "GUARD" {
-					t.Fatalf("contexto: user=%q complex=%q role=%q", GetUserID(ctx), GetComplexID(ctx), GetUserRole(ctx))
-				}
-				if email, _ := ctx.Value(EmailKey).(string); email != "u@x.co" {
-					t.Fatalf("email=%q", email)
-				}
-				return
-			}
-			if next.calls != 0 {
-				t.Fatalf("next no debe ejecutarse")
-			}
-			if msg := errorMessage(t, rec); !strings.Contains(msg, tc.wantMsg) {
-				t.Fatalf("mensaje %q debe contener %q", msg, tc.wantMsg)
-			}
-		})
-	}
-}
-
-// ---------------------------------------------------------------------------
-// MW-07: identidad inyectada por el gateway (complementa MW-E1..E4)
-// ---------------------------------------------------------------------------
-
-// Caso MW-07 · Identidad del gateway
-// Técnica: Tabla de decisión.
-// Entrada: secreto errado / prefijo más largo; sin X-User-ID; X-Complex-ID inválido; rol " guard
-// "; sin rol; secreto errado + JWT válido; secreto ok + JWT válido
-// Debe hacer / esperado: 401 con mensaje; rol normalizado GUARD; sin rol no hay clave en ctx;
-// secreto errado no cae al JWT; gateway gana al JWT
-func TestMW07_IdentidadDelGateway(t *testing.T) {
-	t.Setenv("GATEWAY_SECRET", "gw-unit-secret")
-	t.Setenv("JWT_SECRET", unitSecret)
-	user, cx := uuid.NewString(), uuid.NewString()
-	validJWT := validToken(t, uuid.NewString(), "ADMIN", "")
-
-	cases := []struct {
-		name     string
-		headers  map[string]string
-		want     int
-		wantMsg  string
-		wantUser string
-		wantCx   string
-		wantRole string
-	}{
-		{"MW-07a secreto incorrecto", map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user}, 401, "request did not come through the gateway", "", "", ""},
-		{"MW-07b secreto con prefijo correcto pero mas largo", map[string]string{"X-Gateway-Secret": "gw-unit-secret-x", "X-User-ID": user}, 401, "request did not come through the gateway", "", "", ""},
-		{"MW-07c secreto correcto sin X-User-ID", map[string]string{"X-Gateway-Secret": "gw-unit-secret"}, 401, "authentication required", "", "", ""},
-		{"MW-07d X-Complex-ID invalido", map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": "no-uuid"}, 401, "invalid complex ID format", "", "", ""},
-		{"MW-07e rol con espacios y minusculas se normaliza", map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": cx, "X-Complex-Role": "  guard "}, 200, "", user, cx, "GUARD"},
-		{"MW-07f sin rol no hay rol en contexto", map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": cx}, 200, "", user, cx, ""},
-		{"MW-07g secreto errado no cae al JWT valido", map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user, "Authorization": "Bearer " + validJWT}, 401, "request did not come through the gateway", "", "", ""},
-		{"MW-07h el gateway gana sobre un JWT valido", map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "Authorization": "Bearer " + validJWT}, 200, "", user, "", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			for k, v := range tc.headers {
-				req.Header.Set(k, v)
-			}
-			rec := serve(AuthMiddleware(next), req)
-			if rec.Code != tc.want {
-				t.Fatalf("status=%d, quiero %d", rec.Code, tc.want)
-			}
-			if tc.want != 200 {
-				if next.calls != 0 {
-					t.Fatal("next no debe ejecutarse")
-				}
-				if msg := errorMessage(t, rec); msg != tc.wantMsg {
-					t.Fatalf("mensaje=%q, quiero %q", msg, tc.wantMsg)
-				}
-				return
-			}
-			if next.calls != 1 {
-				t.Fatalf("next calls=%d", next.calls)
-			}
-			if GetUserID(next.ctx) != tc.wantUser || GetComplexID(next.ctx) != tc.wantCx || GetUserRole(next.ctx) != tc.wantRole {
-				t.Fatalf("ctx: user=%q cx=%q role=%q", GetUserID(next.ctx), GetComplexID(next.ctx), GetUserRole(next.ctx))
-			}
-		})
-	}
-}
-
-// ---------------------------------------------------------------------------
-// MW-08 / MW-08b: RequireComplexAccessMiddleware
-// ---------------------------------------------------------------------------
-
-// Caso MW-08 · RequireComplexAccess
-// Técnica: Tabla de decisión.
-// Entrada: sin usuario; usuario no UUID; sin complejo; complejo inválido; checker error (también
-// con ok=true); no pertenece; pertenece
-// Debe hacer / esperado: 401/401/400/400/500/500/403/200; checker 0 llamadas en los 4 primeros; el
-// checker recibe user y complex parseados; ctx con ComplexIDKey
-func TestMW08_RequireComplexAccess(t *testing.T) {
-	user, cx := uuid.New(), uuid.New()
-	boom := errors.New("db down")
-
-	cases := []struct {
-		name          string
-		ctxUser       string
-		complexHeader string
-		checker       *stubComplexChecker
-		want          int
-		wantMsg       string
-		wantCalls     int
-	}{
-		{"MW-08a sin usuario", "", cx.String(), &stubComplexChecker{ok: true}, 401, "authentication required", 0},
-		{"MW-08b usuario no UUID", "admin", cx.String(), &stubComplexChecker{ok: true}, 401, "invalid user ID", 0},
-		{"MW-08c sin complejo", user.String(), "", &stubComplexChecker{ok: true}, 400, "complex ID is required", 0},
-		{"MW-08d complejo invalido", user.String(), "xyz", &stubComplexChecker{ok: true}, 400, "invalid complex ID format", 0},
-		{"MW-08e error del checker", user.String(), cx.String(), &stubComplexChecker{err: boom}, 500, "failed to verify complex access", 1},
-		{"MW-08f error del checker con ok=true sigue siendo 500", user.String(), cx.String(), &stubComplexChecker{ok: true, err: boom}, 500, "failed to verify complex access", 1},
-		{"MW-08g no pertenece", user.String(), cx.String(), &stubComplexChecker{ok: false}, 403, "you do not have access to this complex", 1},
-		{"MW-08h pertenece", user.String(), cx.String(), &stubComplexChecker{ok: true}, 200, "", 1},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
-			req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctxWithUser(tc.ctxUser, "", ""))
-			if tc.complexHeader != "" {
-				req.Header.Set("X-Complex-ID", tc.complexHeader)
-			}
-			rec := serve(RequireComplexAccessMiddleware(tc.checker)(next), req)
-			if rec.Code != tc.want || tc.checker.calls != tc.wantCalls {
-				t.Fatalf("status=%d checker.calls=%d, quiero %d/%d", rec.Code, tc.checker.calls, tc.want, tc.wantCalls)
-			}
-			if tc.want != 200 {
-				if next.calls != 0 {
-					t.Fatal("next no debe ejecutarse")
-				}
-				if msg := errorMessage(t, rec); msg != tc.wantMsg {
-					t.Fatalf("mensaje=%q, quiero %q", msg, tc.wantMsg)
-				}
-				return
-			}
-			if next.calls != 1 || GetComplexID(next.ctx) != cx.String() {
-				t.Fatalf("next calls=%d complex en ctx=%q", next.calls, GetComplexID(next.ctx))
-			}
-			if tc.checker.gotUser != user || tc.checker.gotComplex != cx {
-				t.Fatalf("el checker recibio user=%s complex=%s", tc.checker.gotUser, tc.checker.gotComplex)
-			}
-			if GetUserID(next.ctx) != user.String() {
-				t.Fatal("el usuario debe conservarse en el contexto")
-			}
-		})
-	}
-}
-
-// Caso MW-08b · Precedencia extractComplexID
-// Técnica: Tabla de decisión.
-// Entrada: 6 fuentes con UUID distintos (11 combinaciones)
-// Debe hacer / esperado: Gana la primera no vacía (el checker recibe ese UUID); primera inválida →
-// 400 aunque haya posterior válida; posteriores inválidas ignoradas si la primera es válida;
-// ninguna → complex ID is required
-func TestMW08b_PrecedenciaDeExtractComplexID(t *testing.T) {
-	user := uuid.New().String()
-	ids := make([]string, 7)
-	for i := range ids {
-		ids[i] = uuid.NewString()
-	}
-
-	type src struct {
-		urlComplexId, urlComplex_id, claim, header, qComplex_id, qComplexId string
-	}
-	cases := []struct {
-		name    string
-		in      src
-		want    string // UUID esperado en el checker; "" => 400
-		wantMsg string
-	}{
-		{"MW-08b-1 todos presentes gana el param complexId", src{ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]}, ids[0], ""},
-		{"MW-08b-2 sin complexId gana complex_id", src{"", ids[1], ids[2], ids[3], ids[4], ids[5]}, ids[1], ""},
-		{"MW-08b-3 sin params gana el claim", src{"", "", ids[2], ids[3], ids[4], ids[5]}, ids[2], ""},
-		{"MW-08b-4 sin claim gana la cabecera", src{"", "", "", ids[3], ids[4], ids[5]}, ids[3], ""},
-		{"MW-08b-5 sin cabecera gana query complex_id", src{"", "", "", "", ids[4], ids[5]}, ids[4], ""},
-		{"MW-08b-6 solo query complexId", src{"", "", "", "", "", ids[5]}, ids[5], ""},
-		{"MW-08b-7 param invalido gana aunque haya claim valido", src{"basura", "", ids[2], "", "", ""}, "", "invalid complex ID format"},
-		{"MW-08b-8 claim invalido gana aunque haya cabecera valida", src{"", "", "basura", ids[3], "", ""}, "", "invalid complex ID format"},
-		{"MW-08b-9 cabecera invalida gana aunque haya query valida", src{"", "", "", "basura", ids[4], ""}, "", "invalid complex ID format"},
-		{"MW-08b-10 candidato valido anterior ignora los invalidos posteriores", src{"", "", ids[2], "basura", "basura", "basura"}, ids[2], ""},
-		{"MW-08b-11 ninguno", src{}, "", "complex ID is required"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			checker := &stubComplexChecker{ok: true}
-			next := &spyNext{}
-			q := ""
-			add := func(k, v string) {
-				if v != "" {
-					if q != "" {
-						q += "&"
-					}
-					q += k + "=" + v
-				}
-			}
-			add("complex_id", tc.in.qComplex_id)
-			add("complexId", tc.in.qComplexId)
-			req := httptest.NewRequest(http.MethodGet, "/?"+q, nil)
-			req = req.WithContext(ctxWithUser(user, tc.in.claim, ""))
-			if tc.in.header != "" {
-				req.Header.Set("X-Complex-ID", tc.in.header)
-			}
-			var params []string
-			if tc.in.urlComplexId != "" {
-				params = append(params, "complexId", tc.in.urlComplexId)
-			}
-			if tc.in.urlComplex_id != "" {
-				params = append(params, "complex_id", tc.in.urlComplex_id)
-			}
-			req = withURLParams(req, params...)
-
-			rec := serve(RequireComplexAccessMiddleware(checker)(next), req)
-			if tc.want == "" {
-				if rec.Code != http.StatusBadRequest || checker.calls != 0 || next.calls != 0 {
-					t.Fatalf("status=%d checker=%d next=%d, quiero 400/0/0", rec.Code, checker.calls, next.calls)
-				}
-				if msg := errorMessage(t, rec); msg != tc.wantMsg {
-					t.Fatalf("mensaje=%q, quiero %q", msg, tc.wantMsg)
-				}
-				return
-			}
-			if rec.Code != 200 || checker.gotComplex.String() != tc.want || GetComplexID(next.ctx) != tc.want {
-				t.Fatalf("status=%d checker.complex=%s ctx=%q, quiero %s", rec.Code, checker.gotComplex, GetComplexID(next.ctx), tc.want)
-			}
-		})
-	}
-}
-
-// ---------------------------------------------------------------------------
-// MW-09: RequireUnitAccessMiddleware
-// ---------------------------------------------------------------------------
-
-// Caso MW-09 · RequireUnitAccess
-// Técnica: Tabla de decisión.
-// Entrada: análogo a MW-08 + las 4 fuentes de unidad y precedencia
-// Debe hacer / esperado: 401/401/400/400/500/403/200; mapeo de cada fuente
-func TestMW09_RequireUnitAccess(t *testing.T) {
-	user, unit, other := uuid.New(), uuid.New(), uuid.New()
-	boom := errors.New("db down")
-
-	cases := []struct {
-		name      string
-		ctxUser   string
-		urlUnit   string // param "unitId"
-		urlUnit2  string // param "unit_id"
-		qUnit     string // query unit_id
-		qUnit2    string // query unitId
-		checker   *stubUnitChecker
-		want      int
-		wantMsg   string
-		wantCalls int
-		wantUnit  uuid.UUID
-	}{
-		{"MW-09a sin usuario", "", unit.String(), "", "", "", &stubUnitChecker{ok: true}, 401, "authentication required", 0, uuid.Nil},
-		{"MW-09b usuario no UUID", "admin", unit.String(), "", "", "", &stubUnitChecker{ok: true}, 401, "authentication required", 0, uuid.Nil},
-		{"MW-09c sin unidad", user.String(), "", "", "", "", &stubUnitChecker{ok: true}, 400, "unit ID is required", 0, uuid.Nil},
-		{"MW-09d unidad invalida", user.String(), "xyz", "", "", "", &stubUnitChecker{ok: true}, 400, "invalid unit ID format", 0, uuid.Nil},
-		{"MW-09e error del checker", user.String(), unit.String(), "", "", "", &stubUnitChecker{err: boom}, 500, "failed to verify unit access", 1, unit},
-		{"MW-09f no pertenece", user.String(), unit.String(), "", "", "", &stubUnitChecker{ok: false}, 403, "you do not have access to this unit", 1, unit},
-		{"MW-09g pertenece (param unitId)", user.String(), unit.String(), "", "", "", &stubUnitChecker{ok: true}, 200, "", 1, unit},
-		{"MW-09h param unit_id", user.String(), "", unit.String(), "", "", &stubUnitChecker{ok: true}, 200, "", 1, unit},
-		{"MW-09i query unit_id", user.String(), "", "", unit.String(), "", &stubUnitChecker{ok: true}, 200, "", 1, unit},
-		{"MW-09j query unitId", user.String(), "", "", "", unit.String(), &stubUnitChecker{ok: true}, 200, "", 1, unit},
-		{"MW-09k precedencia: el param de URL gana a la query", user.String(), unit.String(), "", other.String(), "", &stubUnitChecker{ok: true}, 200, "", 1, unit},
-		{"MW-09l primer candidato invalido gana aunque la query sea valida", user.String(), "basura", "", unit.String(), "", &stubUnitChecker{ok: true}, 400, "invalid unit ID format", 0, uuid.Nil},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
-			q := ""
-			if tc.qUnit != "" {
-				q += "unit_id=" + tc.qUnit + "&"
-			}
-			if tc.qUnit2 != "" {
-				q += "unitId=" + tc.qUnit2
-			}
-			req := httptest.NewRequest(http.MethodGet, "/?"+q, nil).WithContext(ctxWithUser(tc.ctxUser, "", ""))
-			var params []string
-			if tc.urlUnit != "" {
-				params = append(params, "unitId", tc.urlUnit)
-			}
-			if tc.urlUnit2 != "" {
-				params = append(params, "unit_id", tc.urlUnit2)
-			}
-			req = withURLParams(req, params...)
-
-			rec := serve(RequireUnitAccessMiddleware(tc.checker)(next), req)
-			if rec.Code != tc.want || tc.checker.calls != tc.wantCalls {
-				t.Fatalf("status=%d checker.calls=%d, quiero %d/%d", rec.Code, tc.checker.calls, tc.want, tc.wantCalls)
-			}
-			if tc.wantCalls > 0 && (tc.checker.gotUnit != tc.wantUnit || tc.checker.gotUser != user) {
-				t.Fatalf("checker recibio user=%s unit=%s", tc.checker.gotUser, tc.checker.gotUnit)
-			}
-			if tc.want != 200 {
-				if next.calls != 0 {
-					t.Fatal("next no debe ejecutarse")
-				}
-				if msg := errorMessage(t, rec); msg != tc.wantMsg {
-					t.Fatalf("mensaje=%q, quiero %q", msg, tc.wantMsg)
-				}
-				return
-			}
-			if next.calls != 1 {
-				t.Fatalf("next calls=%d", next.calls)
-			}
-		})
-	}
-}
-
-// ---------------------------------------------------------------------------
-// MW-10: RequireRoleMiddleware
-// ---------------------------------------------------------------------------
-
-// Caso MW-10 · RequireRole
-// Técnica: Partición en clases de equivalencia.
-// Entrada: rol en lista (1.º/2.º), fuera, sin rol, lista vacía, guard vs GUARD
-// Debe hacer / esperado: 200 / 403 con mensaje; next 0 veces en 403
-func TestMW10_RequireRole(t *testing.T) {
-	cases := []struct {
-		name    string
-		role    string
-		allowed []string
-		want    int
-	}{
-		{"MW-10a rol en la lista", "GUARD", []string{"GUARD", "ADMIN"}, 200},
-		{"MW-10b segundo de la lista", "ADMIN", []string{"GUARD", "ADMIN"}, 200},
-		{"MW-10c rol fuera de la lista", "RESIDENT", []string{"GUARD", "ADMIN"}, 403},
-		{"MW-10d sin rol en contexto", "", []string{"GUARD", "ADMIN"}, 403},
-		{"MW-10e lista vacia", "ADMIN", nil, 403},
-		{"MW-10f distingue mayusculas", "guard", []string{"GUARD"}, 403},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
-			req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctxWithUser("", "", tc.role))
-			rec := serve(RequireRoleMiddleware(tc.allowed...)(next), req)
-			if rec.Code != tc.want {
-				t.Fatalf("status=%d, quiero %d", rec.Code, tc.want)
-			}
-			if tc.want == 200 && next.calls != 1 {
-				t.Fatalf("next calls=%d", next.calls)
-			}
-			if tc.want == 403 {
-				if next.calls != 0 {
-					t.Fatal("next no debe ejecutarse")
-				}
-				if msg := errorMessage(t, rec); msg != "your role does not have access to this operation" {
-					t.Fatalf("mensaje=%q", msg)
-				}
-			}
-		})
-	}
-}
-
-// ---------------------------------------------------------------------------
-// MW-11: OptionalAuthMiddleware
-// ---------------------------------------------------------------------------
-
-// Caso MW-11 · OptionalAuth
-// Técnica: Partición en clases de equivalencia.
-// Entrada: sin cabecera, basura, vencido, firma alterada, esquema Token, válido
-// Debe hacer / esperado: siempre 200 y next 1 vez; usuario en ctx solo con token válido; sin
-// identidad parcial en los demás
-func TestMW11_OptionalAuth(t *testing.T) {
-	t.Setenv("JWT_SECRET", unitSecret)
-	t.Setenv("GATEWAY_SECRET", "")
-	user, cx := uuid.NewString(), uuid.NewString()
-	good := validToken(t, user, "GUARD", cx)
-	expired, _ := GenerateJWTWithExpiry(user, "u@x.co", "GUARD", cx, -time.Minute)
-	tampered := good[:len(good)-2] + "AA"
-	if tampered == good {
-		tampered = good[:len(good)-2] + "BB"
-	}
-
-	cases := []struct {
-		name     string
-		header   string
-		set      bool
-		wantUser string
-	}{
-		{"MW-11a sin cabecera", "", false, ""},
-		{"MW-11b token basura", "Bearer basura", true, ""},
-		{"MW-11c token vencido", "Bearer " + expired, true, ""},
-		{"MW-11d firma alterada", "Bearer " + tampered, true, ""},
-		{"MW-11e esquema distinto de Bearer", "Token " + good, true, ""},
-		{"MW-11f token valido", "Bearer " + good, true, user},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			if tc.set {
-				req.Header.Set("Authorization", tc.header)
-			}
-			rec := serve(OptionalAuthMiddleware(next), req)
-			if rec.Code != http.StatusOK || next.calls != 1 {
-				t.Fatalf("status=%d next calls=%d, quiero 200/1", rec.Code, next.calls)
-			}
-			if got := GetUserID(next.ctx); got != tc.wantUser {
-				t.Fatalf("usuario en ctx=%q, quiero %q", got, tc.wantUser)
-			}
-			if tc.wantUser != "" && (GetComplexID(next.ctx) != cx || GetUserRole(next.ctx) != "GUARD") {
-				t.Fatalf("ctx complejo=%q rol=%q", GetComplexID(next.ctx), GetUserRole(next.ctx))
-			}
-			if tc.wantUser == "" && (GetComplexID(next.ctx) != "" || GetUserRole(next.ctx) != "") {
-				t.Fatalf("no debe haber identidad parcial: complejo=%q rol=%q", GetComplexID(next.ctx), GetUserRole(next.ctx))
-			}
-		})
-	}
-}
-
-// ---------------------------------------------------------------------------
-// MW-12: ApplyEnvironmentAuth
-// ---------------------------------------------------------------------------
-
-// Caso MW-12 · ApplyEnvironmentAuth
-// Técnica: Partición en clases de equivalencia.
-// Entrada: ENV "", production, staging, Development, development × sin/ inválido/ válido token
-// (router chi real)
-// Debe hacer / esperado: todo salvo development exacto exige token (401); development: pasa sin
-// token, token inválido sin usuario, válido con usuario
-func TestMW12_ApplyEnvironmentAuth(t *testing.T) {
-	t.Setenv("JWT_SECRET", unitSecret)
-	t.Setenv("GATEWAY_SECRET", "")
-	user := uuid.NewString()
-	good := validToken(t, user, "GUARD", "")
-
-	cases := []struct {
-		name       string
-		env        string
-		token      string // "" = sin cabecera
-		want       int
-		wantUser   string
-		wantCalled bool
-	}{
-		{"MW-12a ENV vacio exige token", "", "", 401, "", false},
-		{"MW-12b production exige token", "production", "", 401, "", false},
-		{"MW-12c production con token valido", "production", good, 200, user, true},
-		{"MW-12d valor desconocido staging exige token", "staging", "", 401, "", false},
-		{"MW-12e Development con mayuscula NO es development (fail-closed)", "Development", "", 401, "", false},
-		{"MW-12f development sin token pasa", "development", "", 200, "", true},
-		{"MW-12g development con token invalido pasa sin usuario", "development", "basura", 200, "", true},
-		{"MW-12h development con token valido trae usuario", "development", good, 200, user, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("ENV", tc.env)
-			next := &spyNext{}
-			r := chi.NewRouter()
-			ApplyEnvironmentAuth(r)
-			r.Get("/", next.ServeHTTP)
-
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			if tc.token != "" {
-				req.Header.Set("Authorization", "Bearer "+tc.token)
-			}
-			rec := serve(r, req)
-			if rec.Code != tc.want || (next.calls == 1) != tc.wantCalled {
-				t.Fatalf("status=%d next calls=%d, quiero %d/%v", rec.Code, next.calls, tc.want, tc.wantCalled)
-			}
-			if tc.wantCalled && GetUserID(next.ctx) != tc.wantUser {
-				t.Fatalf("usuario en ctx=%q, quiero %q", GetUserID(next.ctx), tc.wantUser)
-			}
-		})
-	}
-}
-
-// ---------------------------------------------------------------------------
-// MW-13 / MW-14: casos adicionales (helpers de contexto, generación de JWT, RequireStaff)
-// ---------------------------------------------------------------------------
-
-// Caso MW-13 · Generación JWT y getters de contexto (caso adicional, no estaba en el plan)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: claims del token, iat/exp ≈ 24 h (±2 s), ctx vacío, valores no UUID, valor no string
-// bajo la clave
-// Debe hacer / esperado: claims coherentes; getters devuelven "" / error
-func TestMW13_GeneracionDeJWTYGettersDeContexto(t *testing.T) {
-	t.Setenv("JWT_SECRET", unitSecret)
-	user, cx := uuid.NewString(), uuid.NewString()
-
-	before := time.Now().Unix()
-	tok := validToken(t, user, "ADMIN", cx)
-	after := time.Now().Unix()
-	c, err := ValidateJWT(tok)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.UserID != user || c.Email != "u@x.co" || c.Role != "ADMIN" || c.ComplexID != cx {
-		t.Fatalf("claims=%+v", c)
-	}
-	if c.IssuedAt < before || c.IssuedAt > after {
-		t.Fatalf("iat=%d fuera de [%d,%d]", c.IssuedAt, before, after)
-	}
-	// Margen de ±2 s alrededor de 24 h por redondeo a segundos.
-	if d := c.ExpiresAt - c.IssuedAt; d < int64(24*time.Hour/time.Second)-2 || d > int64(24*time.Hour/time.Second)+2 {
-		t.Fatalf("exp-iat=%d s, quiero ~86400", d)
-	}
-
-	empty := context.Background()
-	if GetUserID(empty) != "" || GetComplexID(empty) != "" || GetUserRole(empty) != "" {
-		t.Fatal("los getters deben devolver cadena vacia sin valor")
-	}
-	if _, err := GetUserIDAsUUID(empty); err == nil {
-		t.Fatal("GetUserIDAsUUID sin usuario debe fallar")
-	}
-	if _, err := GetComplexIDAsUUID(empty); err == nil {
-		t.Fatal("GetComplexIDAsUUID sin complejo debe fallar")
-	}
-	if _, err := GetUserIDAsUUID(ctxWithUser("no-uuid", "", "")); err == nil {
-		t.Fatal("GetUserIDAsUUID con valor no UUID debe fallar")
-	}
-	if _, err := GetComplexIDAsUUID(ctxWithUser("", "no-uuid", "")); err == nil {
-		t.Fatal("GetComplexIDAsUUID con valor no UUID debe fallar")
-	}
-	// Un valor de tipo distinto bajo la misma clave no se interpreta como identidad.
-	if GetUserID(context.WithValue(empty, UserIDKey, 42)) != "" {
-		t.Fatal("un valor no string no debe contarse como usuario")
-	}
-	got, err := GetUserIDAsUUID(ctxWithUser(user, "", ""))
-	if err != nil || got.String() != user {
-		t.Fatalf("got=%v err=%v", got, err)
-	}
-}
-
-// Caso MW-14 · Ramas de RequireStaff no cubiertas por E5-E7 (extra)
-// Técnica: Tabla de decisión.
-// Entrada: sin usuario, usuario no UUID, complejo no UUID, no staff, staff
-// Debe hacer / esperado: 401/401/400/403 (mensaje you are not GUARD of this complex)/200; el
-// checker recibe el rol del claim
-func TestMW14_RequireStaffRamasRestantes(t *testing.T) {
-	user, cx := uuid.NewString(), uuid.NewString()
-	cases := []struct {
-		name      string
-		ctx       context.Context
-		checker   *stubStaffChecker
-		want      int
-		wantCalls int
-	}{
-		{"MW-14a sin usuario", ctxWithUser("", cx, "GUARD"), &stubStaffChecker{ok: true}, 401, 0},
-		{"MW-14b usuario no UUID", ctxWithUser("x", cx, "GUARD"), &stubStaffChecker{ok: true}, 401, 0},
-		{"MW-14c complejo no UUID en contexto", ctxWithUser(user, "x", "GUARD"), &stubStaffChecker{ok: true}, 400, 0},
-		{"MW-14d no es staff del complejo", ctxWithUser(user, cx, "GUARD"), &stubStaffChecker{ok: false}, 403, 1},
-		{"MW-14e es staff", ctxWithUser(user, cx, "ADMIN"), &stubStaffChecker{ok: true}, 200, 1},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			next := &spyNext{}
-			rec := serve(RequireStaffMiddleware(tc.checker, "GUARD", "ADMIN")(next), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(tc.ctx))
-			if rec.Code != tc.want || tc.checker.calls != tc.wantCalls {
-				t.Fatalf("status=%d checker.calls=%d, quiero %d/%d", rec.Code, tc.checker.calls, tc.want, tc.wantCalls)
-			}
-			if (tc.want == 200) != (next.calls == 1) {
-				t.Fatalf("next calls=%d con status %d", next.calls, rec.Code)
-			}
-			if tc.wantCalls == 1 && tc.checker.gotRole != GetUserRole(tc.ctx) {
-				t.Fatalf("el checker recibio rol %q, quiero el del claim %q", tc.checker.gotRole, GetUserRole(tc.ctx))
-			}
-			if tc.want == 403 {
-				if msg := errorMessage(t, rec); msg != "you are not GUARD of this complex" {
-					t.Fatalf("mensaje=%q", msg)
-				}
-			}
-		})
-	}
 }

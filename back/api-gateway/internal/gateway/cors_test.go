@@ -4,7 +4,186 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
+
+func TestCORSApply_CR01(t *testing.T) {
+	const allowed = "http://localhost:3000"
+	testCases := []struct {
+		name                 string
+		allowedOrigins       []string
+		method               string
+		origin               string
+		requestMethod        string
+		expectedAnswered     bool
+		expectedAllowOrigin  string
+		expectedPreflightSet bool
+	}{
+		{
+			name:                 "should not add headers when the request has no Origin",
+			allowedOrigins:       []string{allowed},
+			method:               "GET",
+			expectedAnswered:     false,
+			expectedAllowOrigin:  "",
+			expectedPreflightSet: false,
+		},
+		{
+			name:                 "should not answer when the request has no Origin even if it is OPTIONS",
+			allowedOrigins:       []string{allowed},
+			method:               "OPTIONS",
+			requestMethod:        "POST",
+			expectedAnswered:     false,
+			expectedAllowOrigin:  "",
+			expectedPreflightSet: false,
+		},
+		{
+			name:                 "should set Allow-Origin when the origin is allowed and the request is simple",
+			allowedOrigins:       []string{allowed},
+			method:               "GET",
+			origin:               allowed,
+			expectedAllowOrigin:  allowed,
+			expectedAnswered:     false,
+			expectedPreflightSet: false,
+		},
+		{
+			name:                 "should echo the origin when it is allowed and has a trailing slash",
+			allowedOrigins:       []string{allowed},
+			method:               "GET",
+			origin:               allowed + "/",
+			expectedAllowOrigin:  allowed + "/",
+			expectedAnswered:     false,
+			expectedPreflightSet: false,
+		},
+		{
+			name:                 "should not set Allow-Origin when the origin is not allowed",
+			allowedOrigins:       []string{allowed},
+			method:               "GET",
+			origin:               "https://evil.example",
+			expectedAnswered:     false,
+			expectedAllowOrigin:  "",
+			expectedPreflightSet: false,
+		},
+		{
+			name:                 "should not set Allow-Origin when the origin is a lookalike subdomain",
+			allowedOrigins:       []string{allowed},
+			method:               "GET",
+			origin:               "http://localhost:3000.evil.example",
+			expectedAnswered:     false,
+			expectedAllowOrigin:  "",
+			expectedPreflightSet: false,
+		},
+		{
+			name:                 "should answer the preflight with Allow headers when the origin is allowed",
+			allowedOrigins:       []string{allowed},
+			method:               "OPTIONS",
+			origin:               allowed,
+			requestMethod:        "POST",
+			expectedAnswered:     true,
+			expectedAllowOrigin:  allowed,
+			expectedPreflightSet: true,
+		},
+		{
+			name:                 "should answer the preflight without Allow headers when the origin is not allowed",
+			allowedOrigins:       []string{allowed},
+			method:               "OPTIONS",
+			origin:               "https://evil.example",
+			requestMethod:        "POST",
+			expectedAnswered:     true,
+			expectedAllowOrigin:  "",
+			expectedPreflightSet: false,
+		},
+		{
+			name:                 "should not treat OPTIONS as preflight when there is no Request-Method",
+			allowedOrigins:       []string{allowed},
+			method:               "OPTIONS",
+			origin:               allowed,
+			expectedAllowOrigin:  allowed,
+			expectedAnswered:     false,
+			expectedPreflightSet: false,
+		},
+		{
+			name:                 "should allow any origin when the list is a wildcard",
+			allowedOrigins:       []string{"*"},
+			method:               "GET",
+			origin:               "https://cualquiera.example",
+			expectedAllowOrigin:  "*",
+			expectedAnswered:     false,
+			expectedPreflightSet: false,
+		},
+		{
+			name:                 "should answer the preflight for any origin when the list is a wildcard",
+			allowedOrigins:       []string{"*"},
+			method:               "OPTIONS",
+			origin:               "https://cualquiera.example",
+			requestMethod:        "DELETE",
+			expectedAnswered:     true,
+			expectedAllowOrigin:  "*",
+			expectedPreflightSet: true,
+		},
+		{
+			name:                 "should answer the preflight without Allow headers when the list is empty",
+			method:               "OPTIONS",
+			origin:               allowed,
+			requestMethod:        "POST",
+			expectedAnswered:     true,
+			expectedAllowOrigin:  "",
+			expectedPreflightSet: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+
+			answered := newCORS(tc.allowedOrigins).apply(rec, corsRequest(tc.method, tc.origin, tc.requestMethod))
+
+			h := rec.Header()
+			assert.Equal(t, tc.expectedAnswered, answered)
+			if answered {
+				assert.Equal(t, http.StatusNoContent, rec.Code)
+			}
+			assert.Equal(t, tc.expectedAllowOrigin, h.Get("Access-Control-Allow-Origin"))
+			assert.Equal(t, tc.expectedPreflightSet, h.Get("Access-Control-Allow-Methods") != "")
+			if tc.expectedPreflightSet {
+				assert.Equal(t, corsHeaders, h.Get("Access-Control-Allow-Headers"))
+				assert.Equal(t, "600", h.Get("Access-Control-Max-Age"))
+			}
+			if tc.expectedAllowOrigin != "" {
+				assert.Equal(t, "X-Request-ID, Retry-After", h.Get("Access-Control-Expose-Headers"))
+			}
+			if tc.origin != "" {
+				assert.Equal(t, "Origin", h.Get("Vary"), "caches must vary by origin")
+			}
+			assert.Empty(t, h.Get("Access-Control-Allow-Credentials"), "credentials must never be allowed")
+		})
+	}
+}
+
+func TestCORSApply_CR02(t *testing.T) {
+	testCases := []struct {
+		name            string
+		expectedHeaders string
+		expectedMethods string
+	}{
+		{
+			name:            "should allow only the documented headers and methods when the preflight origin is allowed",
+			expectedHeaders: "Authorization, Content-Type, X-Complex-ID, X-Request-ID",
+			expectedMethods: "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+
+			newCORS([]string{"http://localhost:3000"}).apply(rec, corsRequest("OPTIONS", "http://localhost:3000", "POST"))
+
+			assert.Equal(t, tc.expectedHeaders, rec.Header().Get("Access-Control-Allow-Headers"))
+			assert.Equal(t, tc.expectedMethods, rec.Header().Get("Access-Control-Allow-Methods"))
+		})
+	}
+}
 
 func corsRequest(method, origin, requestMethod string) *http.Request {
 	r := httptest.NewRequest(method, "/api/v1/access", nil)
@@ -15,83 +194,4 @@ func corsRequest(method, origin, requestMethod string) *http.Request {
 		r.Header.Set("Access-Control-Request-Method", requestMethod)
 	}
 	return r
-}
-
-// Caso CR-01 · política CORS
-// Técnica: Tabla de decisión (origen permitido x preflight x comodín).
-// Entrada: combinaciones de Origin, método OPTIONS y Access-Control-Request-Method contra la
-// lista ["http://localhost:3000"] o ["*"]
-// Debe hacer / esperado: solo un origen permitido recibe Allow-Origin; solo un preflight se
-// contesta aquí (204, con Allow-* si el origen es permitido); nunca se permiten credenciales.
-func TestCR01_PoliticaCORS(t *testing.T) {
-	const allowed = "http://localhost:3000"
-	cases := []struct {
-		name             string
-		list             []string
-		method, origin   string
-		reqMethod        string
-		answered         bool
-		allowOrigin      string
-		allowMethodsSent bool
-	}{
-		{"CR-01a sin Origin", []string{allowed}, "GET", "", "", false, "", false},
-		{"CR-01b sin Origin aunque sea OPTIONS", []string{allowed}, "OPTIONS", "", "POST", false, "", false},
-		{"CR-01c origen permitido, petición simple", []string{allowed}, "GET", allowed, "", false, allowed, false},
-		{"CR-01d origen permitido con barra final", []string{allowed}, "GET", allowed + "/", "", false, allowed + "/", false},
-		{"CR-01e origen no permitido", []string{allowed}, "GET", "https://evil.example", "", false, "", false},
-		{"CR-01f subdominio no permitido", []string{allowed}, "GET", "http://localhost:3000.evil.example", "", false, "", false},
-		{"CR-01g preflight permitido", []string{allowed}, "OPTIONS", allowed, "POST", true, allowed, true},
-		{"CR-01h preflight no permitido", []string{allowed}, "OPTIONS", "https://evil.example", "POST", true, "", false},
-		{"CR-01i OPTIONS sin Request-Method no es preflight", []string{allowed}, "OPTIONS", allowed, "", false, allowed, false},
-		{"CR-01j comodín", []string{"*"}, "GET", "https://cualquiera.example", "", false, "*", false},
-		{"CR-01k comodín en preflight", []string{"*"}, "OPTIONS", "https://cualquiera.example", "DELETE", true, "*", true},
-		{"CR-01l lista vacía", nil, "OPTIONS", allowed, "POST", true, "", false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			answered := newCORS(c.list).apply(rec, corsRequest(c.method, c.origin, c.reqMethod))
-			h := rec.Header()
-			if answered != c.answered {
-				t.Fatalf("answered = %v", answered)
-			}
-			if answered && rec.Code != http.StatusNoContent {
-				t.Fatalf("status %d", rec.Code)
-			}
-			if got := h.Get("Access-Control-Allow-Origin"); got != c.allowOrigin {
-				t.Fatalf("Allow-Origin = %q", got)
-			}
-			if (h.Get("Access-Control-Allow-Methods") != "") != c.allowMethodsSent {
-				t.Fatalf("Allow-Methods = %q", h.Get("Access-Control-Allow-Methods"))
-			}
-			if c.allowMethodsSent && (h.Get("Access-Control-Allow-Headers") != corsHeaders || h.Get("Access-Control-Max-Age") != "600") {
-				t.Fatalf("preflight headers %v", h)
-			}
-			if c.allowOrigin != "" && h.Get("Access-Control-Expose-Headers") != "X-Request-ID, Retry-After" {
-				t.Fatalf("Expose-Headers = %q", h.Get("Access-Control-Expose-Headers"))
-			}
-			if c.origin != "" && h.Get("Vary") != "Origin" {
-				t.Fatalf("Vary = %q (las cachés deben separar por origen)", h.Get("Vary"))
-			}
-			if h.Get("Access-Control-Allow-Credentials") != "" {
-				t.Fatal("nunca se permiten credenciales")
-			}
-		})
-	}
-}
-
-// Caso CR-02 · cabeceras permitidas en el preflight
-// Técnica: Partición.
-// Entrada: preflight de un origen permitido
-// Debe hacer / esperado: se permiten Authorization, Content-Type, X-Complex-ID y X-Request-ID y
-// los métodos GET, POST, PUT, PATCH, DELETE y OPTIONS; X-User-ID no se ofrece.
-func TestCR02_CabecerasPermitidas(t *testing.T) {
-	rec := httptest.NewRecorder()
-	newCORS([]string{"http://localhost:3000"}).apply(rec, corsRequest("OPTIONS", "http://localhost:3000", "POST"))
-	if got := rec.Header().Get("Access-Control-Allow-Headers"); got != "Authorization, Content-Type, X-Complex-ID, X-Request-ID" {
-		t.Fatalf("Allow-Headers = %q", got)
-	}
-	if got := rec.Header().Get("Access-Control-Allow-Methods"); got != "GET, POST, PUT, PATCH, DELETE, OPTIONS" {
-		t.Fatalf("Allow-Methods = %q", got)
-	}
 }

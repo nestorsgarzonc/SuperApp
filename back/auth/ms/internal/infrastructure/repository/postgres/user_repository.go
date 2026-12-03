@@ -4,9 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/jackc/pgx/v5/pgconn"
 	"superapp/auth/internal/core/domain"
 	coreRepository "superapp/auth/internal/core/ports/repository"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func (r *Repository) CreateUser(ctx context.Context, params coreRepository.CreateUserParams) (*domain.User, error) {

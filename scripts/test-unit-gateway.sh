@@ -11,10 +11,10 @@
 #                of the module in a temp dir (the repo is never modified). Uses $GREMLINS or
 #                gremlins from PATH; if missing it is built into $TOOLS.
 #   --run PREFIX only the cases of one part or case: --run PL, --run AN05, --run PL,RT
-#                (comma separated; passed to go test -run as ^Test(PREFIX)).
+#                (comma separated; passed to go test -run as ^Test.*_(PREFIX)).
 #
-# Case IDs: Test<PREFIX><NN>_<Desc> -> <PREFIX>-<NN>  (TestPL05_X -> PL-05), and table
-# subtests named "PL-05c ..." count as cases of their own.
+# Case IDs: Test<Function>_<PREFIX><NN> -> <PREFIX>-<NN>  (TestServeHTTP_X_PL05 -> PL-05);
+# every table subtest ("should x when y") counts as a case of its own.
 # Prefix -> part: AN authn · RV revocation · MB membership · RL ratelimit · RT routes ·
 #                 CR cors · PL pipeline · AC acceptance (gateway) · AE apierr · CF config
 #
@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
 			exit 2
 			;;
 		esac
-		RUN="^Test($(echo "$1" | tr '[:lower:]' '[:upper:]' | tr ',' '|'))"
+		RUN="^Test.*_($(echo "$1" | tr '[:lower:]' '[:upper:]' | tr ',' '|'))"
 		shift
 		;;
 	-h | --help)
@@ -96,13 +96,12 @@ END {
 		name = names[i]
 		if (hasChild[name]) continue
 		top = name; sub(/\/.*/, "", top)
-		if (match(top, /^Test[A-Z][A-Z][0-9][0-9]/) == 0) continue
-		pre = substr(top, 5, 2)
-		id = pre "-" substr(top, 7, 2)
-		label = top; sub(/^Test[A-Z]+[0-9]+_/, "", label)
+		if (match(top, /_[A-Z][A-Z][0-9][0-9](_|$)/) == 0) continue
+		pre = substr(top, RSTART + 1, 2)
+		id = pre "-" substr(top, RSTART + 3, 2)
+		label = top
 		if (name != top) {
 			label = name; sub(/^[^\/]*\//, "", label); gsub(/_/, " ", label)
-			if (match(label, /^[A-Z][A-Z]-[0-9][0-9][a-z]? /)) { id = substr(label, 1, RLENGTH - 1); label = substr(label, RLENGTH + 1) }
 		}
 		printf "%-5s %-7s %s\n", res[name], id, label
 		total[pre]++; if (res[name] == "PASS") pass[pre]++; else if (res[name] == "FAIL") fail[pre]++

@@ -2,372 +2,574 @@ package membership
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"superapp/api-gateway/internal/testdoubles/stub"
 )
 
 const (
-	user     = "10000000-0000-0000-0000-000000000001"
-	complexA = "00000000-0000-0000-0000-00000000000a"
-	secret   = "internal-secret"
+	user       = "10000000-0000-0000-0000-000000000001"
+	complexA   = "00000000-0000-0000-0000-00000000000a"
+	secret     = "internal-secret"
+	okResident = `{"success":true,"data":{"role":"RESIDENT"}}`
 )
 
-// fakeCA stands in for control-de-accesos' /internal role endpoint (stub + spy):
-// it answers what each test configures and records every call.
-type fakeCA struct {
-	*httptest.Server
-	calls   atomic.Int64
-	mu      sync.Mutex
-	status  int
-	body    string
-	lastReq *http.Request
-	gate    chan struct{} // when set, each call waits until it is closed
-}
-
-func newFakeCA(t *testing.T, status int, body string) *fakeCA {
-	f := &fakeCA{status: status, body: body}
-	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.calls.Add(1)
-		f.mu.Lock()
-		f.lastReq = r.Clone(context.Background())
-		status, body, gate := f.status, f.body, f.gate
-		f.mu.Unlock()
-		if gate != nil {
-			<-gate
-		}
-		w.WriteHeader(status)
-		_, _ = w.Write([]byte(body))
-	}))
-	t.Cleanup(f.Close)
-	return f
-}
-
-func (f *fakeCA) answer(status int, body string) {
-	f.mu.Lock()
-	f.status, f.body = status, body
-	f.mu.Unlock()
-}
-
-// clock is a settable time source (stub) injected through Resolver.now.
-type clock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (c *clock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
-func (c *clock) add(d time.Duration) {
-	c.mu.Lock()
-	c.t = c.t.Add(d)
-	c.mu.Unlock()
-}
-
-func newResolver(t *testing.T, f *fakeCA, ttl time.Duration) (*Resolver, *clock) {
-	t.Helper()
-	base, _ := url.Parse(f.URL)
-	r := NewResolver(base, secret, ttl, nil)
-	c := &clock{t: time.Unix(1_800_000_000, 0)}
-	r.now = c.now
-	return r, c
-}
-
-const okResident = `{"success":true,"data":{"role":"RESIDENT"}}`
-
-// Caso MB-01 · consulta correcta al servicio interno
-// Técnica: Partición (camino feliz) con spy sobre la petición.
-// Entrada: control-de-accesos responde 200 con role RESIDENT
-// Debe hacer / esperado: role RESIDENT, member=true; GET a /internal/users/<u>/complexes/<c>/role
-// con X-Internal-Secret.
-func TestMB01_ConsultaCorrecta(t *testing.T) {
-	f := newFakeCA(t, 200, okResident)
-	r, _ := newResolver(t, f, time.Minute)
-	role, member, err := r.Role(context.Background(), user, complexA)
-	if err != nil || !member || role != "RESIDENT" {
-		t.Fatalf("Role = %q, %v, %v", role, member, err)
+func TestRole_MB01(t *testing.T) {
+	testCases := []struct {
+		name         string
+		expectedRole string
+		expectedPath string
+	}{
+		{
+			name:         "should return the role and call the internal endpoint with the secret when the service answers 200",
+			expectedRole: "RESIDENT",
+			expectedPath: "/internal/users/" + user + "/complexes/" + complexA + "/role",
+		},
 	}
-	req := f.lastReq
-	want := "/internal/users/" + user + "/complexes/" + complexA + "/role"
-	if req.Method != http.MethodGet || req.URL.Path != want || req.Header.Get("X-Internal-Secret") != secret {
-		t.Fatalf("petición %s %s secret=%q", req.Method, req.URL.Path, req.Header.Get("X-Internal-Secret"))
-	}
-}
 
-// Caso MB-02 · el rol se normaliza
-// Técnica: Partición en clases de equivalencia.
-// Entrada: role " admin ", "Guard", "RESIDENT"
-// Debe hacer / esperado: ADMIN, GUARD, RESIDENT (mayúsculas y sin espacios).
-func TestMB02_ElRolSeNormaliza(t *testing.T) {
-	for in, want := range map[string]string{" admin ": "ADMIN", "Guard": "GUARD", "RESIDENT": "RESIDENT"} {
-		t.Run("MB-02 "+want, func(t *testing.T) {
-			f := newFakeCA(t, 200, fmt.Sprintf(`{"data":{"role":%q}}`, in))
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, 200, okResident)
 			r, _ := newResolver(t, f, time.Minute)
-			if role, _, err := r.Role(context.Background(), user, complexA); err != nil || role != want {
-				t.Fatalf("Role = %q, %v", role, err)
-			}
+
+			role, member, err := r.Role(context.Background(), user, complexA)
+
+			require.NoError(t, err)
+			assert.True(t, member)
+			assert.Equal(t, tc.expectedRole, role)
+			req := f.LastRequest()
+			assert.Equal(t, http.MethodGet, req.Method)
+			assert.Equal(t, tc.expectedPath, req.URL.Path)
+			assert.Equal(t, secret, req.Header.Get("X-Internal-Secret"))
 		})
 	}
 }
 
-// Caso MB-03 · respuestas que no permiten decidir fallan cerrado
-// Técnica: Tabla de decisión (status x cuerpo) y adivinación de errores.
-// Entrada: 200 con rol vacío o solo espacios, 200 con JSON inválido, 401 (secreto mal configurado),
-// 403, 500 y 503
-// Debe hacer / esperado: ErrUnavailable, nunca "no es miembro" ni un rol vacío.
-func TestMB03_RespuestasIndeterminadasFallanCerrado(t *testing.T) {
-	cases := []struct {
+func TestRole_MB02(t *testing.T) {
+	testCases := []struct {
+		name         string
+		role         string
+		expectedRole string
+	}{
+		{
+			name:         "should return ADMIN when the role is lowercase with spaces",
+			role:         " admin ",
+			expectedRole: "ADMIN",
+		},
+		{
+			name:         "should return GUARD when the role is capitalized",
+			role:         "Guard",
+			expectedRole: "GUARD",
+		},
+		{
+			name:         "should return RESIDENT when the role is already normalized",
+			role:         "RESIDENT",
+			expectedRole: "RESIDENT",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, 200, fmt.Sprintf(`{"data":{"role":%q}}`, tc.role))
+			r, _ := newResolver(t, f, time.Minute)
+
+			role, _, err := r.Role(context.Background(), user, complexA)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.expectedRole, role)
+		})
+	}
+}
+
+func TestRole_MB03(t *testing.T) {
+	testCases := []struct {
 		name   string
 		status int
 		body   string
+
+		expectedRole   string
+		expectedMember bool
+		expectedErr    error
 	}{
-		{"MB-03a rol vacío", 200, `{"data":{"role":""}}`},
-		{"MB-03b rol solo espacios", 200, `{"data":{"role":"   "}}`},
-		{"MB-03c sin data", 200, `{}`},
-		{"MB-03d JSON inválido", 200, `{"data":`},
-		{"MB-03e 401 secreto incorrecto", 401, ``},
-		{"MB-03f 403", 403, ``},
-		{"MB-03g 500", 500, ``},
-		{"MB-03h 503", 503, ``},
+		{
+			name:           "should fail closed when the role is empty",
+			status:         200,
+			body:           `{"data":{"role":""}}`,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
+		},
+		{
+			name:           "should fail closed when the role is only spaces",
+			status:         200,
+			body:           `{"data":{"role":"   "}}`,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
+		},
+		{
+			name:           "should fail closed when the body has no data",
+			status:         200,
+			body:           `{}`,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
+		},
+		{
+			name:           "should fail closed when the json is invalid",
+			status:         200,
+			body:           `{"data":`,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
+		},
+		{
+			name:           "should fail closed when the service answers 401 for a wrong secret",
+			status:         401,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
+		},
+		{
+			name:           "should fail closed when the service answers 403",
+			status:         403,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
+		},
+		{
+			name:           "should fail closed when the service answers 500",
+			status:         500,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
+		},
+		{
+			name:           "should fail closed when the service answers 503",
+			status:         503,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
+		},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFakeCA(t, c.status, c.body)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, tc.status, tc.body)
 			r, _ := newResolver(t, f, time.Minute)
+
 			role, member, err := r.Role(context.Background(), user, complexA)
-			if !errors.Is(err, ErrUnavailable) || member || role != "" {
-				t.Fatalf("Role = %q, %v, %v", role, member, err)
-			}
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedMember, member)
+			assert.Equal(t, tc.expectedRole, role)
 		})
 	}
 }
 
-// Caso MB-04 · 404 significa que no es miembro
-// Técnica: Partición.
-// Entrada: control-de-accesos responde 404
-// Debe hacer / esperado: member=false sin error.
-func TestMB04_NoEsMiembro(t *testing.T) {
-	f := newFakeCA(t, 404, `{"success":false}`)
-	r, _ := newResolver(t, f, time.Minute)
-	role, member, err := r.Role(context.Background(), user, complexA)
-	if err != nil || member || role != "" {
-		t.Fatalf("Role = %q, %v, %v", role, member, err)
-	}
-}
+func TestRole_MB04(t *testing.T) {
+	testCases := []struct {
+		name string
 
-// Caso MB-05 · servicio inalcanzable
-// Técnica: Adivinación de errores.
-// Entrada: el servidor de control-de-accesos está cerrado
-// Debe hacer / esperado: ErrUnavailable.
-func TestMB05_ServicioInalcanzable(t *testing.T) {
-	f := newFakeCA(t, 200, okResident)
-	r, _ := newResolver(t, f, time.Minute)
-	f.Close()
-	if _, _, err := r.Role(context.Background(), user, complexA); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("err = %v", err)
-	}
-}
-
-// Caso MB-06 · caché de respuestas positivas
-// Técnica: Transición de estados (vacía -> cacheada -> vencida) y valores límite del TTL.
-// Entrada: TTL 60 s; consultas en t=0, t=60 s - 1 ns y t=60 s; el servicio cambia de respuesta
-// después de la primera
-// Debe hacer / esperado: 1 llamada hasta el último nanosegundo del TTL; al vencer se vuelve a
-// consultar y se ve el nuevo rol.
-func TestMB06_CachePositiva(t *testing.T) {
-	f := newFakeCA(t, 200, okResident)
-	r, c := newResolver(t, f, time.Minute)
-	ctx := context.Background()
-	r.Role(ctx, user, complexA)
-	f.answer(200, `{"data":{"role":"ADMIN"}}`)
-
-	c.add(time.Minute - time.Nanosecond)
-	if role, _, _ := r.Role(ctx, user, complexA); role != "RESIDENT" || f.calls.Load() != 1 {
-		t.Fatalf("antes de vencer: role=%q llamadas=%d", role, f.calls.Load())
-	}
-	c.add(time.Nanosecond)
-	if role, _, _ := r.Role(ctx, user, complexA); role != "ADMIN" || f.calls.Load() != 2 {
-		t.Fatalf("al vencer: role=%q llamadas=%d", role, f.calls.Load())
-	}
-}
-
-// Caso MB-07 · caché negativa más corta
-// Técnica: Valores límite (TTL negativo = TTL/6, mínimo 1 s).
-// Entrada: TTL 60 s (negativo 10 s) y TTL 3 s (negativo 1 s); respuesta 404 y luego 200
-// Debe hacer / esperado: el "no miembro" se recuerda hasta el último nanosegundo del TTL negativo
-// y luego se vuelve a consultar, para no bloquear a un miembro nuevo todo el TTL.
-func TestMB07_CacheNegativaMasCorta(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		ttl, neg time.Duration
+		expectedRole   string
+		expectedMember bool
+		expectedErr    error
 	}{
-		{"MB-07a TTL 60s -> 10s", time.Minute, 10 * time.Second},
-		{"MB-07b TTL 3s -> mínimo 1s", 3 * time.Second, time.Second},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFakeCA(t, 404, ``)
-			r, clk := newResolver(t, f, c.ttl)
-			ctx := context.Background()
-			r.Role(ctx, user, complexA)
-			f.answer(200, okResident)
-			clk.add(c.neg - time.Nanosecond)
-			if _, member, _ := r.Role(ctx, user, complexA); member || f.calls.Load() != 1 {
-				t.Fatalf("antes de vencer: member=%v llamadas=%d", member, f.calls.Load())
-			}
-			clk.add(time.Nanosecond)
-			if _, member, _ := r.Role(ctx, user, complexA); !member || f.calls.Load() != 2 {
-				t.Fatalf("al vencer: member=%v llamadas=%d", member, f.calls.Load())
-			}
+		{
+			name:           "should return member false without error when the service answers 404",
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    nil,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, 404, `{"success":false}`)
+			r, _ := newResolver(t, f, time.Minute)
+
+			role, member, err := r.Role(context.Background(), user, complexA)
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedMember, member)
+			assert.Equal(t, tc.expectedRole, role)
 		})
 	}
 }
 
-// Caso MB-08 · los errores no se cachean
-// Técnica: Transición de estados (caído -> recuperado).
-// Entrada: primera consulta con 500, segunda con 200
-// Debe hacer / esperado: la segunda consulta llega al servicio y devuelve el rol.
-func TestMB08_LosErroresNoSeCachean(t *testing.T) {
-	f := newFakeCA(t, 500, ``)
-	r, _ := newResolver(t, f, time.Minute)
-	ctx := context.Background()
-	if _, _, err := r.Role(ctx, user, complexA); err == nil {
-		t.Fatal("esperaba error")
+func TestRole_MB05(t *testing.T) {
+	testCases := []struct {
+		name string
+
+		expectedErr error
+	}{
+		{
+			name:        "should return ErrUnavailable when the service is unreachable",
+			expectedErr: ErrUnavailable,
+		},
 	}
-	f.answer(200, okResident)
-	if role, _, err := r.Role(ctx, user, complexA); err != nil || role != "RESIDENT" || f.calls.Load() != 2 {
-		t.Fatalf("role=%q err=%v llamadas=%d", role, err, f.calls.Load())
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, 200, okResident)
+			r, _ := newResolver(t, f, time.Minute)
+			f.Close()
+
+			_, _, err := r.Role(context.Background(), user, complexA)
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+		})
 	}
 }
 
-// Caso MB-09 · la caché es por pareja usuario-conjunto
-// Técnica: Partición en clases de equivalencia.
-// Entrada: misma persona en dos conjuntos y dos personas en el mismo conjunto
-// Debe hacer / esperado: cada pareja se consulta por separado (3 llamadas).
-func TestMB09_CachePorPareja(t *testing.T) {
-	f := newFakeCA(t, 200, okResident)
-	r, _ := newResolver(t, f, time.Minute)
-	ctx := context.Background()
-	r.Role(ctx, user, complexA)
-	r.Role(ctx, user, "00000000-0000-0000-0000-00000000000b")
-	r.Role(ctx, "10000000-0000-0000-0000-000000000002", complexA)
-	r.Role(ctx, user, complexA)
-	if n := f.calls.Load(); n != 3 {
-		t.Fatalf("llamadas %d, esperaba 3", n)
+func TestRole_MB06(t *testing.T) {
+	testCases := []struct {
+		name          string
+		elapsed       time.Duration
+		expectedRole  string
+		expectedCalls int64
+	}{
+		{
+			name:          "should serve the cached role when the ttl has not expired by one nanosecond",
+			elapsed:       time.Minute - time.Nanosecond,
+			expectedRole:  "RESIDENT",
+			expectedCalls: 1,
+		},
+		{
+			name:          "should query again and see the new role when the ttl expires",
+			elapsed:       time.Minute,
+			expectedRole:  "ADMIN",
+			expectedCalls: 2,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, 200, okResident)
+			r, clock := newResolver(t, f, time.Minute)
+			_, _, _ = r.Role(context.Background(), user, complexA)
+			f.Answer(200, `{"data":{"role":"ADMIN"}}`)
+			clock.Add(tc.elapsed)
+
+			role, _, _ := r.Role(context.Background(), user, complexA)
+
+			assert.Equal(t, tc.expectedRole, role)
+			assert.Equal(t, tc.expectedCalls, f.Calls.Load())
+		})
 	}
 }
 
-// Caso MB-10 · consultas simultáneas comparten una sola llamada
-// Técnica: Adivinación de errores (estampida sobre la caché vacía).
-// Entrada: 20 goroutines piden la misma pareja mientras la respuesta está retenida
-// Debe hacer / esperado: control-de-accesos recibe 1 llamada y todas obtienen RESIDENT.
-func TestMB10_ConsultasSimultaneasCompartenLlamada(t *testing.T) {
-	f := newFakeCA(t, 200, okResident)
-	f.gate = make(chan struct{})
-	r, _ := newResolver(t, f, time.Minute)
-	var wg sync.WaitGroup
-	errs := make(chan error, 20)
-	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if role, _, err := r.Role(context.Background(), user, complexA); err != nil || role != "RESIDENT" {
-				errs <- fmt.Errorf("role=%q err=%v", role, err)
+func TestRole_MB07(t *testing.T) {
+	testCases := []struct {
+		name        string
+		ttl         time.Duration
+		negativeTTL time.Duration
+
+		expectedMemberBefore bool
+		expectedCallsBefore  int64
+		expectedMemberAfter  bool
+		expectedCallsAfter   int64
+	}{
+		{
+			name:                 "should remember a non member for 10s when the ttl is 60s",
+			ttl:                  time.Minute,
+			negativeTTL:          10 * time.Second,
+			expectedMemberBefore: false,
+			expectedCallsBefore:  1,
+			expectedMemberAfter:  true,
+			expectedCallsAfter:   2,
+		},
+		{
+			name:                 "should remember a non member for at least 1s when the ttl is 3s",
+			ttl:                  3 * time.Second,
+			negativeTTL:          time.Second,
+			expectedMemberBefore: false,
+			expectedCallsBefore:  1,
+			expectedMemberAfter:  true,
+			expectedCallsAfter:   2,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, 404, ``)
+			r, clock := newResolver(t, f, tc.ttl)
+			_, _, _ = r.Role(context.Background(), user, complexA)
+			f.Answer(200, okResident)
+
+			clock.Add(tc.negativeTTL - time.Nanosecond)
+			_, memberBefore, _ := r.Role(context.Background(), user, complexA)
+			callsBefore := f.Calls.Load()
+			clock.Add(time.Nanosecond)
+			_, memberAfter, _ := r.Role(context.Background(), user, complexA)
+
+			assert.Equal(t, tc.expectedMemberBefore, memberBefore)
+			assert.Equal(t, tc.expectedCallsBefore, callsBefore)
+			assert.Equal(t, tc.expectedMemberAfter, memberAfter)
+			assert.Equal(t, tc.expectedCallsAfter, f.Calls.Load())
+		})
+	}
+}
+
+func TestRole_MB08(t *testing.T) {
+	testCases := []struct {
+		name          string
+		expectedRole  string
+		expectedCalls int64
+	}{
+		{
+			name:          "should query again and return the role when the first answer was an error",
+			expectedRole:  "RESIDENT",
+			expectedCalls: 2,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, 500, ``)
+			r, _ := newResolver(t, f, time.Minute)
+			_, _, firstErr := r.Role(context.Background(), user, complexA)
+			f.Answer(200, okResident)
+
+			role, _, err := r.Role(context.Background(), user, complexA)
+
+			assert.Error(t, firstErr)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expectedRole, role)
+			assert.Equal(t, tc.expectedCalls, f.Calls.Load())
+		})
+	}
+}
+
+func TestRole_MB09(t *testing.T) {
+	testCases := []struct {
+		name          string
+		expectedCalls int64
+	}{
+		{
+			name:          "should query each user and complex pair separately when they differ",
+			expectedCalls: 3,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, 200, okResident)
+			r, _ := newResolver(t, f, time.Minute)
+			ctx := context.Background()
+
+			_, _, _ = r.Role(ctx, user, complexA)
+			_, _, _ = r.Role(ctx, user, "00000000-0000-0000-0000-00000000000b")
+			_, _, _ = r.Role(ctx, "10000000-0000-0000-0000-000000000002", complexA)
+			_, _, _ = r.Role(ctx, user, complexA)
+
+			assert.Equal(t, tc.expectedCalls, f.Calls.Load())
+		})
+	}
+}
+
+func TestRole_MB10(t *testing.T) {
+	testCases := []struct {
+		name          string
+		callers       int
+		expectedRole  string
+		expectedCalls int64
+	}{
+		{
+			name:          "should share a single call when 20 goroutines ask for the same pair at once",
+			callers:       20,
+			expectedRole:  "RESIDENT",
+			expectedCalls: 1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, 200, okResident)
+			f.Gate = make(chan struct{})
+			r, _ := newResolver(t, f, time.Minute)
+			var wg sync.WaitGroup
+			roles := make(chan string, tc.callers)
+			for i := 0; i < tc.callers; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					role, _, _ := r.Role(context.Background(), user, complexA)
+					roles <- role
+				}()
 			}
-		}()
-	}
-	waitFor(t, func() bool { return f.calls.Load() == 1 })
-	time.Sleep(20 * time.Millisecond) // deja que el resto se encole en la misma llamada
-	close(f.gate)
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Fatal(err)
-	}
-	if n := f.calls.Load(); n != 1 {
-		t.Fatalf("llamadas %d, esperaba 1", n)
+			waitFor(t, func() bool { return f.Calls.Load() == 1 })
+			time.Sleep(20 * time.Millisecond) // deja que el resto se encole en la misma llamada
+
+			close(f.Gate)
+			wg.Wait()
+			close(roles)
+
+			for role := range roles {
+				assert.Equal(t, tc.expectedRole, role)
+			}
+			assert.Equal(t, tc.expectedCalls, f.Calls.Load())
+		})
 	}
 }
 
-// Caso MB-11 · un llamador cancelado no arrastra a los demás
-// Técnica: Adivinación de errores.
-// Entrada: dos consultas simultáneas; el contexto de la primera se cancela antes de la respuesta
-// Debe hacer / esperado: la primera recibe context.Canceled; la segunda obtiene el rol y queda en
-// caché.
-func TestMB11_LlamadorCanceladoNoArrastraALosDemas(t *testing.T) {
-	f := newFakeCA(t, 200, okResident)
-	f.gate = make(chan struct{})
-	r, _ := newResolver(t, f, time.Minute)
-
-	ctx1, cancel := context.WithCancel(context.Background())
-	first := make(chan error, 1)
-	go func() { _, _, err := r.Role(ctx1, user, complexA); first <- err }()
-	waitFor(t, func() bool { return f.calls.Load() == 1 })
-
-	second := make(chan string, 1)
-	go func() { role, _, _ := r.Role(context.Background(), user, complexA); second <- role }()
-	time.Sleep(20 * time.Millisecond)
-
-	cancel()
-	if err := <-first; !errors.Is(err, context.Canceled) {
-		t.Fatalf("primera: %v", err)
+func TestRole_MB11(t *testing.T) {
+	testCases := []struct {
+		name          string
+		expectedRole  string
+		expectedCalls int64
+	}{
+		{
+			name:          "should not drag the other callers when one caller cancels its context",
+			expectedRole:  "RESIDENT",
+			expectedCalls: 1,
+		},
 	}
-	close(f.gate)
-	if role := <-second; role != "RESIDENT" {
-		t.Fatalf("segunda: %q", role)
-	}
-	if role, _, _ := r.Role(context.Background(), user, complexA); role != "RESIDENT" || f.calls.Load() != 1 {
-		t.Fatalf("no quedó en caché: llamadas=%d", f.calls.Load())
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, 200, okResident)
+			f.Gate = make(chan struct{})
+			r, _ := newResolver(t, f, time.Minute)
+			ctx1, cancel := context.WithCancel(context.Background())
+			first := make(chan error, 1)
+			go func() { _, _, err := r.Role(ctx1, user, complexA); first <- err }()
+			waitFor(t, func() bool { return f.Calls.Load() == 1 })
+			second := make(chan string, 1)
+			go func() { role, _, _ := r.Role(context.Background(), user, complexA); second <- role }()
+			time.Sleep(20 * time.Millisecond)
+
+			cancel()
+			firstErr := <-first
+			close(f.Gate)
+			secondRole := <-second
+			cachedRole, _, _ := r.Role(context.Background(), user, complexA)
+
+			assert.ErrorIs(t, firstErr, context.Canceled)
+			assert.Equal(t, tc.expectedRole, secondRole)
+			assert.Equal(t, tc.expectedRole, cachedRole)
+			assert.Equal(t, tc.expectedCalls, f.Calls.Load(), "the answer must stay cached")
+		})
 	}
 }
 
-// Caso MB-12 · límite de la caché
-// Técnica: Valores límite (maxEntries) y transición de estados.
-// Entrada: caché llena con 100 000 entradas (a) vencidas o (b) vigentes, y una consulta nueva
-// Debe hacer / esperado: (a) se borran las vencidas y queda solo la nueva; (b) se vacía y empieza
-// de nuevo con la nueva, sin crecer por encima del máximo.
-func TestMB12_LimiteDeLaCache(t *testing.T) {
-	for _, c := range []struct {
+func TestRole_MB12(t *testing.T) {
+	testCases := []struct {
 		name    string
 		expired bool
+
+		expectedEntries   int
+		expectedStoredKey string
 	}{
-		{"MB-12a entradas vencidas", true},
-		{"MB-12b entradas vigentes", false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFakeCA(t, 200, okResident)
-			r, clk := newResolver(t, f, time.Minute)
-			exp := clk.now().Add(time.Hour)
-			if c.expired {
-				exp = clk.now()
+		{
+			name:              "should keep only the new entry when the full cache holds expired entries",
+			expired:           true,
+			expectedEntries:   1,
+			expectedStoredKey: user + "|" + complexA,
+		},
+		{
+			name:              "should restart with only the new entry when the full cache holds live entries",
+			expired:           false,
+			expectedEntries:   1,
+			expectedStoredKey: user + "|" + complexA,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stub.NewRoleServer(t, 200, okResident)
+			r, clock := newResolver(t, f, time.Minute)
+			expires := clock.Now().Add(time.Hour)
+			if tc.expired {
+				expires = clock.Now()
 			}
 			for i := 0; i < maxEntries; i++ {
-				r.entries[fmt.Sprintf("u%d|c", i)] = entry{member: true, role: "X", expires: exp}
+				r.entries[fmt.Sprintf("u%d|c", i)] = entry{member: true, role: "X", expires: expires}
 			}
-			r.Role(context.Background(), user, complexA)
-			if len(r.entries) != 1 {
-				t.Fatalf("quedaron %d entradas", len(r.entries))
-			}
-			if _, ok := r.entries[user+"|"+complexA]; !ok {
-				t.Fatal("la nueva entrada no se guardó")
-			}
+
+			_, _, _ = r.Role(context.Background(), user, complexA)
+
+			assert.Len(t, r.entries, tc.expectedEntries)
+			assert.Contains(t, r.entries, tc.expectedStoredKey)
 		})
 	}
 }
 
-// Caso MB-13 · cliente HTTP por defecto
-// Técnica: Partición (parámetro nil).
-// Entrada: NewResolver con client nil y TTL 60 s
-// Debe hacer / esperado: cliente con timeout de 3 s y TTL negativo de 10 s.
-func TestMB13_ClientePorDefecto(t *testing.T) {
-	base, _ := url.Parse("http://ca:8080")
-	r := NewResolver(base, secret, time.Minute, nil)
-	if r.client == nil || r.client.Timeout != lookupTimeout || r.negTTL != 10*time.Second {
-		t.Fatalf("client=%v negTTL=%v", r.client, r.negTTL)
+func TestNewResolver_MB13(t *testing.T) {
+	testCases := []struct {
+		name                string
+		ttl                 time.Duration
+		expectedNegativeTTL time.Duration
+	}{
+		{
+			name:                "should use a default http client and a 10s negative ttl when the client is nil and the ttl is 60s",
+			ttl:                 time.Minute,
+			expectedNegativeTTL: 10 * time.Second,
+		},
 	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			base, _ := url.Parse("http://ca:8080")
+
+			r := NewResolver(base, secret, tc.ttl, nil)
+
+			require.NotNil(t, r.client)
+			assert.Equal(t, lookupTimeout, r.client.Timeout)
+			assert.Equal(t, tc.expectedNegativeTTL, r.negTTL)
+		})
+	}
+}
+
+func TestRole_MB14(t *testing.T) {
+	testCases := []struct {
+		name string
+		host string
+
+		expectedRole    string
+		expectedMember  bool
+		expectedErr     bool
+		expectedEntries int
+	}{
+		{
+			name:            "should return an error without caching anything when the base url host is invalid",
+			host:            "bad host",
+			expectedRole:    "",
+			expectedMember:  false,
+			expectedErr:     true,
+			expectedEntries: 0,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewResolver(&url.URL{Scheme: "http", Host: tc.host}, secret, time.Minute, nil)
+
+			role, member, err := r.Role(context.Background(), user, complexA)
+
+			assert.Equal(t, tc.expectedErr, err != nil)
+			assert.Equal(t, tc.expectedMember, member)
+			assert.Equal(t, tc.expectedRole, role)
+			assert.Len(t, r.entries, tc.expectedEntries)
+		})
+	}
+}
+
+func newResolver(t *testing.T, f *stub.RoleServer, ttl time.Duration) (*Resolver, *stub.Clock) {
+	t.Helper()
+	base, _ := url.Parse(f.URL)
+	r := NewResolver(base, secret, ttl, nil)
+	clock := stub.NewClock(time.Unix(1_800_000_000, 0))
+	r.now = clock.Now
+	return r, clock
 }
 
 func waitFor(t *testing.T, cond func() bool) {
@@ -375,23 +577,8 @@ func waitFor(t *testing.T, cond func() bool) {
 	deadline := time.Now().Add(2 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatal("condición no alcanzada")
+			require.FailNow(t, "condition not reached")
 		}
 		time.Sleep(time.Millisecond)
-	}
-}
-
-// Caso MB-14 · URL base que no permite construir la petición
-// Técnica: Adivinación de errores.
-// Entrada: Resolver con un host inválido ("bad host", con espacio)
-// Debe hacer / esperado: error sin llamar a la red y sin guardar nada en caché; nunca member=true.
-func TestMB14_URLBaseInvalida(t *testing.T) {
-	r := NewResolver(&url.URL{Scheme: "http", Host: "bad host"}, secret, time.Minute, nil)
-	role, member, err := r.Role(context.Background(), user, complexA)
-	if err == nil || member || role != "" {
-		t.Fatalf("Role = %q, %v, %v", role, member, err)
-	}
-	if len(r.entries) != 0 {
-		t.Fatalf("se guardaron %d entradas", len(r.entries))
 	}
 }

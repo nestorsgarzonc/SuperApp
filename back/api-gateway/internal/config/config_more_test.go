@@ -4,153 +4,371 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// Caso CF-04 · URLs de los servicios
-// Técnica: Partición en clases de equivalencia (URL válida / inválida) por cada servicio.
-// Entrada: AUTH_URL, CONTROL_ACCESOS_URL o NOTIFICACIONES_URL ausente, relativa, sin host, con
-// esquema ftp o mal formada
-// Debe hacer / esperado: Load falla nombrando la variable; http y https se aceptan.
-func TestCF04_URLsDeLosServicios(t *testing.T) {
-	for _, key := range []string{"AUTH_URL", "CONTROL_ACCESOS_URL", "NOTIFICACIONES_URL"} {
-		for name, val := range map[string]string{"vacía": "", "relativa": "/auth", "sin host": "http://", "ftp": "ftp://auth:21", "mal formada": "http://[::1"} {
-			t.Run("CF-04 "+key+" "+name, func(t *testing.T) {
-				base(t)
-				t.Setenv(key, val)
-				if _, err := Load(); err == nil || !strings.Contains(err.Error(), key) {
-					t.Fatalf("err = %v", err)
-				}
-			})
-		}
-		t.Run("CF-04 "+key+" https", func(t *testing.T) {
-			base(t)
-			t.Setenv(key, "https://svc.internal:443/base")
-			if _, err := Load(); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-}
-
-// Caso CF-05 · secreto HMAC del tenant
-// Técnica: Valores límite (vacío, 31 y 32 bytes).
-// Entrada: AUTH_TENANT_HMAC_SECRET de distintos largos
-// Debe hacer / esperado: vacío se permite (no se envía tenant), 31 bytes falla, 32 bytes pasa.
-func TestCF05_SecretoHMACDelTenant(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		val  string
-		ok   bool
+func TestLoad_ServiceURLs_CF04(t *testing.T) {
+	testCases := []struct {
+		name        string
+		key         string
+		value       string
+		expectedErr bool
 	}{
-		{"CF-05a vacío", "", true},
-		{"CF-05b 31 bytes", strings.Repeat("k", 31), false},
-		{"CF-05c 32 bytes", strings.Repeat("k", 32), true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			base(t)
-			t.Setenv("AUTH_TENANT_HMAC_SECRET", c.val)
-			if _, err := Load(); (err == nil) != c.ok {
-				t.Fatalf("err = %v", err)
+		{
+			name:        "should fail naming AUTH_URL when it is empty",
+			key:         "AUTH_URL",
+			value:       "",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming AUTH_URL when it is relative",
+			key:         "AUTH_URL",
+			value:       "/auth",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming AUTH_URL when it has no host",
+			key:         "AUTH_URL",
+			value:       "http://",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming AUTH_URL when the scheme is ftp",
+			key:         "AUTH_URL",
+			value:       "ftp://auth:21",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming AUTH_URL when it is malformed",
+			key:         "AUTH_URL",
+			value:       "http://[::1",
+			expectedErr: true,
+		},
+		{
+			name:        "should accept AUTH_URL when it is https",
+			key:         "AUTH_URL",
+			value:       "https://svc.internal:443/base",
+			expectedErr: false,
+		},
+		{
+			name:        "should fail naming CONTROL_ACCESOS_URL when it is empty",
+			key:         "CONTROL_ACCESOS_URL",
+			value:       "",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming CONTROL_ACCESOS_URL when it is relative",
+			key:         "CONTROL_ACCESOS_URL",
+			value:       "/auth",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming CONTROL_ACCESOS_URL when it has no host",
+			key:         "CONTROL_ACCESOS_URL",
+			value:       "http://",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming CONTROL_ACCESOS_URL when the scheme is ftp",
+			key:         "CONTROL_ACCESOS_URL",
+			value:       "ftp://auth:21",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming CONTROL_ACCESOS_URL when it is malformed",
+			key:         "CONTROL_ACCESOS_URL",
+			value:       "http://[::1",
+			expectedErr: true,
+		},
+		{
+			name:        "should accept CONTROL_ACCESOS_URL when it is https",
+			key:         "CONTROL_ACCESOS_URL",
+			value:       "https://svc.internal:443/base",
+			expectedErr: false,
+		},
+		{
+			name:        "should fail naming NOTIFICACIONES_URL when it is empty",
+			key:         "NOTIFICACIONES_URL",
+			value:       "",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming NOTIFICACIONES_URL when it is relative",
+			key:         "NOTIFICACIONES_URL",
+			value:       "/auth",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming NOTIFICACIONES_URL when it has no host",
+			key:         "NOTIFICACIONES_URL",
+			value:       "http://",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming NOTIFICACIONES_URL when the scheme is ftp",
+			key:         "NOTIFICACIONES_URL",
+			value:       "ftp://auth:21",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail naming NOTIFICACIONES_URL when it is malformed",
+			key:         "NOTIFICACIONES_URL",
+			value:       "http://[::1",
+			expectedErr: true,
+		},
+		{
+			name:        "should accept NOTIFICACIONES_URL when it is https",
+			key:         "NOTIFICACIONES_URL",
+			value:       "https://svc.internal:443/base",
+			expectedErr: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv(tc.key, tc.value)
+
+			_, err := Load()
+
+			if tc.expectedErr {
+				assert.ErrorContains(t, err, tc.key)
+				return
 			}
+			assert.NoError(t, err)
 		})
 	}
 }
 
-// Caso CF-06 · valores numéricos
-// Técnica: Valores límite (0, 1, negativo) y adivinación de errores (texto no numérico).
-// Entrada: cada variable numérica en 0, -1, "abc" y 1
-// Debe hacer / esperado: 0, negativos y texto hacen fallar el arranque; 1 se acepta.
-func TestCF06_ValoresNumericos(t *testing.T) {
+func TestLoad_TenantSecret_CF05(t *testing.T) {
+	testCases := []struct {
+		name        string
+		secret      string
+		expectedErr bool
+	}{
+		{
+			name:        "should accept an empty secret when no tenant is sent",
+			secret:      "",
+			expectedErr: false,
+		},
+		{
+			name:        "should fail when the secret has 31 bytes",
+			secret:      strings.Repeat("k", 31),
+			expectedErr: true,
+		},
+		{
+			name:        "should accept the secret when it has 32 bytes",
+			secret:      strings.Repeat("k", 32),
+			expectedErr: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv("AUTH_TENANT_HMAC_SECRET", tc.secret)
+
+			_, err := Load()
+
+			assert.Equal(t, tc.expectedErr, err != nil, "err = %v", err)
+		})
+	}
+}
+
+func TestLoad_NumericValues_CF06(t *testing.T) {
 	keys := []string{"RATE_LIMIT_PUBLIC_PER_MIN", "RATE_LIMIT_USER_PER_MIN", "MAX_BODY_BYTES", "UPSTREAM_TIMEOUT_SECONDS", "ROLE_CACHE_TTL_SECONDS"}
+	testCases := []struct {
+		name        string
+		value       string
+		expectedErr bool
+	}{
+		{
+			name:        "should fail when the value is 0",
+			value:       "0",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail when the value is negative",
+			value:       "-1",
+			expectedErr: true,
+		},
+		{
+			name:        "should fail when the value is not numeric",
+			value:       "abc",
+			expectedErr: true,
+		},
+		{
+			name:        "should accept the value when it is 1",
+			value:       "1",
+			expectedErr: false,
+		},
+	}
+
 	for _, key := range keys {
-		for _, val := range []string{"0", "-1", "abc", "1"} {
-			t.Run("CF-06 "+key+"="+val, func(t *testing.T) {
-				base(t)
-				t.Setenv(key, val)
+		for _, tc := range testCases {
+			t.Run(key+": "+tc.name, func(t *testing.T) {
+				setRequiredEnv(t)
+				t.Setenv(key, tc.value)
+
 				_, err := Load()
-				if (val == "1") != (err == nil) {
-					t.Fatalf("err = %v", err)
-				}
+
+				assert.Equal(t, tc.expectedErr, err != nil, "err = %v", err)
 			})
 		}
 	}
 }
 
-// Caso CF-07 · valores por defecto y explícitos
-// Técnica: Partición.
-// Entrada: entorno mínimo y entorno con todas las opciones
-// Debe hacer / esperado: los defaults documentados en el README; los valores explícitos se
-// respetan (orígenes sin barra final y sin vacíos, JWKS explícito, booleans).
-func TestCF07_ValoresPorDefectoYExplicitos(t *testing.T) {
-	t.Run("CF-07a defaults", func(t *testing.T) {
-		base(t)
-		c, err := Load()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.Port != "8080" || c.AuthAudience != "superapp-api" || c.PublicRatePerMin != 10 || c.MaxBodyBytes != 1<<20 ||
-			c.UpstreamTimeout != 30*time.Second || c.RoleCacheTTL != time.Minute || c.TrustForwardedFor || c.ExposeDevRoutes ||
-			c.IsDevelopment() || len(c.CORSAllowedOrigins) != 0 || c.ControlDeAccesos.Secret != "a" || c.Auth.Secret != "" {
-			t.Fatalf("%+v", c)
-		}
-	})
-	t.Run("CF-07b explícitos", func(t *testing.T) {
-		base(t)
-		t.Setenv("ENV", "development")
-		t.Setenv("PORT", "9000")
-		t.Setenv("AUTH_JWKS_URL", "http://keys/jwks")
-		t.Setenv("CORS_ALLOWED_ORIGINS", " http://a.example/ , ,http://b.example")
-		t.Setenv("TRUST_FORWARDED_FOR", "true")
-		t.Setenv("EXPOSE_DEV_ROUTES", "1")
-		t.Setenv("UPSTREAM_TIMEOUT_SECONDS", "5")
-		c, err := Load()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.Port != "9000" || c.AuthJWKSURL != "http://keys/jwks" || strings.Join(c.CORSAllowedOrigins, "|") != "http://a.example|http://b.example" ||
-			!c.TrustForwardedFor || !c.ExposeDevRoutes || c.UpstreamTimeout != 5*time.Second || !c.IsDevelopment() {
-			t.Fatalf("%+v", c)
-		}
-	})
-	t.Run("CF-07c booleano inválido es false", func(t *testing.T) {
-		base(t)
-		t.Setenv("TRUST_FORWARDED_FOR", "si")
-		if c, _ := Load(); c.TrustForwardedFor {
-			t.Fatal("TRUST_FORWARDED_FOR=si se tomó como true")
-		}
-	})
-}
+func TestLoad_DefaultsAndExplicitValues_CF07(t *testing.T) {
+	testCases := []struct {
+		name             string
+		env              map[string]string
+		expectedResponse Config
+	}{
+		{
+			name: "should use the documented defaults when only the required variables are set",
+			expectedResponse: Config{
+				Port:             "8080",
+				AuthAudience:     "superapp-api",
+				PublicRatePerMin: 10,
+				MaxBodyBytes:     1 << 20,
+				UpstreamTimeout:  30 * time.Second,
+				RoleCacheTTL:     time.Minute,
+			},
+		},
+		{
+			name: "should respect the explicit values when every option is set",
+			env: map[string]string{
+				"ENV":                      "development",
+				"PORT":                     "9000",
+				"AUTH_JWKS_URL":            "http://keys/jwks",
+				"CORS_ALLOWED_ORIGINS":     " http://a.example/ , ,http://b.example",
+				"TRUST_FORWARDED_FOR":      "true",
+				"EXPOSE_DEV_ROUTES":        "1",
+				"UPSTREAM_TIMEOUT_SECONDS": "5",
+			},
+			expectedResponse: Config{
+				Env:                "development",
+				Port:               "9000",
+				AuthJWKSURL:        "http://keys/jwks",
+				CORSAllowedOrigins: []string{"http://a.example", "http://b.example"},
+				TrustForwardedFor:  true,
+				ExposeDevRoutes:    true,
+				UpstreamTimeout:    5 * time.Second,
+			},
+		},
+		{
+			name: "should treat an invalid boolean as false when TRUST_FORWARDED_FOR is not a boolean",
+			env:  map[string]string{"TRUST_FORWARDED_FOR": "si"},
+			expectedResponse: Config{
+				TrustForwardedFor: false,
+			},
+		},
+	}
 
-// Caso CF-08 · cualquier ENV distinto de development es producción
-// Técnica: Partición en clases de equivalencia y adivinación de errores (mayúsculas, typos).
-// Entrada: ENV=staging, Development, dev y prod con DEV_HS256_SECRET definido
-// Debe hacer / esperado: todos fallan; solo "development" exacto habilita las opciones de desarrollo.
-func TestCF08_CualquierENVDistintoEsProduccion(t *testing.T) {
-	for _, env := range []string{"staging", "Development", "dev", "prod"} {
-		t.Run("CF-08 "+env, func(t *testing.T) {
-			base(t)
-			t.Setenv("ENV", env)
-			t.Setenv("DEV_HS256_SECRET", "x")
-			if _, err := Load(); err == nil {
-				t.Fatal("aceptó DEV_HS256_SECRET")
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			for key, value := range tc.env {
+				t.Setenv(key, value)
 			}
+
+			c, err := Load()
+
+			require.NoError(t, err)
+			expected := tc.expectedResponse
+			assert.Equal(t, expected.TrustForwardedFor, c.TrustForwardedFor)
+			if expected.Port == "" {
+				return
+			}
+			assert.Equal(t, expected.Port, c.Port)
+			assert.Equal(t, expected.UpstreamTimeout, c.UpstreamTimeout)
+			assert.Equal(t, expected.ExposeDevRoutes, c.ExposeDevRoutes)
+			assert.Equal(t, expected.Env == "development", c.IsDevelopment())
+			if expected.AuthAudience != "" {
+				assert.Equal(t, expected.AuthAudience, c.AuthAudience)
+				assert.Equal(t, expected.PublicRatePerMin, c.PublicRatePerMin)
+				assert.Equal(t, expected.MaxBodyBytes, c.MaxBodyBytes)
+				assert.Equal(t, expected.RoleCacheTTL, c.RoleCacheTTL)
+				assert.Empty(t, c.CORSAllowedOrigins)
+				assert.Equal(t, "a", c.ControlDeAccesos.Secret)
+				assert.Empty(t, c.Auth.Secret)
+				return
+			}
+			assert.Equal(t, expected.AuthJWKSURL, c.AuthJWKSURL)
+			assert.Equal(t, expected.CORSAllowedOrigins, c.CORSAllowedOrigins)
 		})
 	}
 }
 
-// Caso CF-09 · se informan todos los errores juntos
-// Técnica: Adivinación de errores.
-// Entrada: entorno vacío
-// Debe hacer / esperado: un solo error que nombra AUTH_URL, CONTROL_ACCESOS_URL,
-// NOTIFICACIONES_URL, AUTH_JWT_ISSUER e INTERNAL_SECRET.
-func TestCF09_TodosLosErroresJuntos(t *testing.T) {
-	for _, k := range []string{"AUTH_URL", "CONTROL_ACCESOS_URL", "NOTIFICACIONES_URL", "AUTH_JWT_ISSUER", "INTERNAL_SECRET"} {
-		t.Setenv(k, "")
+func TestLoad_Environment_CF08(t *testing.T) {
+	testCases := []struct {
+		name string
+		env  string
+
+		expectedErr string
+	}{
+		{
+			name:        "should reject DEV_HS256_SECRET when ENV is staging",
+			env:         "staging",
+			expectedErr: "ENV=development",
+		},
+		{
+			name:        "should reject DEV_HS256_SECRET when ENV is Development with a capital",
+			env:         "Development",
+			expectedErr: "ENV=development",
+		},
+		{
+			name:        "should reject DEV_HS256_SECRET when ENV is dev",
+			env:         "dev",
+			expectedErr: "ENV=development",
+		},
+		{
+			name:        "should reject DEV_HS256_SECRET when ENV is prod",
+			env:         "prod",
+			expectedErr: "ENV=development",
+		},
 	}
-	_, err := Load()
-	for _, want := range []string{"AUTH_URL", "CONTROL_ACCESOS_URL", "NOTIFICACIONES_URL", "AUTH_JWT_ISSUER", "INTERNAL_SECRET"} {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("CF-09 falta %s en %v", want, err)
-		}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv("ENV", tc.env)
+			t.Setenv("DEV_HS256_SECRET", "x")
+
+			_, err := Load()
+
+			assert.ErrorContains(t, err, tc.expectedErr)
+		})
+	}
+}
+
+func TestLoad_AllErrors_CF09(t *testing.T) {
+	testCases := []struct {
+		name         string
+		emptyKeys    []string
+		expectedKeys []string
+	}{
+		{
+			name:         "should report every missing variable in a single error when the environment is empty",
+			emptyKeys:    []string{"AUTH_URL", "CONTROL_ACCESOS_URL", "NOTIFICACIONES_URL", "AUTH_JWT_ISSUER", "INTERNAL_SECRET"},
+			expectedKeys: []string{"AUTH_URL", "CONTROL_ACCESOS_URL", "NOTIFICACIONES_URL", "AUTH_JWT_ISSUER", "INTERNAL_SECRET"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, key := range tc.emptyKeys {
+				t.Setenv(key, "")
+			}
+
+			_, err := Load()
+
+			require.Error(t, err)
+			for _, key := range tc.expectedKeys {
+				assert.ErrorContains(t, err, key)
+			}
+		})
 	}
 }

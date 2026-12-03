@@ -4,39 +4,130 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"superapp/auth/internal/core/usecases/auth/login"
+	"superapp/auth/internal/core/usecases/auth/register"
 )
 
-func TestAuthRequestsMapJSONToRequesters(t *testing.T) {
-	t.Run("login", func(t *testing.T) {
-		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"email":"user@example.com","password":"secret","device_name":"laptop"}`))
-		r.Header.Set("User-Agent", "test-client")
-		request, ok := LoginRequest(httptest.NewRecorder(), r)
-		if !ok || request.Email != "user@example.com" || request.Password != "secret" || request.Device != "laptop" || request.UserAgent != "test-client" {
-			t.Fatalf("unexpected login requester: %+v, ok=%t", request, ok)
-		}
-	})
+func TestLoginRequest(t *testing.T) {
+	testCases := []struct {
+		name       string
+		body       string
+		userAgent  string
+		expected   login.Requester
+		expectedOK bool
+	}{
+		{
+			name:      "should map the JSON body and User-Agent to the login requester when the body is valid",
+			body:      `{"email":"user@example.com","password":"secret","device_name":"laptop"}`,
+			userAgent: "test-client",
+			expected: login.Requester{
+				Email:     "user@example.com",
+				Password:  "secret",
+				Device:    "laptop",
+				UserAgent: "test-client",
+			},
+			expectedOK: true,
+		},
+	}
 
-	t.Run("register", func(t *testing.T) {
-		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"email":"user@example.com","password":"secret","full_name":"Test User"}`))
-		request, ok := RegisterRequest(httptest.NewRecorder(), r)
-		if !ok || request.Email != "user@example.com" || request.Password != "secret" || request.Name != "Test User" {
-			t.Fatalf("unexpected register requester: %+v, ok=%t", request, ok)
-		}
-	})
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/", strings.NewReader(tc.body))
+			r.Header.Set("User-Agent", tc.userAgent)
 
-	t.Run("refresh", func(t *testing.T) {
-		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"refresh_token":"refresh-value"}`))
-		request, ok := RefreshRequest(httptest.NewRecorder(), r)
-		if !ok || request.RefreshToken != "refresh-value" {
-			t.Fatalf("unexpected refresh requester: %+v, ok=%t", request, ok)
-		}
-	})
+			request, ok := LoginRequest(httptest.NewRecorder(), r)
 
-	t.Run("logout", func(t *testing.T) {
-		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"refresh_token":"refresh-value"}`))
-		request, ok := LogoutRequest(httptest.NewRecorder(), r)
-		if !ok || request.RefreshToken != "refresh-value" {
-			t.Fatalf("unexpected logout requester: %+v, ok=%t", request, ok)
-		}
-	})
+			assert.Equal(t, tc.expectedOK, ok)
+			assert.Equal(t, tc.expected.Email, request.Email)
+			assert.Equal(t, tc.expected.Password, request.Password)
+			assert.Equal(t, tc.expected.Device, request.Device)
+			assert.Equal(t, tc.expected.UserAgent, request.UserAgent)
+		})
+	}
+}
+
+func TestRegisterRequest(t *testing.T) {
+	testCases := []struct {
+		name       string
+		body       string
+		expected   register.Requester
+		expectedOK bool
+	}{
+		{
+			name:       "should map the JSON body to the register requester when the body is valid",
+			body:       `{"email":"user@example.com","password":"secret","full_name":"Test User"}`,
+			expected:   register.Requester{Email: "user@example.com", Password: "secret", Name: "Test User"},
+			expectedOK: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/", strings.NewReader(tc.body))
+
+			request, ok := RegisterRequest(httptest.NewRecorder(), r)
+
+			assert.Equal(t, tc.expectedOK, ok)
+			assert.Equal(t, tc.expected.Email, request.Email)
+			assert.Equal(t, tc.expected.Password, request.Password)
+			assert.Equal(t, tc.expected.Name, request.Name)
+		})
+	}
+}
+
+func TestRefreshRequest(t *testing.T) {
+	testCases := []struct {
+		name          string
+		body          string
+		expectedToken string
+		expectedOK    bool
+	}{
+		{
+			name:          "should map the refresh token when the body is valid",
+			body:          `{"refresh_token":"refresh-value"}`,
+			expectedToken: "refresh-value",
+			expectedOK:    true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/", strings.NewReader(tc.body))
+
+			request, ok := RefreshRequest(httptest.NewRecorder(), r)
+
+			assert.Equal(t, tc.expectedOK, ok)
+			assert.Equal(t, tc.expectedToken, request.RefreshToken)
+		})
+	}
+}
+
+func TestLogoutRequest(t *testing.T) {
+	testCases := []struct {
+		name          string
+		body          string
+		expectedToken string
+		expectedOK    bool
+	}{
+		{
+			name:          "should map the refresh token when the body is valid",
+			body:          `{"refresh_token":"refresh-value"}`,
+			expectedToken: "refresh-value",
+			expectedOK:    true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/", strings.NewReader(tc.body))
+
+			request, ok := LogoutRequest(httptest.NewRecorder(), r)
+
+			assert.Equal(t, tc.expectedOK, ok)
+			assert.Equal(t, tc.expectedToken, request.RefreshToken)
+		})
+	}
 }

@@ -1,247 +1,305 @@
 package c4tests
 
 import (
-	"context"
 	"errors"
+	"strings"
 	"testing"
-	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"superapp/auth/internal/core/domain"
-	authtokens "superapp/auth/internal/core/usecases/auth"
 	authlogin "superapp/auth/internal/core/usecases/auth/login"
 	authregister "superapp/auth/internal/core/usecases/auth/register"
 )
 
-var ctx = context.Background()
+func TestLogin_Success(t *testing.T) {
+	testCases := []struct {
+		name  string
+		email string
 
-const thirtyDays = 30 * 24 * time.Hour
+		expectedEmail          string
+		expectedExpiresIn      int
+		expectedSessions       int
+		expectedLastLoginCalls int
+	}{
+		{
+			name:                   "should create a session and return tokens when the credentials are valid",
+			email:                  okEmail,
+			expectedEmail:          okEmail,
+			expectedExpiresIn:      900,
+			expectedSessions:       1,
+			expectedLastLoginCalls: 1,
+		},
+		{
+			name:                   "should log in when the email has capitals and spaces",
+			email:                  "  ANA@Example.Test  ",
+			expectedEmail:          okEmail,
+			expectedExpiresIn:      900,
+			expectedSessions:       1,
+			expectedLastLoginCalls: 1,
+		},
+	}
 
-func doLogin(e *env, email, password string) (authlogin.Presenter, error) {
-	return e.login.Execute(ctx, authlogin.Requester{Email: email, Password: password, Device: "pruebas"})
-}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(thirtyDays)
+			user := e.repo.SeedUser(okEmail, okPassword, "ACTIVE")
 
-// ===================== LOGIN (LG-01 a LG-08) =====================
+			res, err := e.login.Execute(ctx, authlogin.Requester{Email: tc.email, Password: okPassword, Device: "pruebas"})
 
-func TestLG01_CredencialesCorrectasCreanSesionYTokens(t *testing.T) {
-	e := newEnv(thirtyDays)
-	u := e.repo.seedUser(okEmail, okPassword, "ACTIVE")
-	res, err := doLogin(e, okEmail, okPassword)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.User.ID != u.ID || res.User.Email != okEmail {
-		t.Fatalf("usuario inesperado: %#v", res.User)
-	}
-	if res.Tokens.AccessToken == "" || res.Tokens.RefreshToken == "" {
-		t.Fatalf("faltan tokens: %#v", res.Tokens)
-	}
-	if res.Tokens.ExpiresIn != 900 {
-		t.Fatalf("ExpiresIn = %d, se esperaba 900", res.Tokens.ExpiresIn)
-	}
-	if e.repo.createSessionCalls != 1 || e.repo.setLastLoginCalls != 1 {
-		t.Fatalf("sesion=%d ultimo_login=%d", e.repo.createSessionCalls, e.repo.setLastLoginCalls)
-	}
-}
-
-func TestLG02_CorreoInexistenteDa401GenericoYGastaBcrypt(t *testing.T) {
-	e := newEnv(thirtyDays)
-	_, err := doLogin(e, "nadie@example.test", okPassword)
-	if !errors.Is(err, domain.ErrInvalidCredentials) {
-		t.Fatalf("error = %v", err)
-	}
-	if e.pw.burned != 1 {
-		t.Fatalf("Burn llamado %d veces, se esperaba 1", e.pw.burned)
-	}
-	if e.repo.createSessionCalls != 0 {
-		t.Fatal("se creo una sesion para un correo inexistente")
-	}
-}
-
-func TestLG03_ContrasenaIncorrectaDa401SinSesion(t *testing.T) {
-	e := newEnv(thirtyDays)
-	e.repo.seedUser(okEmail, okPassword, "ACTIVE")
-	_, err := doLogin(e, okEmail, "otra-contrasena")
-	if !errors.Is(err, domain.ErrInvalidCredentials) {
-		t.Fatalf("error = %v", err)
-	}
-	if e.pw.burned != 0 || e.repo.createSessionCalls != 0 || e.repo.setLastLoginCalls != 0 {
-		t.Fatalf("efectos no esperados: burn=%d sesion=%d ultimo_login=%d", e.pw.burned, e.repo.createSessionCalls, e.repo.setLastLoginCalls)
+			require.NoError(t, err)
+			assert.Equal(t, user.ID, res.User.ID)
+			assert.Equal(t, tc.expectedEmail, res.User.Email)
+			assert.NotEmpty(t, res.Tokens.AccessToken)
+			assert.NotEmpty(t, res.Tokens.RefreshToken)
+			assert.EqualValues(t, tc.expectedExpiresIn, res.Tokens.ExpiresIn)
+			assert.Equal(t, tc.expectedSessions, e.repo.CreateSessionCalls)
+			assert.Equal(t, tc.expectedLastLoginCalls, e.repo.SetLastLoginCalls)
+		})
 	}
 }
 
-func TestLG04_CuentaInactivaNoInicia(t *testing.T) {
-	e := newEnv(thirtyDays)
-	e.repo.seedUser(okEmail, okPassword, "SUSPENDED")
-	_, err := doLogin(e, okEmail, okPassword)
-	if !errors.Is(err, domain.ErrInvalidCredentials) {
-		t.Fatalf("error = %v", err)
+func TestLogin_Failure(t *testing.T) {
+	errDatabase := errors.New("base de datos caida")
+	errSession := errors.New("no se pudo guardar la sesion")
+	testCases := []struct {
+		name                 string
+		email                string
+		password             string
+		status               string
+		findErr              error
+		sessionErr           error
+		expectedErr          error
+		expectedBurned       int
+		expectedSessionCalls int
+	}{
+		{
+			name:                 "should return ErrInvalidCredentials and burn a hash when the email does not exist",
+			email:                "nadie@example.test",
+			password:             okPassword,
+			status:               "ACTIVE",
+			expectedErr:          domain.ErrInvalidCredentials,
+			expectedBurned:       1,
+			expectedSessionCalls: 0,
+		},
+		{
+			name:                 "should return ErrInvalidCredentials without a session when the password is wrong",
+			email:                okEmail,
+			password:             "otra-contrasena",
+			status:               "ACTIVE",
+			expectedErr:          domain.ErrInvalidCredentials,
+			expectedBurned:       0,
+			expectedSessionCalls: 0,
+		},
+		{
+			name:                 "should return ErrInvalidCredentials without a session when the account is suspended",
+			email:                okEmail,
+			password:             okPassword,
+			status:               "SUSPENDED",
+			expectedErr:          domain.ErrInvalidCredentials,
+			expectedBurned:       0,
+			expectedSessionCalls: 0,
+		},
+		{
+			name:                 "should propagate the error without tokens when the database fails",
+			email:                okEmail,
+			password:             okPassword,
+			status:               "ACTIVE",
+			findErr:              errDatabase,
+			expectedErr:          errDatabase,
+			expectedBurned:       0,
+			expectedSessionCalls: 0,
+		},
+		{
+			name:                 "should return no token when saving the session fails",
+			email:                okEmail,
+			password:             okPassword,
+			status:               "ACTIVE",
+			sessionErr:           errSession,
+			expectedErr:          errSession,
+			expectedSessionCalls: 1,
+			expectedBurned:       0,
+		},
 	}
-	if e.repo.createSessionCalls != 0 || e.repo.setLastLoginCalls != 0 {
-		t.Fatal("una cuenta inactiva dejo rastro de sesion")
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(thirtyDays)
+			e.repo.SeedUser(okEmail, okPassword, tc.status)
+			e.repo.ErrUserByEmail, e.repo.ErrCreateSession = tc.findErr, tc.sessionErr
+
+			res, err := e.login.Execute(ctx, authlogin.Requester{Email: tc.email, Password: tc.password, Device: "pruebas"})
+
+			assert.ErrorIs(t, err, tc.expectedErr)
+			if tc.expectedErr == domain.ErrInvalidCredentials {
+				assert.EqualError(t, err, domain.ErrInvalidCredentials.Error(), "failures must be indistinguishable")
+			} else {
+				assert.NotErrorIs(t, err, domain.ErrInvalidCredentials)
+			}
+			assert.Empty(t, res.Tokens.AccessToken)
+			assert.Empty(t, res.Tokens.RefreshToken)
+			assert.Equal(t, tc.expectedBurned, e.pw.Burned)
+			assert.Equal(t, tc.expectedSessionCalls, e.repo.CreateSessionCalls)
+		})
 	}
 }
 
-func TestLG05_CorreoSeNormalizaAntesDeBuscar(t *testing.T) {
-	e := newEnv(thirtyDays)
-	e.repo.seedUser(okEmail, okPassword, "ACTIVE")
-	if _, err := doLogin(e, "  ANA@Example.Test  ", okPassword); err != nil {
-		t.Fatalf("el correo con mayusculas y espacios no inicio sesion: %v", err)
+func TestRegister_Valid(t *testing.T) {
+	testCases := []struct {
+		name          string
+		email         string
+		password      string
+		fullName      string
+		expectedEmail string
+	}{
+		{
+			name:          "should store only the hash when the data is valid",
+			email:         "nuevo@example.test",
+			password:      "Una-Clave-Larga-1",
+			fullName:      "Nuevo Usuario",
+			expectedEmail: "nuevo@example.test",
+		},
+		{
+			name:          "should normalize the email when it has capitals and spaces",
+			email:         "  Ana@Example.TEST ",
+			password:      "Una-Clave-Larga-1",
+			fullName:      "Ana",
+			expectedEmail: "ana@example.test",
+		},
+		{
+			name:          "should accept the name when it has 200 characters",
+			email:         "ana@example.test",
+			password:      "Una-Clave-Larga-1",
+			fullName:      strings.Repeat("a", 200),
+			expectedEmail: "ana@example.test",
+		},
+		{
+			name:          "should accept the password when it has 12 bytes",
+			email:         "ana@example.test",
+			password:      strings.Repeat("a", 12),
+			fullName:      "Ana",
+			expectedEmail: "ana@example.test",
+		},
+		{
+			name:          "should accept the password when it has 72 bytes",
+			email:         "ana@example.test",
+			password:      strings.Repeat("a", 72),
+			fullName:      "Ana",
+			expectedEmail: "ana@example.test",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(thirtyDays)
+
+			res, err := e.register.Execute(ctx, authregister.Requester{Email: tc.email, Password: tc.password, Name: tc.fullName})
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.expectedEmail, res.User.Email)
+			assert.Equal(t, "ACTIVE", res.User.Status)
+			assert.Equal(t, tc.expectedEmail, e.repo.CreatedEmail)
+			assert.NotEmpty(t, e.repo.CreatedHash)
+			assert.NotEqual(t, tc.password, e.repo.CreatedHash)
+		})
 	}
 }
 
-func TestLG06_LosTresFallosDeCredencialesSonIdenticos(t *testing.T) {
-	e := newEnv(thirtyDays)
-	e.repo.seedUser(okEmail, okPassword, "ACTIVE")
-	e.repo.seedUser("susp@example.test", okPassword, "SUSPENDED")
-	_, errMissing := doLogin(e, "nadie@example.test", okPassword)
-	_, errWrong := doLogin(e, okEmail, "mala")
-	_, errInactive := doLogin(e, "susp@example.test", okPassword)
-	for _, err := range []error{errMissing, errWrong, errInactive} {
-		if !errors.Is(err, domain.ErrInvalidCredentials) {
-			t.Fatalf("error inesperado: %v", err)
-		}
-	}
-	if errMissing.Error() != errWrong.Error() || errWrong.Error() != errInactive.Error() {
-		t.Fatalf("los mensajes difieren: %q %q %q", errMissing, errWrong, errInactive)
-	}
-}
+func TestRegister_Invalid(t *testing.T) {
+	testCases := []struct {
+		name     string
+		email    string
+		password string
+		fullName string
 
-func TestLG07_FalloDeBaseDeDatosSePropagaSinTokens(t *testing.T) {
-	e := newEnv(thirtyDays)
-	boom := errors.New("base de datos caida")
-	e.repo.errUserByEmail = boom
-	res, err := doLogin(e, okEmail, okPassword)
-	if !errors.Is(err, boom) || errors.Is(err, domain.ErrInvalidCredentials) {
-		t.Fatalf("error = %v", err)
+		expectedErr         error
+		expectedCreateCalls int
+	}{
+		{
+			name:                "should return ErrInvalidArgument when the email has no at sign",
+			email:               "sin-arroba",
+			password:            "Una-Clave-Larga-1",
+			fullName:            "Ana",
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
+		},
+		{
+			name:                "should return ErrInvalidArgument when the email carries a name",
+			email:               "Ana <ana@example.test>",
+			password:            "Una-Clave-Larga-1",
+			fullName:            "Ana",
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
+		},
+		{
+			name:                "should return ErrInvalidArgument when the name is only spaces",
+			email:               "ana@example.test",
+			password:            "Una-Clave-Larga-1",
+			fullName:            "   ",
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
+		},
+		{
+			name:                "should return ErrInvalidArgument when the name has 201 characters",
+			email:               "ana@example.test",
+			password:            "Una-Clave-Larga-1",
+			fullName:            strings.Repeat("a", 201),
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
+		},
+		{
+			name:                "should return ErrInvalidArgument when the password has 11 bytes",
+			email:               "ana@example.test",
+			password:            strings.Repeat("a", 11),
+			fullName:            "Ana",
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
+		},
+		{
+			name:                "should return ErrInvalidArgument when the password has 73 bytes",
+			email:               "ana@example.test",
+			password:            strings.Repeat("a", 73),
+			fullName:            "Ana",
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
+		},
 	}
-	if res.Tokens.AccessToken != "" || res.Tokens.RefreshToken != "" {
-		t.Fatal("se entregaron tokens a pesar del fallo")
-	}
-}
 
-func TestLG08_SiFallaCrearSesionNoSeEntregaNingunToken(t *testing.T) {
-	e := newEnv(thirtyDays)
-	e.repo.seedUser(okEmail, okPassword, "ACTIVE")
-	boom := errors.New("no se pudo guardar la sesion")
-	e.repo.errCreateSession = boom
-	res, err := doLogin(e, okEmail, okPassword)
-	if !errors.Is(err, boom) {
-		t.Fatalf("error = %v", err)
-	}
-	if res.Tokens.AccessToken != "" || res.Tokens.RefreshToken != "" {
-		t.Fatal("se entregaron tokens sin sesion guardada")
-	}
-}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(thirtyDays)
 
-// ===================== REGISTRO (RG-01 a RG-12) =====================
+			_, err := e.register.Execute(ctx, authregister.Requester{Email: tc.email, Password: tc.password, Name: tc.fullName})
 
-func doRegister(e *env, email, password, name string) (authregister.Presenter, error) {
-	return e.register.Execute(ctx, authregister.Requester{Email: email, Password: password, Name: name})
-}
-
-func expectInvalid(t *testing.T, e *env, err error) {
-	t.Helper()
-	if !errors.Is(err, domain.ErrInvalidArgument) {
-		t.Fatalf("se esperaba argumento invalido, llego: %v", err)
-	}
-	if e.repo.createUserCalls != 0 {
-		t.Fatal("se llamo al repositorio a pesar de la entrada invalida")
-	}
-}
-
-func TestRG01_AltaValidaGuardaSoloElHash(t *testing.T) {
-	e := newEnv(thirtyDays)
-	pw := "Una-Clave-Larga-1"
-	res, err := doRegister(e, "nuevo@example.test", pw, "Nuevo Usuario")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.User.Email != "nuevo@example.test" || res.User.Status != "ACTIVE" {
-		t.Fatalf("usuario inesperado: %#v", res.User)
-	}
-	if e.repo.createdHash == "" || e.repo.createdHash == pw {
-		t.Fatalf("la contrasena no se guardo como hash: %q", e.repo.createdHash)
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedCreateCalls, e.repo.CreateUserCalls)
+		})
 	}
 }
 
-func TestRG02_CorreoSeNormaliza(t *testing.T) {
-	e := newEnv(thirtyDays)
-	res, err := doRegister(e, "  Ana@Example.TEST ", "Una-Clave-Larga-1", "Ana")
-	if err != nil {
-		t.Fatal(err)
+func TestRegister_Duplicate(t *testing.T) {
+	testCases := []struct {
+		name        string
+		secondEmail string
+		expectedErr error
+	}{
+		{
+			name:        "should return ErrEmailTaken when the email is already registered with other capitals",
+			secondEmail: "ANA@example.test",
+			expectedErr: domain.ErrEmailTaken,
+		},
 	}
-	if res.User.Email != "ana@example.test" || e.repo.createdEmail != "ana@example.test" {
-		t.Fatalf("correo no normalizado: %q / %q", res.User.Email, e.repo.createdEmail)
-	}
-}
 
-func TestRG03_CorreoSinArrobaSeRechaza(t *testing.T) {
-	e := newEnv(thirtyDays)
-	_, err := doRegister(e, "sin-arroba", "Una-Clave-Larga-1", "Ana")
-	expectInvalid(t, e, err)
-}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(thirtyDays)
+			_, err := e.register.Execute(ctx, authregister.Requester{Email: "ana@example.test", Password: "Una-Clave-Larga-1", Name: "Ana"})
+			require.NoError(t, err)
 
-func TestRG04_CorreoConNombreSeRechaza(t *testing.T) {
-	e := newEnv(thirtyDays)
-	_, err := doRegister(e, "Ana <ana@example.test>", "Una-Clave-Larga-1", "Ana")
-	expectInvalid(t, e, err)
-}
+			_, err = e.register.Execute(ctx, authregister.Requester{Email: tc.secondEmail, Password: "Otra-Clave-Larga-2", Name: "Ana Dos"})
 
-func TestRG05_NombreVacioOSoloEspaciosSeRechaza(t *testing.T) {
-	e := newEnv(thirtyDays)
-	_, err := doRegister(e, "ana@example.test", "Una-Clave-Larga-1", "   ")
-	expectInvalid(t, e, err)
-}
-
-func TestRG06_NombreDe200CaracteresSeAcepta(t *testing.T) {
-	e := newEnv(thirtyDays)
-	if _, err := doRegister(e, "ana@example.test", "Una-Clave-Larga-1", repeat("a", 200)); err != nil {
-		t.Fatalf("200 caracteres deben aceptarse: %v", err)
+			assert.ErrorIs(t, err, tc.expectedErr)
+		})
 	}
 }
-
-func TestRG07_NombreDe201CaracteresSeRechaza(t *testing.T) {
-	e := newEnv(thirtyDays)
-	_, err := doRegister(e, "ana@example.test", "Una-Clave-Larga-1", repeat("a", 201))
-	expectInvalid(t, e, err)
-}
-
-func TestRG08_ContrasenaDe11BytesSeRechaza(t *testing.T) {
-	e := newEnv(thirtyDays)
-	_, err := doRegister(e, "ana@example.test", repeat("a", 11), "Ana")
-	expectInvalid(t, e, err)
-}
-
-func TestRG09_ContrasenaDe12BytesSeAcepta(t *testing.T) {
-	e := newEnv(thirtyDays)
-	if _, err := doRegister(e, "ana@example.test", repeat("a", 12), "Ana"); err != nil {
-		t.Fatalf("12 bytes deben aceptarse: %v", err)
-	}
-}
-
-func TestRG10_ContrasenaDe72BytesSeAcepta(t *testing.T) {
-	e := newEnv(thirtyDays)
-	if _, err := doRegister(e, "ana@example.test", repeat("a", 72), "Ana"); err != nil {
-		t.Fatalf("72 bytes deben aceptarse: %v", err)
-	}
-}
-
-func TestRG11_ContrasenaDe73BytesSeRechaza(t *testing.T) {
-	e := newEnv(thirtyDays)
-	_, err := doRegister(e, "ana@example.test", repeat("a", 73), "Ana")
-	expectInvalid(t, e, err)
-}
-
-func TestRG12_CorreoYaRegistradoDaConflicto(t *testing.T) {
-	e := newEnv(thirtyDays)
-	if _, err := doRegister(e, "ana@example.test", "Una-Clave-Larga-1", "Ana"); err != nil {
-		t.Fatal(err)
-	}
-	_, err := doRegister(e, "ANA@example.test", "Otra-Clave-Larga-2", "Ana Dos")
-	if !errors.Is(err, domain.ErrEmailTaken) {
-		t.Fatalf("error = %v, se esperaba correo repetido", err)
-	}
-}
-
-// evita "imported and not used" si se cambian las pruebas
-var _ = authtokens.HashRefreshToken

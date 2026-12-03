@@ -9,69 +9,90 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestRS256TokensAndJWKS(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
+func TestTokens_Verify(t *testing.T) {
+	testCases := []struct {
+		name            string
+		verifyWithOther bool
+		expectedErr     bool
+	}{
+		{
+			name:        "should verify the claims and publish one JWKS key when the token is signed by the same key",
+			expectedErr: false,
+		},
+		{
+			name:            "should reject the token when it is verified with a different key",
+			verifyWithOther: true,
+			expectedErr:     true,
+		},
 	}
-	path := filepath.Join(t.TempDir(), "private.pem")
-	data := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
-	if err = os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	tokens, err := LoadTokens(path, "https://auth.example.test", "superapp-api", time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _, err := tokens.Issue("user-1", "session-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	claims, err := tokens.Verify(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if claims.Subject != "user-1" || claims.SessionID != "session-1" {
-		t.Fatalf("unexpected claims: %#v", claims)
-	}
-	if got := tokens.JWKS()["keys"].([]jwk); len(got) != 1 || got[0].Kid == "" {
-		t.Fatalf("invalid JWKS: %#v", tokens.JWKS())
-	}
-	otherKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherPath := filepath.Join(t.TempDir(), "other.pem")
-	if err = os.WriteFile(otherPath, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(otherKey)}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	other, err := LoadTokens(otherPath, "https://auth.example.test", "superapp-api", time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = other.Verify(raw); err == nil {
-		t.Fatal("token signed by another key was accepted")
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tokens := loadTokens(t, time.Minute)
+			raw, _, err := tokens.Issue("user-1", "session-1")
+			require.NoError(t, err)
+			verifier := tokens
+			if tc.verifyWithOther {
+				verifier = loadTokens(t, time.Minute)
+			}
+
+			claims, err := verifier.Verify(raw)
+
+			if tc.expectedErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "user-1", claims.Subject)
+			assert.Equal(t, "session-1", claims.SessionID)
+			keys := verifier.JWKS()["keys"].([]jwk)
+			require.Len(t, keys, 1)
+			assert.NotEmpty(t, keys[0].Kid)
+		})
 	}
 }
 
-func TestExpiredTokenRejected(t *testing.T) {
+func TestTokens_Expiry(t *testing.T) {
+	testCases := []struct {
+		name string
+		ttl  time.Duration
+
+		expectedErr bool
+	}{
+		{
+			name:        "should reject the token when its TTL is already in the past",
+			ttl:         -time.Minute,
+			expectedErr: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tokens := loadTokens(t, tc.ttl)
+			raw, _, err := tokens.Issue("u", "s")
+			require.NoError(t, err)
+
+			_, err = tokens.Verify(raw)
+
+			assert.Equal(t, tc.expectedErr, err != nil)
+		})
+	}
+}
+
+// loadTokens writes a fresh RSA key to disk and loads it like production does.
+func loadTokens(t *testing.T, ttl time.Duration) *Tokens {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "private.pem")
-	_ = os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), 0600)
-	tokens, err := LoadTokens(path, "issuer", "audience", -time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _, err := tokens.Issue("u", "s")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tokens.Verify(raw); err == nil {
-		t.Fatal("expired token accepted")
-	}
+	data := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	tokens, err := LoadTokens(path, "https://auth.example.test", "superapp-api", ttl)
+	require.NoError(t, err)
+	return tokens
 }

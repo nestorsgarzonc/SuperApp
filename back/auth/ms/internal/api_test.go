@@ -1,36 +1,45 @@
 package httpapi
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"superapp/auth/internal/core/domain"
-	"superapp/auth/internal/core/usecases/auth/login"
+	"github.com/stretchr/testify/assert"
+
 	shared "superapp/auth/internal/presentation/shared"
+	"superapp/auth/internal/testdoubles/stub"
 )
 
-type loginFailureUseCase struct{}
-
-func (loginFailureUseCase) Execute(context.Context, login.Requester) (login.Presenter, error) {
-	return login.Presenter{}, domain.ErrInvalidCredentials
-}
-
-func TestInvalidLoginDoesNotRevealAddress(t *testing.T) {
-	services := shared.Services{Login: loginFailureUseCase{}}
-	api := New(services, nil)
-	r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"email":"known@example.test","password":"wrong"}`))
-	w := httptest.NewRecorder()
-	api.ServeHTTP(w, r)
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
+func TestAPI_Login(t *testing.T) {
+	testCases := []struct {
+		name             string
+		body             string
+		leakedValue      string
+		expectedStatus   int
+		expectedContains string
+	}{
+		{
+			name:             "should return a generic 401 without revealing the email when credentials are invalid",
+			body:             `{"email":"known@example.test","password":"wrong"}`,
+			leakedValue:      "known@example.test",
+			expectedStatus:   http.StatusUnauthorized,
+			expectedContains: "Invalid email or password",
+		},
 	}
-	if strings.Contains(w.Body.String(), "known@example.test") {
-		t.Fatalf("response leaked email: %s", w.Body.String())
-	}
-	if !strings.Contains(w.Body.String(), "Invalid email or password") {
-		t.Fatalf("unexpected generic response: %s", w.Body.String())
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := New(shared.Services{Login: stub.LoginFailure{}}, nil)
+			r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(tc.body))
+			w := httptest.NewRecorder()
+
+			api.ServeHTTP(w, r)
+
+			assert.Equal(t, tc.expectedStatus, w.Code, w.Body.String())
+			assert.NotContains(t, w.Body.String(), tc.leakedValue)
+			assert.Contains(t, w.Body.String(), tc.expectedContains)
+		})
 	}
 }

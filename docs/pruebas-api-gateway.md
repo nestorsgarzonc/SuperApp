@@ -22,9 +22,9 @@ La salida termina con `VEREDICTO: PASS` o `VEREDICTO: FAIL`.
 
 ## 2. Casos
 
-Cada prueba lleva su ID al inicio del nombre (`TestPL05_…` → PL-05) y un
-comentario con la técnica, la entrada y el resultado esperado. Las filas de una
-tabla se llaman `PL-05a`, `PL-05b`… y cuentan como casos. **369 casos.**
+Cada función de prueba se llama como lo que prueba y termina con su ID
+(`TestServeHTTP_ComplexAndRole_PL05` → PL-05). Cada caso de la tabla se describe como
+"should x when y" y cuenta como un caso.
 
 | IDs | Parte | Qué se verifica | Técnica | Casos |
 |---|---|---|---|---|

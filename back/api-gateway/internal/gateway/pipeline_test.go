@@ -9,120 +9,1149 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"superapp/api-gateway/internal/authn"
 	"superapp/api-gateway/internal/config"
+	"superapp/api-gateway/internal/testdoubles/spy"
+	"superapp/api-gateway/internal/testdoubles/stub"
+	"superapp/api-gateway/internal/testutil"
 )
-
-// ── dobles ───────────────────────────────────────────────────────────────────
 
 const goodToken = "good-token"
 
-// stubVerifier accepts goodToken (or what verify decides) and counts calls (stub + spy).
-type stubVerifier struct {
-	mu     sync.Mutex
-	calls  int
-	tokens []string
-	id     authn.Identity
-	err    error
-}
+var fixedNow = time.Unix(1_800_000_000, 0)
 
-func (s *stubVerifier) Verify(_ context.Context, raw string) (authn.Identity, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.calls++
-	s.tokens = append(s.tokens, raw)
-	if s.err != nil || raw != goodToken {
-		return authn.Identity{}, authn.ErrInvalidToken
+func TestServeHTTP_SpoofedHeaders_PL01(t *testing.T) {
+	testCases := []struct {
+		name   string
+		header string
+
+		expectedStatus          int
+		expectedForwardedCustom string
+	}{
+		{
+			name:                    "should drop the client value when the request spoofs X-User-ID",
+			header:                  "X-User-ID",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs x-user-id",
+			header:                  "x-user-id",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs X-Complex-Role",
+			header:                  "X-Complex-Role",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs X-Tenant-ID",
+			header:                  "X-Tenant-ID",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs X-Correlation-ID",
+			header:                  "X-Correlation-ID",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs X-Gateway-Secret",
+			header:                  "X-Gateway-Secret",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs X-Gateway-Signature",
+			header:                  "X-Gateway-Signature",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs X-Gateway-Timestamp",
+			header:                  "X-Gateway-Timestamp",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs x-gateway-anything",
+			header:                  "x-gateway-anything",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs X-Internal-Secret",
+			header:                  "X-Internal-Secret",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs X-Internal-Whatever",
+			header:                  "X-Internal-Whatever",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs X-Forwarded-Host",
+			header:                  "X-Forwarded-Host",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs X-Forwarded-Prefix",
+			header:                  "X-Forwarded-Prefix",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs Forwarded",
+			header:                  "Forwarded",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs X-Real-Ip",
+			header:                  "X-Real-Ip",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
+		{
+			name:                    "should drop the client value when the request spoofs True-Client-Ip",
+			header:                  "True-Client-Ip",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
+		},
 	}
-	return s.id, nil
-}
 
-// spyRoles answers a fixed role / membership / error and records each lookup.
-type spyRoles struct {
-	mu     sync.Mutex
-	calls  []string
-	role   string
-	member bool
-	err    error
-}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
 
-func (s *spyRoles) Role(_ context.Context, userID, complexID string) (string, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.calls = append(s.calls, userID+"|"+complexID)
-	return s.role, s.member, s.err
-}
+			resp := p.do("GET", "/api/v1/access/qr-codes", authed(tc.header, "forged", "Accept", "application/json", "X-Custom", "keep"), "")
 
-func (s *spyRoles) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.calls) }
-
-// spyRevocations answers revoked / err and counts calls.
-type spyRevocations struct {
-	mu      sync.Mutex
-	calls   []string
-	revoked bool
-	err     error
-}
-
-func (s *spyRevocations) Revoked(_ context.Context, sid string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.calls = append(s.calls, sid)
-	return s.revoked, s.err
-}
-
-// stubLimiter allows or denies every hit and records key and limit (stub + spy).
-type stubLimiter struct {
-	mu     sync.Mutex
-	keys   []string
-	limits []int
-	deny   bool
-	retry  time.Duration
-	err    error
-}
-
-func (s *stubLimiter) Allow(_ context.Context, key string, limit int, _ time.Duration) (bool, time.Duration, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.keys = append(s.keys, key)
-	s.limits = append(s.limits, limit)
-	if s.err != nil {
-		return true, 0, s.err
+			require.Equal(t, tc.expectedStatus, resp.StatusCode)
+			got, _ := p.ca.Got()
+			assert.NotEqual(t, "forged", got.Header.Get(tc.header))
+			assert.Equal(t, tc.expectedForwardedCustom, got.Header.Get("X-Custom"))
+			assert.Equal(t, "application/json", got.Header.Get("Accept"))
+		})
 	}
-	return !s.deny, s.retry, nil
 }
 
-// logSpy is a slog.Handler that keeps every record (spy on the access log).
-type logSpy struct {
-	mu      sync.Mutex
-	records []map[string]any
-}
-
-func (l *logSpy) Enabled(context.Context, slog.Level) bool { return true }
-func (l *logSpy) WithAttrs([]slog.Attr) slog.Handler       { return l }
-func (l *logSpy) WithGroup(string) slog.Handler            { return l }
-func (l *logSpy) Handle(_ context.Context, r slog.Record) error {
-	m := map[string]any{"msg": r.Message, "level": r.Level.String()}
-	r.Attrs(func(a slog.Attr) bool { m[a.Key] = a.Value.Any(); return true })
-	l.mu.Lock()
-	l.records = append(l.records, m)
-	l.mu.Unlock()
-	return nil
-}
-
-func (l *logSpy) find(msg string) []map[string]any {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	var out []map[string]any
-	for _, r := range l.records {
-		if r["msg"] == msg {
-			out = append(out, r)
-		}
+func TestServeHTTP_BadAuthorization_PL02(t *testing.T) {
+	testCases := []struct {
+		name                  string
+		authorization         string
+		expectedVerifications int
+	}{
+		{
+			name:                  "should return 401 without verifying when there is no Authorization header",
+			authorization:         "",
+			expectedVerifications: 0,
+		},
+		{
+			name:                  "should return 401 without verifying when the scheme is Basic",
+			authorization:         "Basic abc",
+			expectedVerifications: 0,
+		},
+		{
+			name:                  "should return 401 without verifying when Bearer has no token",
+			authorization:         "Bearer ",
+			expectedVerifications: 0,
+		},
+		{
+			name:                  "should return 401 without verifying when Bearer only has spaces",
+			authorization:         "Bearer    ",
+			expectedVerifications: 0,
+		},
+		{
+			name:                  "should return 401 without verifying when Bearer has no space",
+			authorization:         "Bearer" + goodToken,
+			expectedVerifications: 0,
+		},
+		{
+			name:                  "should return 401 after verifying when the token is invalid",
+			authorization:         "Bearer otro",
+			expectedVerifications: 1,
+		},
 	}
-	return out
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+			headers := map[string]string{"X-Complex-ID": complexOne}
+			if tc.authorization != "" {
+				headers["Authorization"] = tc.authorization
+			}
+
+			resp := p.do("GET", "/api/v1/access/qr-codes", headers, "")
+
+			assertResponse(t, resp, http.StatusUnauthorized, "AUTH_001")
+			assert.Len(t, p.verifier.Tokens, tc.expectedVerifications)
+			assert.Empty(t, p.roles.Lookups)
+			assert.Empty(t, p.revoked.Sessions)
+			assert.Empty(t, p.limiter.Keys)
+			assert.Zero(t, p.hits())
+		})
+	}
+}
+
+func TestServeHTTP_TokenTrimming_PL02(t *testing.T) {
+	testCases := []struct {
+		name          string
+		authorization string
+		expectedToken string
+	}{
+		{
+			name:          "should trim the spaces around the token when the header pads it",
+			authorization: "Bearer   " + goodToken + "  ",
+			expectedToken: goodToken,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+
+			resp := p.do("GET", "/api/v1/access/qr-codes", map[string]string{"Authorization": tc.authorization}, "")
+
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, []string{tc.expectedToken}, p.verifier.Tokens)
+		})
+	}
+}
+
+func TestServeHTTP_Revocation_PL03(t *testing.T) {
+	testCases := []struct {
+		name             string
+		setup            func(p *pipe)
+		expectedStatus   int
+		expectedLookups  []string
+		expectedWarnings int
+		expectedHits     int
+	}{
+		{
+			name:             "should return 401 without calling the service when the session is revoked",
+			setup:            func(p *pipe) { p.revoked.IsRevoked = true },
+			expectedStatus:   401,
+			expectedLookups:  []string{"s1"},
+			expectedWarnings: 0,
+			expectedHits:     0,
+		},
+		{
+			name:             "should forward the request when the session is live",
+			setup:            func(p *pipe) {},
+			expectedStatus:   200,
+			expectedLookups:  []string{"s1"},
+			expectedHits:     1,
+			expectedWarnings: 0,
+		},
+		{
+			name:             "should allow the request and warn when redis fails",
+			setup:            func(p *pipe) { p.revoked.Err = errors.New("redis down") },
+			expectedStatus:   200,
+			expectedLookups:  []string{"s1"},
+			expectedWarnings: 1,
+			expectedHits:     1,
+		},
+		{
+			name:             "should not check revocation when a dev token has no sid",
+			setup:            func(p *pipe) { p.verifier.Identity = authn.Identity{UserID: resident, DevToken: true} },
+			expectedStatus:   200,
+			expectedHits:     1,
+			expectedLookups:  nil,
+			expectedWarnings: 0,
+		},
+		{
+			name:             "should not check revocation when there is no redis",
+			setup:            func(p *pipe) { p.gw.revoked = nil },
+			expectedStatus:   200,
+			expectedHits:     1,
+			expectedLookups:  nil,
+			expectedWarnings: 0,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+			tc.setup(p)
+
+			resp := p.do("GET", "/api/v1/me/memberships", authed(), "")
+
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			assert.Equal(t, tc.expectedLookups, p.revoked.Sessions)
+			assert.Len(t, p.log.Find("revocation check unavailable, allowing token"), tc.expectedWarnings)
+			assert.Equal(t, tc.expectedHits, p.hits())
+		})
+	}
+}
+
+func TestServeHTTP_RateLimitKey_PL04(t *testing.T) {
+	testCases := []struct {
+		name           string
+		method         string
+		path           string
+		headers        map[string]string
+		trustForwarded bool
+		expectedKeys   []string
+		expectedLimits []int
+	}{
+		{
+			name:           "should limit by ip with the public limit when the route is public",
+			method:         "POST",
+			path:           "/api/v1/auth/login",
+			expectedKeys:   []string{"ip:127.0.0.1"},
+			expectedLimits: []int{10},
+		},
+		{
+			name:           "should limit by user with the user limit when the route is authenticated",
+			method:         "GET",
+			path:           "/api/v1/me/memberships",
+			headers:        authed(),
+			expectedKeys:   []string{"user:" + resident},
+			expectedLimits: []int{300},
+		},
+		{
+			name:           "should limit by the real ip when it comes through a trusted proxy",
+			method:         "POST",
+			path:           "/api/v1/auth/login",
+			headers:        map[string]string{"X-Forwarded-For": "6.6.6.6, 9.9.9.9"},
+			trustForwarded: true,
+			expectedKeys:   []string{"ip:9.9.9.9"},
+			expectedLimits: []int{10},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t, func(c *config.Config) { c.TrustForwardedFor = tc.trustForwarded })
+
+			p.do(tc.method, tc.path, tc.headers, "{}")
+
+			assert.Equal(t, tc.expectedKeys, p.limiter.Keys)
+			assert.Equal(t, tc.expectedLimits, p.limiter.Limits)
+		})
+	}
+}
+
+func TestServeHTTP_RateLimitDecision_PL04(t *testing.T) {
+	testCases := []struct {
+		name               string
+		method             string
+		path               string
+		headers            map[string]string
+		deny               bool
+		retry              time.Duration
+		limiterErr         error
+		expectedStatus     int
+		expectedCode       string
+		expectedRetryAfter string
+		expectedWarnings   int
+		expectedHits       int
+	}{
+		{
+			name:               "should return 429 with Retry-After without querying roles when an authenticated route is limited",
+			method:             "GET",
+			path:               "/api/v1/access/qr-codes",
+			headers:            authed("X-Complex-ID", complexOne),
+			deny:               true,
+			retry:              42 * time.Second,
+			expectedStatus:     429,
+			expectedCode:       "SYS_004",
+			expectedRetryAfter: "42",
+			expectedWarnings:   0,
+			expectedHits:       0,
+		},
+		{
+			name:               "should return 429 without calling the service when a public route is limited",
+			method:             "POST",
+			path:               "/api/v1/auth/login",
+			deny:               true,
+			expectedStatus:     429,
+			expectedCode:       "SYS_004",
+			expectedRetryAfter: "1",
+			expectedWarnings:   0,
+			expectedHits:       0,
+		},
+		{
+			name:               "should allow the request and warn when the limiter fails",
+			method:             "GET",
+			path:               "/api/v1/me/memberships",
+			headers:            authed(),
+			limiterErr:         errors.New("redis down"),
+			expectedStatus:     200,
+			expectedWarnings:   1,
+			expectedHits:       1,
+			expectedCode:       "",
+			expectedRetryAfter: "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+			p.limiter.Deny, p.limiter.Retry, p.limiter.Err = tc.deny, tc.retry, tc.limiterErr
+
+			resp := p.do(tc.method, tc.path, tc.headers, "{}")
+
+			assertResponse(t, resp, tc.expectedStatus, tc.expectedCode)
+			if tc.expectedRetryAfter != "" {
+				assert.NotEmpty(t, resp.Header.Get("Retry-After"))
+			}
+			if tc.retry > 0 {
+				assert.Equal(t, tc.expectedRetryAfter, resp.Header.Get("Retry-After"))
+			}
+			assert.Empty(t, p.roles.Lookups)
+			assert.Len(t, p.log.Find("rate limiter unavailable, allowing request"), tc.expectedWarnings)
+			assert.Equal(t, tc.expectedHits, p.hits())
+		})
+	}
+}
+
+func TestServeHTTP_ComplexAndRole_PL05(t *testing.T) {
+	testCases := []struct {
+		name            string
+		complexHeader   string
+		rolesErr        error
+		notMember       bool
+		expectedStatus  int
+		expectedCode    string
+		expectedLookups []string
+		expectedComplex string
+		expectedRole    string
+		expectedHits    int
+	}{
+		{
+			name:            "should not query the role when there is no complex",
+			complexHeader:   "",
+			expectedStatus:  200,
+			expectedHits:    1,
+			expectedCode:    "",
+			expectedLookups: nil,
+			expectedComplex: "",
+			expectedRole:    "",
+		},
+		{
+			name:            "should not query the role when the complex is only spaces",
+			complexHeader:   "   ",
+			expectedStatus:  200,
+			expectedHits:    1,
+			expectedCode:    "",
+			expectedLookups: nil,
+			expectedComplex: "",
+			expectedRole:    "",
+		},
+		{
+			name:            "should normalize the complex when it is uppercase",
+			complexHeader:   strings.ToUpper(complexOne),
+			expectedStatus:  200,
+			expectedLookups: []string{resident + "|" + complexOne},
+			expectedComplex: complexOne,
+			expectedRole:    "RESIDENT",
+			expectedHits:    1,
+			expectedCode:    "",
+		},
+		{
+			name:            "should normalize the complex when it has braces",
+			complexHeader:   "{" + complexOne + "}",
+			expectedStatus:  200,
+			expectedLookups: []string{resident + "|" + complexOne},
+			expectedComplex: complexOne,
+			expectedRole:    "RESIDENT",
+			expectedHits:    1,
+			expectedCode:    "",
+		},
+		{
+			name:            "should normalize the complex when it has spaces around",
+			complexHeader:   "  " + complexOne + " ",
+			expectedStatus:  200,
+			expectedLookups: []string{resident + "|" + complexOne},
+			expectedComplex: complexOne,
+			expectedRole:    "RESIDENT",
+			expectedHits:    1,
+			expectedCode:    "",
+		},
+		{
+			name:            "should return 422 when the complex is plain text",
+			complexHeader:   "nope",
+			expectedStatus:  422,
+			expectedCode:    "VAL_004",
+			expectedLookups: nil,
+			expectedComplex: "",
+			expectedRole:    "",
+			expectedHits:    0,
+		},
+		{
+			name:            "should return 422 when the complex uuid is short",
+			complexHeader:   complexOne[:35],
+			expectedStatus:  422,
+			expectedCode:    "VAL_004",
+			expectedLookups: nil,
+			expectedComplex: "",
+			expectedRole:    "",
+			expectedHits:    0,
+		},
+		{
+			name:            "should return 422 when the complex carries an injection",
+			complexHeader:   complexOne + ",x",
+			expectedStatus:  422,
+			expectedCode:    "VAL_004",
+			expectedLookups: nil,
+			expectedComplex: "",
+			expectedRole:    "",
+			expectedHits:    0,
+		},
+		{
+			name:            "should return 503 without forwarding when the memberships service is down",
+			complexHeader:   complexOne,
+			rolesErr:        errors.New("down"),
+			expectedStatus:  503,
+			expectedCode:    "SYS_005",
+			expectedLookups: []string{resident + "|" + complexOne},
+			expectedComplex: "",
+			expectedRole:    "",
+			expectedHits:    0,
+		},
+		{
+			name:            "should return 403 without forwarding when the user is not a member",
+			complexHeader:   complexOne,
+			notMember:       true,
+			expectedStatus:  403,
+			expectedCode:    "PERM_003",
+			expectedLookups: []string{resident + "|" + complexOne},
+			expectedComplex: "",
+			expectedRole:    "",
+			expectedHits:    0,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+			p.roles.Err = tc.rolesErr
+			p.roles.Member = !tc.notMember
+			headers := authed()
+			if tc.complexHeader != "" {
+				headers["X-Complex-ID"] = tc.complexHeader
+			}
+
+			resp := p.do("GET", "/api/v1/access/qr-codes", headers, "")
+
+			assertResponse(t, resp, tc.expectedStatus, tc.expectedCode)
+			assert.Equal(t, tc.expectedLookups, p.roles.Lookups)
+			assert.Equal(t, tc.expectedHits, p.hits())
+			if tc.expectedHits == 0 {
+				return
+			}
+			got, _ := p.ca.Got()
+			assert.Equal(t, tc.expectedComplex, got.Header.Get("X-Complex-ID"))
+			assert.Equal(t, tc.expectedRole, got.Header.Get("X-Complex-Role"))
+		})
+	}
+}
+
+func TestServeHTTP_TrustedIdentity_PL06(t *testing.T) {
+	testCases := []struct {
+		name           string
+		path           string
+		upstream       func(p *pipe) *spy.Upstream
+		expectedSecret string
+	}{
+		{
+			name:           "should send the user id and its own secret when forwarding to control-de-accesos",
+			path:           "/api/v1/access/qr-codes",
+			upstream:       func(p *pipe) *spy.Upstream { return p.ca },
+			expectedSecret: caSecret,
+		},
+		{
+			name:           "should send the user id and its own secret when forwarding to notificaciones",
+			path:           "/api/v1/notifications/me/devices",
+			upstream:       func(p *pipe) *spy.Upstream { return p.notif },
+			expectedSecret: notifSecret,
+		},
+		{
+			name:           "should send the user id without a gateway secret when forwarding to auth",
+			path:           "/api/v1/users/me",
+			upstream:       func(p *pipe) *spy.Upstream { return p.auth },
+			expectedSecret: "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+
+			p.do("GET", tc.path, authed(), "")
+
+			got, hits := tc.upstream(p).Got()
+			require.Equal(t, 1, hits)
+			assert.Equal(t, resident, got.Header.Get("X-User-ID"))
+			assert.Equal(t, tc.expectedSecret, got.Header.Get("X-Gateway-Secret"))
+		})
+	}
+}
+
+func TestServeHTTP_SignedTenant_PL07(t *testing.T) {
+	testCases := []struct {
+		name           string
+		path           string
+		withComplex    bool
+		secret         string
+		upstream       func(p *pipe) *spy.Upstream
+		expectedSigned bool
+	}{
+		{
+			name:           "should sign the tenant when the route is auth with a complex and a secret",
+			path:           "/api/v1/users/me",
+			withComplex:    true,
+			secret:         tenantKey,
+			upstream:       func(p *pipe) *spy.Upstream { return p.auth },
+			expectedSigned: true,
+		},
+		{
+			name:           "should not send tenant headers when auth has no complex",
+			path:           "/api/v1/users/me",
+			secret:         tenantKey,
+			upstream:       func(p *pipe) *spy.Upstream { return p.auth },
+			expectedSigned: false,
+		},
+		{
+			name:           "should not send tenant headers when there is no tenant secret",
+			path:           "/api/v1/users/me",
+			withComplex:    true,
+			upstream:       func(p *pipe) *spy.Upstream { return p.auth },
+			expectedSigned: false,
+		},
+		{
+			name:           "should not send tenant headers when the route is control-de-accesos",
+			path:           "/api/v1/access/qr-codes",
+			withComplex:    true,
+			secret:         tenantKey,
+			upstream:       func(p *pipe) *spy.Upstream { return p.ca },
+			expectedSigned: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t, func(cfg *config.Config) { cfg.AuthTenantSecret = tc.secret })
+			headers := authed()
+			if tc.withComplex {
+				headers["X-Complex-ID"] = complexOne
+			}
+
+			resp := p.do("GET", tc.path, headers, "")
+
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			got, _ := tc.upstream(p).Got()
+			if !tc.expectedSigned {
+				assert.Empty(t, got.Header.Get(HeaderTenantID))
+				assert.Empty(t, got.Header.Get(HeaderTenantTimestamp))
+				assert.Empty(t, got.Header.Get(HeaderTenantSignature))
+				return
+			}
+			const timestamp = "1800000000"
+			assert.Equal(t, complexOne, got.Header.Get(HeaderTenantID))
+			assert.Equal(t, timestamp, got.Header.Get(HeaderTenantTimestamp))
+			assert.Equal(t, SignTenant(tenantKey, resident, complexOne, timestamp), got.Header.Get(HeaderTenantSignature))
+		})
+	}
+}
+
+func TestServeHTTP_PublicRoute_PL08(t *testing.T) {
+	testCases := []struct {
+		name    string
+		headers map[string]string
+
+		expectedStatus        int
+		expectedUserID        string
+		expectedComplexID     string
+		expectedGatewaySecret string
+		expectedVerifications int
+	}{
+		{
+			name:                  "should forward without verifying nor sending identity when a public route carries a bad token",
+			headers:               map[string]string{"Authorization": "Bearer basura", "X-Complex-ID": complexOne, "X-User-ID": otherUser},
+			expectedStatus:        http.StatusOK,
+			expectedUserID:        "",
+			expectedComplexID:     "",
+			expectedGatewaySecret: "",
+			expectedVerifications: 0,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+
+			resp := p.do("POST", "/api/v1/auth/login", tc.headers, "{}")
+
+			require.Equal(t, tc.expectedStatus, resp.StatusCode)
+			got, _ := p.auth.Got()
+			assert.Len(t, p.verifier.Tokens, tc.expectedVerifications)
+			assert.Equal(t, tc.expectedUserID, got.Header.Get("X-User-ID"))
+			assert.Equal(t, tc.expectedComplexID, got.Header.Get("X-Complex-ID"))
+			assert.Equal(t, tc.expectedGatewaySecret, got.Header.Get("X-Gateway-Secret"))
+			assert.Empty(t, got.Header.Get(HeaderTenantID))
+		})
+	}
+}
+
+func TestServeHTTP_BodySize_PL09(t *testing.T) {
+	testCases := []struct {
+		name           string
+		size           int
+		chunked        bool
+		expectedStatus int
+		expectedCode   string
+	}{
+		{
+			name:           "should forward the request when the body has 100 bytes",
+			size:           100,
+			expectedStatus: 200,
+			expectedCode:   "",
+		},
+		{
+			name:           "should return 413 when the body has 101 bytes with Content-Length",
+			size:           101,
+			expectedStatus: 413,
+			expectedCode:   "SYS_003",
+		},
+		{
+			name:           "should return 413 when the body has 101 bytes without Content-Length",
+			size:           101,
+			chunked:        true,
+			expectedStatus: 413,
+			expectedCode:   "SYS_003",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+			req, err := http.NewRequest("POST", p.srv.URL+"/api/v1/access-grants", strings.NewReader(strings.Repeat("x", tc.size)))
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+goodToken)
+			if tc.chunked {
+				req.Body = io.NopCloser(strings.NewReader(strings.Repeat("x", tc.size)))
+				req.ContentLength = -1
+			}
+
+			resp, err := http.DefaultClient.Do(req)
+
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assertResponse(t, resp, tc.expectedStatus, tc.expectedCode)
+			if tc.expectedStatus == http.StatusRequestEntityTooLarge && !tc.chunked {
+				assert.Zero(t, p.hits())
+				assert.Empty(t, p.verifier.Tokens)
+			}
+		})
+	}
+}
+
+func TestServeHTTP_UpstreamFailure_PL10(t *testing.T) {
+	testCases := []struct {
+		name             string
+		setup            func(t *testing.T) (func(*config.Config), func(p *pipe))
+		expectedStatus   int
+		expectedWarnings int
+	}{
+		{
+			name: "should return 504 when the service exceeds the upstream timeout",
+			setup: func(t *testing.T) (func(*config.Config), func(p *pipe)) {
+				slow := stub.SlowServer(t, 2*time.Second)
+				return func(c *config.Config) {
+					c.UpstreamTimeout = 100 * time.Millisecond
+					c.ControlDeAccesos.URL = testutil.MustParseURL(slow.URL)
+				}, func(*pipe) {}
+			},
+			expectedStatus:   504,
+			expectedWarnings: 1,
+		},
+		{
+			name: "should return 503 and warn with the request id when the service is down",
+			setup: func(t *testing.T) (func(*config.Config), func(p *pipe)) {
+				return func(*config.Config) {}, func(p *pipe) { p.ca.Close() }
+			},
+			expectedStatus:   503,
+			expectedWarnings: 1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mutate, breakUpstream := tc.setup(t)
+			p := newPipe(t, mutate)
+			breakUpstream(p)
+
+			resp := p.do("GET", "/api/v1/access/qr-codes", authed("X-Request-ID", "req-1"), "")
+
+			assertResponse(t, resp, tc.expectedStatus, "SYS_005")
+			if tc.expectedStatus == http.StatusServiceUnavailable {
+				warnings := p.log.Find("upstream unavailable")
+				require.Len(t, warnings, tc.expectedWarnings)
+				assert.Equal(t, "req-1", warnings[0]["request_id"])
+			}
+		})
+	}
+}
+
+func TestServeHTTP_UpstreamResponse_PL11(t *testing.T) {
+	testCases := []struct {
+		name       string
+		origin     string
+		expectedIP string
+	}{
+		{
+			name:       "should expose only the gateway request id and CORS and send the real ip when the service imposes its own",
+			origin:     "http://localhost:3000",
+			expectedIP: "127.0.0.1",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			echo := stub.EchoServer(t)
+			p := newPipe(t, func(c *config.Config) { c.ControlDeAccesos.URL = testutil.MustParseURL(echo.URL) })
+
+			resp := p.do("GET", "/api/v1/access/qr-codes", authed("Origin", tc.origin, "X-Request-ID", "req-7", "X-Forwarded-For", "6.6.6.6"), "")
+
+			h := resp.Header
+			assert.Equal(t, []string{"req-7"}, h.Values("X-Request-ID"))
+			assert.Equal(t, []string{tc.origin}, h.Values("Access-Control-Allow-Origin"))
+			assert.Empty(t, h.Get("Access-Control-Allow-Credentials"))
+			assert.Empty(t, h.Get("X-Seen-Origin"))
+			assert.Equal(t, tc.expectedIP, h.Get("X-Seen-XFF"))
+			assert.Equal(t, tc.expectedIP, h.Get("X-Seen-Real"))
+			assert.Equal(t, "http", h.Get("X-Seen-Proto"))
+		})
+	}
+}
+
+func TestServeHTTP_RequestID_PL12(t *testing.T) {
+	testCases := []struct {
+		name         string
+		requestID    string
+		expectedKept bool
+	}{
+		{
+			name:         "should keep the request id when it has one character",
+			requestID:    "a",
+			expectedKept: true,
+		},
+		{
+			name:         "should keep the request id when it has 128 characters",
+			requestID:    strings.Repeat("a", 128),
+			expectedKept: true,
+		},
+		{
+			name:         "should keep the request id when it only has allowed characters",
+			requestID:    "A-z_0.9:x",
+			expectedKept: true,
+		},
+		{
+			name:         "should replace the request id when it has 129 characters",
+			requestID:    strings.Repeat("a", 129),
+			expectedKept: false,
+		},
+		{
+			name:         "should replace the request id when it has a space",
+			requestID:    "a b",
+			expectedKept: false,
+		},
+		{
+			name:         "should replace the request id when it has a slash",
+			requestID:    "a/b",
+			expectedKept: false,
+		},
+		{
+			name:         "should generate a request id when it is missing",
+			requestID:    "",
+			expectedKept: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+			headers := authed()
+			if tc.requestID != "" {
+				headers["X-Request-ID"] = tc.requestID
+			}
+
+			resp := p.do("GET", "/api/v1/me/memberships", headers, "")
+
+			got, _ := p.ca.Got()
+			id := resp.Header.Get("X-Request-ID")
+			if tc.expectedKept {
+				assert.Equal(t, tc.requestID, id)
+			} else {
+				assert.NotEqual(t, tc.requestID, id)
+				assert.Len(t, id, 36)
+			}
+			assert.Equal(t, id, got.Header.Get("X-Request-ID"))
+			assert.Equal(t, id, got.Header.Get("X-Correlation-ID"))
+		})
+	}
+}
+
+func TestServeHTTP_Healthz_PL13(t *testing.T) {
+	testCases := []struct {
+		name           string
+		path           string
+		expectedStatus int
+		expectedBody   string
+	}{
+		{
+			name:           "should answer ok without verifying when the path is /healthz",
+			path:           "/healthz",
+			expectedStatus: 200,
+			expectedBody:   `{"status":"ok"}`,
+		},
+		{
+			name:           "should return 404 when the path is /healthz with a trailing slash",
+			path:           "/healthz/",
+			expectedStatus: 404,
+			expectedBody:   "RES_001",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+
+			resp := p.do("GET", tc.path, nil, "")
+
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			assert.Contains(t, string(body), tc.expectedBody)
+			assert.Empty(t, p.verifier.Tokens)
+			assert.Zero(t, p.hits())
+		})
+	}
+}
+
+func TestServeHTTP_CheckOrder_PL14(t *testing.T) {
+	testCases := []struct {
+		name           string
+		path           string
+		body           string
+		expectedStatus int
+	}{
+		{
+			name:           "should return 404 before verifying when the route is unknown",
+			path:           "/api/v1/nope",
+			expectedStatus: 404,
+		},
+		{
+			name:           "should return 404 before verifying when the route is internal",
+			path:           "/api/v1/notifications/internal/x",
+			expectedStatus: 404,
+		},
+		{
+			name:           "should return 404 before verifying when the path traverses",
+			path:           "/api/v1/notifications/%2e%2e/internal",
+			expectedStatus: 404,
+		},
+		{
+			name:           "should return 413 before verifying when a large body has no token",
+			path:           "/api/v1/access-grants",
+			body:           strings.Repeat("x", 200),
+			expectedStatus: 413,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+
+			resp := p.do("POST", tc.path, nil, tc.body)
+
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			assert.Empty(t, p.verifier.Tokens)
+			assert.Zero(t, p.hits())
+		})
+	}
+}
+
+func TestServeHTTP_AccessLog_PL15(t *testing.T) {
+	testCases := []struct {
+		name           string
+		notMember      bool
+		requestID      string
+		expectedStatus int64
+	}{
+		{
+			name:           "should log one request line without the token when the request is forwarded",
+			requestID:      "ok-1",
+			expectedStatus: 200,
+		},
+		{
+			name:           "should log one request line without the token when the request is denied",
+			notMember:      true,
+			requestID:      "deny-1",
+			expectedStatus: 403,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPipe(t)
+			p.roles.Member = !tc.notMember
+
+			p.do("GET", "/api/v1/access/qr-codes", authed("X-Request-ID", tc.requestID, "X-Complex-ID", complexOne), "")
+
+			lines := p.log.Find("request")
+			require.Len(t, lines, 1)
+			assert.Equal(t, tc.expectedStatus, lines[0]["status"])
+			assert.Equal(t, tc.requestID, lines[0]["request_id"])
+			assert.Equal(t, "control-de-accesos", lines[0]["route"])
+			assert.Equal(t, resident, lines[0]["user_id"])
+			assert.Equal(t, "GET", lines[0]["method"])
+			for key, value := range lines[0] {
+				assert.NotContains(t, fmt.Sprint(value), goodToken, "token leaked in %s", key)
+			}
+		})
+	}
+}
+
+func TestServeHTTP_Streaming_PL16(t *testing.T) {
+	testCases := []struct {
+		name  string
+		event string
+
+		expectedReceived string
+	}{
+		{
+			name:             "should deliver the first event before the service finishes when it streams",
+			event:            "data: hola\n\n",
+			expectedReceived: "data: hola\n\n",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sse := stub.SSEServer(t, tc.event)
+			p := newPipe(t, func(c *config.Config) { c.Notificaciones.URL = testutil.MustParseURL(sse.URL) })
+
+			resp := p.do("GET", "/api/v1/notifications/stream", authed(), "")
+
+			got := make(chan string, 1)
+			go func() {
+				buf := make([]byte, len(tc.event))
+				n, _ := io.ReadFull(resp.Body, buf)
+				got <- string(buf[:n])
+			}()
+			select {
+			case received := <-got:
+				assert.Equal(t, tc.expectedReceived, received)
+			case <-time.After(2 * time.Second):
+				assert.Fail(t, "the event was held by the gateway")
+			}
+		})
+	}
+}
+
+func TestServeHTTP_ClientGone_PL17(t *testing.T) {
+	testCases := []struct {
+		name             string
+		expectedWarnings int
+	}{
+		{
+			name:             "should not log the upstream as unavailable when the client cancels",
+			expectedWarnings: 0,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			received := make(chan struct{})
+			hanging := stub.HangingServer(t, received)
+			p := newPipe(t, func(c *config.Config) { c.ControlDeAccesos.URL = testutil.MustParseURL(hanging.URL) })
+			ctx, cancel := context.WithCancel(context.Background())
+			req, err := http.NewRequestWithContext(ctx, "GET", p.srv.URL+"/api/v1/access/qr-codes", nil)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+goodToken)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if resp, err := http.DefaultClient.Do(req); err == nil {
+					resp.Body.Close()
+				}
+			}()
+			<-received
+
+			cancel()
+			<-done
+
+			require.Eventually(t, func() bool { return len(p.log.Find("request")) > 0 }, 2*time.Second, 5*time.Millisecond)
+			assert.Len(t, p.log.Find("upstream unavailable"), tc.expectedWarnings)
+		})
+	}
+}
+
+func TestServeHTTP_UpstreamErrors_PL18(t *testing.T) {
+	testCases := []struct {
+		name   string
+		status int
+
+		expectedStatus int
+		expectedBody   string
+	}{
+		{
+			name:           "should pass the response through untouched when the service answers 400",
+			status:         400,
+			expectedStatus: 400,
+			expectedBody:   `{"success":false,"error":{"code":"SVC_400","message":"del servicio"}}`,
+		},
+		{
+			name:           "should pass the response through untouched when the service answers 404",
+			status:         404,
+			expectedStatus: 404,
+			expectedBody:   `{"success":false,"error":{"code":"SVC_404","message":"del servicio"}}`,
+		},
+		{
+			name:           "should pass the response through untouched when the service answers 409",
+			status:         409,
+			expectedStatus: 409,
+			expectedBody:   `{"success":false,"error":{"code":"SVC_409","message":"del servicio"}}`,
+		},
+		{
+			name:           "should pass the response through untouched when the service answers 500",
+			status:         500,
+			expectedStatus: 500,
+			expectedBody:   `{"success":false,"error":{"code":"SVC_500","message":"del servicio"}}`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"success":false,"error":{"code":"SVC_%d","message":"del servicio"}}`, tc.status)
+			service := stub.StatusServer(t, tc.status, "application/problem+json", body)
+			p := newPipe(t, func(c *config.Config) { c.ControlDeAccesos.URL = testutil.MustParseURL(service.URL) })
+
+			resp := p.do("POST", "/api/v1/access-grants", authed(), "{}")
+
+			got, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			assert.Equal(t, tc.expectedBody, string(got))
+			assert.Equal(t, "application/problem+json", resp.Header.Get("Content-Type"))
+			assert.Empty(t, p.log.Find("upstream unavailable"))
+		})
+	}
 }
 
 // pipe is a gateway wired only to doubles; the three upstreams are fake
@@ -131,36 +1160,34 @@ type pipe struct {
 	t        *testing.T
 	gw       *Gateway
 	srv      *httptest.Server
-	verifier *stubVerifier
-	roles    *spyRoles
-	revoked  *spyRevocations
-	limiter  *stubLimiter
-	log      *logSpy
-	auth     *upstream
-	ca       *upstream
-	notif    *upstream
+	verifier *spy.Verifier
+	roles    *spy.Roles
+	revoked  *spy.Revocations
+	limiter  *spy.Limiter
+	log      *spy.Log
+	auth     *spy.Upstream
+	ca       *spy.Upstream
+	notif    *spy.Upstream
 }
-
-var fixedNow = time.Unix(1_800_000_000, 0)
 
 func newPipe(t *testing.T, mutate ...func(*config.Config)) *pipe {
 	t.Helper()
 	p := &pipe{
 		t:        t,
-		verifier: &stubVerifier{id: authn.Identity{UserID: resident, SessionID: "s1"}},
-		roles:    &spyRoles{role: "RESIDENT", member: true},
-		revoked:  &spyRevocations{},
-		limiter:  &stubLimiter{},
-		log:      &logSpy{},
-		auth:     newUpstream(t),
-		ca:       newUpstream(t),
-		notif:    newUpstream(t),
+		verifier: &spy.Verifier{ValidToken: goodToken, Identity: authn.Identity{UserID: resident, SessionID: "s1"}},
+		roles:    &spy.Roles{RoleName: "RESIDENT", Member: true},
+		revoked:  &spy.Revocations{},
+		limiter:  &spy.Limiter{},
+		log:      &spy.Log{},
+		auth:     spy.NewUpstream(t),
+		ca:       spy.NewUpstream(t),
+		notif:    spy.NewUpstream(t),
 	}
 	cfg := config.Config{
 		Env:                "production",
-		Auth:               config.Upstream{URL: mustURL(p.auth.URL)},
-		ControlDeAccesos:   config.Upstream{URL: mustURL(p.ca.URL), Secret: caSecret},
-		Notificaciones:     config.Upstream{URL: mustURL(p.notif.URL), Secret: notifSecret},
+		Auth:               config.Upstream{URL: testutil.MustParseURL(p.auth.URL)},
+		ControlDeAccesos:   config.Upstream{URL: testutil.MustParseURL(p.ca.URL), Secret: caSecret},
+		Notificaciones:     config.Upstream{URL: testutil.MustParseURL(p.notif.URL), Secret: notifSecret},
 		AuthTenantSecret:   tenantKey,
 		CORSAllowedOrigins: []string{"http://localhost:3000"},
 		PublicRatePerMin:   10,
@@ -181,24 +1208,20 @@ func newPipe(t *testing.T, mutate ...func(*config.Config)) *pipe {
 func (p *pipe) do(method, path string, headers map[string]string, body string) *http.Response {
 	p.t.Helper()
 	req, err := http.NewRequest(method, p.srv.URL+path, strings.NewReader(body))
-	if err != nil {
-		p.t.Fatal(err)
-	}
+	require.NoError(p.t, err)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		p.t.Fatal(err)
-	}
+	require.NoError(p.t, err)
 	p.t.Cleanup(func() { resp.Body.Close() })
 	return resp
 }
 
 func (p *pipe) hits() int {
-	_, a := p.auth.got()
-	_, c := p.ca.got()
-	_, n := p.notif.got()
+	_, a := p.auth.Got()
+	_, c := p.ca.Got()
+	_, n := p.notif.Got()
 	return a + c + n
 }
 
@@ -206,643 +1229,10 @@ func authed(kv ...string) map[string]string {
 	return with(map[string]string{"Authorization": "Bearer " + goodToken}, kv...)
 }
 
-func expect(t *testing.T, resp *http.Response, status int, code string) {
+func assertResponse(t *testing.T, resp *http.Response, status int, code string) {
 	t.Helper()
-	if resp.StatusCode != status {
-		t.Fatalf("status %d, esperaba %d", resp.StatusCode, status)
-	}
+	require.Equal(t, status, resp.StatusCode)
 	if code != "" {
-		if got := errorCode(t, resp); got != code {
-			t.Fatalf("code %q, esperaba %q", got, code)
-		}
-	}
-}
-
-// ── casos ────────────────────────────────────────────────────────────────────
-
-// Caso PL-01 · cabeceras de identidad del cliente se descartan
-// Técnica: Partición en clases de equivalencia (cada cabecera protegida, en varias cajas) y
-// adivinación de errores (suplantación).
-// Entrada: petición autenticada que trae cada cabecera de identidad o confianza falsificada
-// Debe hacer / esperado: ninguna llega al servicio con el valor del cliente; las cabeceras comunes
-// (Accept, X-Custom) sí llegan.
-func TestPL01_CabecerasDeIdentidadSeDescartan(t *testing.T) {
-	spoofed := []string{
-		"X-User-ID", "x-user-id", "X-Complex-Role", "X-Tenant-ID", "X-Correlation-ID",
-		"X-Gateway-Secret", "X-Gateway-Signature", "X-Gateway-Timestamp", "x-gateway-anything",
-		"X-Internal-Secret", "X-Internal-Whatever", "X-Forwarded-Host", "X-Forwarded-Prefix",
-		"Forwarded", "X-Real-Ip", "True-Client-Ip",
-	}
-	for _, h := range spoofed {
-		t.Run("PL-01 "+h, func(t *testing.T) {
-			p := newPipe(t)
-			expect(t, p.do("GET", "/api/v1/access/qr-codes", authed(h, "forged", "Accept", "application/json", "X-Custom", "keep"), ""), 200, "")
-			got, _ := p.ca.got()
-			if got.Header.Get(h) == "forged" {
-				t.Fatalf("%s llegó al servicio con el valor del cliente", h)
-			}
-			if got.Header.Get("X-Custom") != "keep" || got.Header.Get("Accept") != "application/json" {
-				t.Fatal("se borró una cabecera común")
-			}
-		})
-	}
-}
-
-// Caso PL-02 · token ausente o mal presentado
-// Técnica: Tabla de decisión (forma del header Authorization).
-// Entrada: sin header, esquema Basic, "Bearer" sin token, "Bearer" con solo espacios, token
-// inválido
-// Debe hacer / esperado: 401 AUTH_001; el verificador solo se llama cuando hay un token; nunca se
-// consulta rol, revocación ni límite y el servicio no recibe nada.
-func TestPL02_TokenAusenteOMalPresentado(t *testing.T) {
-	cases := []struct {
-		name    string
-		header  string
-		verifed bool
-	}{
-		{"PL-02a sin Authorization", "", false},
-		{"PL-02b esquema Basic", "Basic abc", false},
-		{"PL-02c Bearer sin token", "Bearer ", false},
-		{"PL-02d Bearer con espacios", "Bearer    ", false},
-		{"PL-02e Bearer sin espacio", "Bearer" + goodToken, false},
-		{"PL-02f token inválido", "Bearer otro", true},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			p := newPipe(t)
-			h := map[string]string{"X-Complex-ID": complexOne}
-			if c.header != "" {
-				h["Authorization"] = c.header
-			}
-			expect(t, p.do("GET", "/api/v1/access/qr-codes", h, ""), 401, "AUTH_001")
-			if (p.verifier.calls == 1) != c.verifed || p.roles.count() != 0 || len(p.revoked.calls) != 0 || len(p.limiter.keys) != 0 || p.hits() != 0 {
-				t.Fatalf("verify=%d roles=%d revoked=%d limiter=%d hits=%d", p.verifier.calls, p.roles.count(), len(p.revoked.calls), len(p.limiter.keys), p.hits())
-			}
-		})
-	}
-	t.Run("PL-02g espacios alrededor del token se recortan", func(t *testing.T) {
-		p := newPipe(t)
-		expect(t, p.do("GET", "/api/v1/access/qr-codes", map[string]string{"Authorization": "Bearer   " + goodToken + "  "}, ""), 200, "")
-		if p.verifier.tokens[0] != goodToken {
-			t.Fatalf("token verificado %q", p.verifier.tokens[0])
-		}
-	})
-}
-
-// Caso PL-03 · revocación de sesiones
-// Técnica: Tabla de decisión (checker configurado x sid x respuesta de Redis).
-// Entrada: sesión revocada, vigente, Redis con error, token dev sin sid, gateway sin Redis
-// Debe hacer / esperado: revocada -> 401 sin consultar límite ni servicio; error -> se deja pasar
-// y se registra un aviso; sin sid o sin checker no se consulta.
-func TestPL03_RevocacionDeSesiones(t *testing.T) {
-	t.Run("PL-03a revocada", func(t *testing.T) {
-		p := newPipe(t)
-		p.revoked.revoked = true
-		expect(t, p.do("GET", "/api/v1/me/memberships", authed(), ""), 401, "AUTH_001")
-		if p.revoked.calls[0] != "s1" || len(p.limiter.keys) != 0 || p.hits() != 0 {
-			t.Fatalf("revoked=%v limiter=%d hits=%d", p.revoked.calls, len(p.limiter.keys), p.hits())
-		}
-	})
-	t.Run("PL-03b vigente", func(t *testing.T) {
-		p := newPipe(t)
-		expect(t, p.do("GET", "/api/v1/me/memberships", authed(), ""), 200, "")
-		if len(p.revoked.calls) != 1 {
-			t.Fatalf("revoked=%v", p.revoked.calls)
-		}
-	})
-	t.Run("PL-03c Redis con error deja pasar y avisa", func(t *testing.T) {
-		p := newPipe(t)
-		p.revoked.err = errors.New("redis down")
-		expect(t, p.do("GET", "/api/v1/me/memberships", authed(), ""), 200, "")
-		if len(p.log.find("revocation check unavailable, allowing token")) != 1 {
-			t.Fatal("no se registró el aviso")
-		}
-	})
-	t.Run("PL-03d token dev sin sid no se consulta", func(t *testing.T) {
-		p := newPipe(t)
-		p.verifier.id = authn.Identity{UserID: resident, DevToken: true}
-		expect(t, p.do("GET", "/api/v1/me/memberships", authed(), ""), 200, "")
-		if len(p.revoked.calls) != 0 {
-			t.Fatalf("revoked=%v", p.revoked.calls)
-		}
-	})
-	t.Run("PL-03e sin Redis no se consulta", func(t *testing.T) {
-		p := newPipe(t)
-		p.gw.revoked = nil
-		expect(t, p.do("GET", "/api/v1/me/memberships", authed(), ""), 200, "")
-	})
-}
-
-// Caso PL-04 · límite de peticiones
-// Técnica: Tabla de decisión (ruta pública / autenticada x respuesta del limitador).
-// Entrada: rutas públicas y autenticadas con el limitador permitiendo, negando o fallando
-// Debe hacer / esperado: pública -> clave ip:<ip> con el límite público; autenticada -> clave
-// user:<id> con el límite de usuario; negado -> 429 con Retry-After sin consultar rol ni llamar
-// al servicio; error del limitador -> se deja pasar y se avisa.
-func TestPL04_LimiteDePeticiones(t *testing.T) {
-	t.Run("PL-04a clave y límite de ruta pública", func(t *testing.T) {
-		p := newPipe(t)
-		p.do("POST", "/api/v1/auth/login", nil, "{}")
-		if len(p.limiter.keys) != 1 || p.limiter.keys[0] != "ip:127.0.0.1" || p.limiter.limits[0] != 10 {
-			t.Fatalf("keys=%v limits=%v", p.limiter.keys, p.limiter.limits)
-		}
-	})
-	t.Run("PL-04b clave y límite de usuario", func(t *testing.T) {
-		p := newPipe(t)
-		p.do("GET", "/api/v1/me/memberships", authed(), "")
-		if len(p.limiter.keys) != 1 || p.limiter.keys[0] != "user:"+resident || p.limiter.limits[0] != 300 {
-			t.Fatalf("keys=%v limits=%v", p.limiter.keys, p.limiter.limits)
-		}
-	})
-	t.Run("PL-04c negado en ruta autenticada", func(t *testing.T) {
-		p := newPipe(t)
-		p.limiter.deny, p.limiter.retry = true, 42*time.Second
-		resp := p.do("GET", "/api/v1/access/qr-codes", authed("X-Complex-ID", complexOne), "")
-		if resp.Header.Get("Retry-After") != "42" {
-			t.Fatalf("Retry-After %q", resp.Header.Get("Retry-After"))
-		}
-		expect(t, resp, 429, "SYS_004")
-		if p.roles.count() != 0 || p.hits() != 0 {
-			t.Fatalf("roles=%d hits=%d", p.roles.count(), p.hits())
-		}
-	})
-	t.Run("PL-04d negado en ruta pública", func(t *testing.T) {
-		p := newPipe(t)
-		p.limiter.deny = true
-		expect(t, p.do("POST", "/api/v1/auth/login", nil, "{}"), 429, "SYS_004")
-		if p.hits() != 0 {
-			t.Fatal("el servicio fue llamado")
-		}
-	})
-	t.Run("PL-04e limitador con error deja pasar", func(t *testing.T) {
-		p := newPipe(t)
-		p.limiter.err = errors.New("redis down")
-		expect(t, p.do("GET", "/api/v1/me/memberships", authed(), ""), 200, "")
-		if len(p.log.find("rate limiter unavailable, allowing request")) != 1 {
-			t.Fatal("no se registró el aviso")
-		}
-	})
-	t.Run("PL-04f IP real detrás de proxy de confianza", func(t *testing.T) {
-		p := newPipe(t, func(c *config.Config) { c.TrustForwardedFor = true })
-		p.do("POST", "/api/v1/auth/login", map[string]string{"X-Forwarded-For": "6.6.6.6, 9.9.9.9"}, "{}")
-		if p.limiter.keys[0] != "ip:9.9.9.9" {
-			t.Fatalf("key %q", p.limiter.keys[0])
-		}
-	})
-}
-
-// Caso PL-05 · conjunto y rol
-// Técnica: Tabla de decisión (X-Complex-ID x respuesta de membresías) y partición del formato
-// del UUID.
-// Entrada: sin conjunto, solo espacios, UUID en mayúsculas, con llaves, texto inválido; rol que
-// falla o usuario que no es miembro
-// Debe hacer / esperado: sin conjunto no se consulta rol ni se envía X-Complex-*; el UUID se
-// normaliza antes de consultar y reenviar; formato inválido -> 422; error -> 503; no miembro -> 403.
-func TestPL05_ConjuntoYRol(t *testing.T) {
-	upper := strings.ToUpper(complexOne)
-	t.Run("PL-05a sin conjunto", func(t *testing.T) {
-		p := newPipe(t)
-		expect(t, p.do("GET", "/api/v1/me/memberships", authed(), ""), 200, "")
-		got, _ := p.ca.got()
-		if p.roles.count() != 0 || got.Header.Get("X-Complex-ID") != "" || got.Header.Get("X-Complex-Role") != "" {
-			t.Fatalf("roles=%d headers=%v", p.roles.count(), got.Header)
-		}
-	})
-	t.Run("PL-05b conjunto con solo espacios", func(t *testing.T) {
-		p := newPipe(t)
-		expect(t, p.do("GET", "/api/v1/me/memberships", authed("X-Complex-ID", "   "), ""), 200, "")
-		if p.roles.count() != 0 {
-			t.Fatal("se consultó el rol")
-		}
-	})
-	for name, raw := range map[string]string{"PL-05c mayúsculas": upper, "PL-05d con llaves": "{" + complexOne + "}", "PL-05e con espacios": "  " + complexOne + " "} {
-		t.Run(name, func(t *testing.T) {
-			p := newPipe(t)
-			expect(t, p.do("GET", "/api/v1/access/qr-codes", authed("X-Complex-ID", raw), ""), 200, "")
-			got, _ := p.ca.got()
-			if p.roles.calls[0] != resident+"|"+complexOne || got.Header.Get("X-Complex-ID") != complexOne || got.Header.Get("X-Complex-Role") != "RESIDENT" {
-				t.Fatalf("roles=%v headers=%v", p.roles.calls, got.Header)
-			}
-		})
-	}
-	for name, raw := range map[string]string{"PL-05f texto": "nope", "PL-05g UUID corto": complexOne[:35], "PL-05h inyección": complexOne + ",x"} {
-		t.Run(name, func(t *testing.T) {
-			p := newPipe(t)
-			expect(t, p.do("GET", "/api/v1/access/qr-codes", authed("X-Complex-ID", raw), ""), 422, "VAL_004")
-			if p.roles.count() != 0 || p.hits() != 0 {
-				t.Fatal("siguió el pipeline")
-			}
-		})
-	}
-	t.Run("PL-05i membresías caídas", func(t *testing.T) {
-		p := newPipe(t)
-		p.roles.err = errors.New("down")
-		expect(t, p.do("GET", "/api/v1/access/qr-codes", authed("X-Complex-ID", complexOne), ""), 503, "SYS_005")
-		if p.hits() != 0 {
-			t.Fatal("se reenvió sin rol")
-		}
-	})
-	t.Run("PL-05j no es miembro", func(t *testing.T) {
-		p := newPipe(t)
-		p.roles.member = false
-		expect(t, p.do("GET", "/api/v1/access/qr-codes", authed("X-Complex-ID", complexOne), ""), 403, "PERM_003")
-		if p.hits() != 0 {
-			t.Fatal("se reenvió")
-		}
-	})
-}
-
-// Caso PL-06 · identidad de confianza para cada servicio
-// Técnica: Tabla de decisión (servicio x secreto configurado).
-// Entrada: la misma petición autenticada a control-de-accesos, notificaciones y auth
-// Debe hacer / esperado: cada servicio recibe X-User-ID y solo su propio X-Gateway-Secret; auth,
-// que no tiene secreto, no recibe ninguno.
-func TestPL06_IdentidadDeConfianzaPorServicio(t *testing.T) {
-	p := newPipe(t)
-	p.do("GET", "/api/v1/access/qr-codes", authed(), "")
-	p.do("GET", "/api/v1/notifications/me/devices", authed(), "")
-	p.do("GET", "/api/v1/users/me", authed(), "")
-	for name, c := range map[string]struct {
-		up     *upstream
-		secret string
-	}{"PL-06a control-de-accesos": {p.ca, caSecret}, "PL-06b notificaciones": {p.notif, notifSecret}, "PL-06c auth": {p.auth, ""}} {
-		t.Run(name, func(t *testing.T) {
-			got, hits := c.up.got()
-			if hits != 1 || got.Header.Get("X-User-ID") != resident || got.Header.Get("X-Gateway-Secret") != c.secret {
-				t.Fatalf("hits=%d user=%q secret=%q", hits, got.Header.Get("X-User-ID"), got.Header.Get("X-Gateway-Secret"))
-			}
-		})
-	}
-}
-
-// Caso PL-07 · contexto de tenant firmado
-// Técnica: Tabla de decisión (ruta de auth x conjunto x secreto HMAC).
-// Entrada: peticiones con y sin conjunto, a auth y a control-de-accesos, con y sin
-// AUTH_TENANT_HMAC_SECRET
-// Debe hacer / esperado: solo auth + conjunto + secreto lleva X-Tenant-ID, el timestamp del reloj
-// y la firma correcta; en cualquier otra combinación no se envían cabeceras de tenant.
-func TestPL07_ContextoDeTenantFirmado(t *testing.T) {
-	cases := []struct {
-		name    string
-		path    string
-		complex bool
-		secret  string
-		signed  bool
-	}{
-		{"PL-07a auth + conjunto + secreto", "/api/v1/users/me", true, tenantKey, true},
-		{"PL-07b auth sin conjunto", "/api/v1/users/me", false, tenantKey, false},
-		{"PL-07c auth sin secreto", "/api/v1/users/me", true, "", false},
-		{"PL-07d control-de-accesos", "/api/v1/access/qr-codes", true, tenantKey, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			p := newPipe(t, func(cfg *config.Config) { cfg.AuthTenantSecret = c.secret })
-			h := authed()
-			if c.complex {
-				h["X-Complex-ID"] = complexOne
-			}
-			expect(t, p.do("GET", c.path, h, ""), 200, "")
-			up := p.auth
-			if strings.HasPrefix(c.path, "/api/v1/access") {
-				up = p.ca
-			}
-			got, _ := up.got()
-			ts := "1800000000"
-			if c.signed {
-				if got.Header.Get(HeaderTenantID) != complexOne || got.Header.Get(HeaderTenantTimestamp) != ts ||
-					got.Header.Get(HeaderTenantSignature) != SignTenant(tenantKey, resident, complexOne, ts) {
-					t.Fatalf("tenant %v", got.Header)
-				}
-				return
-			}
-			for _, h := range []string{HeaderTenantID, HeaderTenantTimestamp, HeaderTenantSignature} {
-				if got.Header.Get(h) != "" {
-					t.Fatalf("%s enviado", h)
-				}
-			}
-		})
-	}
-}
-
-// Caso PL-08 · rutas públicas no llevan identidad
-// Técnica: Partición y adivinación de errores.
-// Entrada: POST /api/v1/auth/login con un token inválido, X-Complex-ID y X-User-ID
-// Debe hacer / esperado: se reenvía sin verificar el token, sin X-User-ID, sin X-Complex-ID y sin
-// secreto de gateway.
-func TestPL08_RutasPublicasSinIdentidad(t *testing.T) {
-	p := newPipe(t)
-	expect(t, p.do("POST", "/api/v1/auth/login", map[string]string{"Authorization": "Bearer basura", "X-Complex-ID": complexOne, "X-User-ID": otherUser}, "{}"), 200, "")
-	got, _ := p.auth.got()
-	if p.verifier.calls != 0 || got.Header.Get("X-User-ID") != "" || got.Header.Get("X-Complex-ID") != "" || got.Header.Get("X-Gateway-Secret") != "" || got.Header.Get(HeaderTenantID) != "" {
-		t.Fatalf("verify=%d headers=%v", p.verifier.calls, got.Header)
-	}
-}
-
-// Caso PL-09 · tamaño del cuerpo
-// Técnica: Valores límite (MAX_BODY_BYTES = 100: 100 y 101 bytes) con Content-Length y sin él
-// (chunked).
-// Entrada: POST autenticado con cuerpos de 100 y 101 bytes
-// Debe hacer / esperado: 100 pasa; 101 -> 413 SYS_003, con Content-Length sin llamar al servicio.
-func TestPL09_TamanoDelCuerpo(t *testing.T) {
-	t.Run("PL-09a 100 bytes", func(t *testing.T) {
-		p := newPipe(t)
-		expect(t, p.do("POST", "/api/v1/access-grants", authed(), strings.Repeat("x", 100)), 200, "")
-	})
-	t.Run("PL-09b 101 bytes con Content-Length", func(t *testing.T) {
-		p := newPipe(t)
-		expect(t, p.do("POST", "/api/v1/access-grants", authed(), strings.Repeat("x", 101)), 413, "SYS_003")
-		if p.hits() != 0 || p.verifier.calls != 0 {
-			t.Fatalf("hits=%d verify=%d", p.hits(), p.verifier.calls)
-		}
-	})
-	t.Run("PL-09c 101 bytes sin Content-Length", func(t *testing.T) {
-		p := newPipe(t)
-		req, _ := http.NewRequest("POST", p.srv.URL+"/api/v1/access-grants", io.MultiReader(strings.NewReader(strings.Repeat("x", 101))))
-		req.Header.Set("Authorization", "Bearer "+goodToken)
-		req.ContentLength = -1
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		expect(t, resp, 413, "SYS_003")
-	})
-}
-
-// Caso PL-10 · fallas del servicio de destino
-// Técnica: Adivinación de errores.
-// Entrada: (a) el servicio tarda más que UPSTREAM_TIMEOUT; (b) el servicio está caído
-// Debe hacer / esperado: (a) 504 SYS_005; (b) 503 SYS_005 y un aviso en el log con el request id.
-func TestPL10_FallasDelServicioDeDestino(t *testing.T) {
-	t.Run("PL-10a timeout", func(t *testing.T) {
-		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			select {
-			case <-time.After(2 * time.Second):
-			case <-r.Context().Done():
-			}
-		}))
-		t.Cleanup(slow.Close)
-		p := newPipe(t, func(c *config.Config) {
-			c.UpstreamTimeout = 100 * time.Millisecond
-			c.ControlDeAccesos.URL = mustURL(slow.URL)
-		})
-		expect(t, p.do("GET", "/api/v1/access/qr-codes", authed(), ""), 504, "SYS_005")
-	})
-	t.Run("PL-10b servicio caído", func(t *testing.T) {
-		p := newPipe(t)
-		p.ca.Close()
-		expect(t, p.do("GET", "/api/v1/access/qr-codes", authed("X-Request-ID", "req-1"), ""), 503, "SYS_005")
-		warns := p.log.find("upstream unavailable")
-		if len(warns) != 1 || warns[0]["request_id"] != "req-1" {
-			t.Fatalf("avisos %v", warns)
-		}
-	})
-}
-
-// Caso PL-11 · respuesta del servicio
-// Técnica: Partición.
-// Entrada: el servicio responde con su propio X-Request-ID y Access-Control-Allow-Origin "*";
-// la petición trae Origin y X-Forwarded-For falsos
-// Debe hacer / esperado: el cliente ve el X-Request-ID del gateway y solo el CORS del gateway; el
-// servicio no recibe Origin y recibe la IP real en X-Forwarded-For y X-Real-Ip.
-func TestPL11_RespuestaDelServicio(t *testing.T) {
-	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Request-ID", "del-servicio")
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Credentials", "true")
-		w.Header().Set("X-Seen-Origin", r.Header.Get("Origin"))
-		w.Header().Set("X-Seen-XFF", r.Header.Get("X-Forwarded-For"))
-		w.Header().Set("X-Seen-Real", r.Header.Get("X-Real-Ip"))
-		w.Header().Set("X-Seen-Proto", r.Header.Get("X-Forwarded-Proto"))
-	}))
-	t.Cleanup(echo.Close)
-	p := newPipe(t, func(c *config.Config) { c.ControlDeAccesos.URL = mustURL(echo.URL) })
-	resp := p.do("GET", "/api/v1/access/qr-codes", authed("Origin", "http://localhost:3000", "X-Request-ID", "req-7", "X-Forwarded-For", "6.6.6.6"), "")
-	h := resp.Header
-	if h.Get("X-Request-ID") != "req-7" || len(h.Values("X-Request-ID")) != 1 {
-		t.Fatalf("X-Request-ID %v", h.Values("X-Request-ID"))
-	}
-	if v := h.Values("Access-Control-Allow-Origin"); len(v) != 1 || v[0] != "http://localhost:3000" || h.Get("Access-Control-Allow-Credentials") != "" {
-		t.Fatalf("CORS %v", h)
-	}
-	if h.Get("X-Seen-Origin") != "" || h.Get("X-Seen-XFF") != "127.0.0.1" || h.Get("X-Seen-Real") != "127.0.0.1" || h.Get("X-Seen-Proto") != "http" {
-		t.Fatalf("visto por el servicio: origin=%q xff=%q real=%q proto=%q", h.Get("X-Seen-Origin"), h.Get("X-Seen-XFF"), h.Get("X-Seen-Real"), h.Get("X-Seen-Proto"))
-	}
-}
-
-// Caso PL-12 · identificador de petición
-// Técnica: Valores límite (1 y 128 caracteres válidos, 129) y partición de caracteres.
-// Entrada: X-Request-ID del cliente de distintas formas
-// Debe hacer / esperado: un id válido se conserva en la respuesta y llega al servicio como
-// X-Request-ID y X-Correlation-ID; uno inválido o ausente se reemplaza por un UUID nuevo.
-func TestPL12_IdentificadorDePeticion(t *testing.T) {
-	cases := []struct {
-		name, in string
-		kept     bool
-	}{
-		{"PL-12a un carácter", "a", true},
-		{"PL-12b 128 caracteres", strings.Repeat("a", 128), true},
-		{"PL-12c caracteres permitidos", "A-z_0.9:x", true},
-		{"PL-12d 129 caracteres", strings.Repeat("a", 129), false},
-		{"PL-12e con espacio", "a b", false},
-		{"PL-12f con barra", "a/b", false},
-		{"PL-12g ausente", "", false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			p := newPipe(t)
-			h := authed()
-			if c.in != "" {
-				h["X-Request-ID"] = c.in
-			}
-			resp := p.do("GET", "/api/v1/me/memberships", h, "")
-			got, _ := p.ca.got()
-			id := resp.Header.Get("X-Request-ID")
-			if c.kept != (id == c.in) || (!c.kept && len(id) != 36) {
-				t.Fatalf("id %q", id)
-			}
-			if got.Header.Get("X-Request-ID") != id || got.Header.Get("X-Correlation-ID") != id {
-				t.Fatalf("servicio recibió %q / %q", got.Header.Get("X-Request-ID"), got.Header.Get("X-Correlation-ID"))
-			}
-		})
-	}
-}
-
-// Caso PL-13 · healthz
-// Técnica: Partición (path exacto y variantes).
-// Entrada: GET /healthz sin token y GET /healthz/
-// Debe hacer / esperado: /healthz responde 200 {"status":"ok"} sin verificar nada ni llamar a
-// servicios; /healthz/ no existe (404).
-func TestPL13_Healthz(t *testing.T) {
-	p := newPipe(t)
-	resp := p.do("GET", "/healthz", nil, "")
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 || string(body) != `{"status":"ok"}` || p.verifier.calls != 0 || p.hits() != 0 {
-		t.Fatalf("status %d body %s", resp.StatusCode, body)
-	}
-	expect(t, p.do("GET", "/healthz/", nil, ""), 404, "RES_001")
-}
-
-// Caso PL-14 · el orden de los controles corta antes del servicio
-// Técnica: Tabla de decisión (primer control que falla).
-// Entrada: rutas desconocidas o internas con token, path traversal y cuerpo grande sin token
-// Debe hacer / esperado: 404 o 413 antes de verificar el token (el verificador no se llama).
-func TestPL14_OrdenDeLosControles(t *testing.T) {
-	cases := []struct {
-		name, path, body string
-		status           int
-	}{
-		{"PL-14a ruta desconocida", "/api/v1/nope", "", 404},
-		{"PL-14b ruta interna", "/api/v1/notifications/internal/x", "", 404},
-		{"PL-14c traversal", "/api/v1/notifications/%2e%2e/internal", "", 404},
-		{"PL-14d cuerpo grande sin token", "/api/v1/access-grants", strings.Repeat("x", 200), 413},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			p := newPipe(t)
-			resp := p.do("POST", c.path, nil, c.body)
-			if resp.StatusCode != c.status || p.verifier.calls != 0 || p.hits() != 0 {
-				t.Fatalf("status %d verify=%d hits=%d", resp.StatusCode, p.verifier.calls, p.hits())
-			}
-		})
-	}
-}
-
-// Caso PL-15 · registro de acceso
-// Técnica: Partición (petición aceptada y rechazada).
-// Entrada: una petición reenviada (200) y otra rechazada por no ser miembro (403)
-// Debe hacer / esperado: una línea "request" por petición con método, path, ruta, status real,
-// request id y usuario, sin el token.
-func TestPL15_RegistroDeAcceso(t *testing.T) {
-	p := newPipe(t)
-	p.do("GET", "/api/v1/me/memberships", authed("X-Request-ID", "ok-1"), "")
-	p.roles.member = false
-	p.do("GET", "/api/v1/access/qr-codes", authed("X-Request-ID", "deny-1", "X-Complex-ID", complexOne), "")
-	logs := p.log.find("request")
-	if len(logs) != 2 {
-		t.Fatalf("%d líneas", len(logs))
-	}
-	want := []struct {
-		status int64
-		id     string
-	}{{200, "ok-1"}, {403, "deny-1"}}
-	for i, l := range logs {
-		if l["status"] != want[i].status || l["request_id"] != want[i].id || l["route"] != "control-de-accesos" || l["user_id"] != resident || l["method"] != "GET" {
-			t.Fatalf("línea %d: %v", i, l)
-		}
-		for k, v := range l {
-			if s, ok := v.(string); ok && strings.Contains(s, goodToken) {
-				t.Fatalf("el token aparece en el log (%s)", k)
-			}
-		}
-	}
-}
-
-// Caso PL-16 · respuestas en streaming
-// Técnica: Adivinación de errores (buffer intermedio).
-// Entrada: el servicio envía un evento SSE y se queda abierto
-// Debe hacer / esperado: el cliente recibe el primer evento antes de que el servicio termine (el
-// registro de status no impide el Flush del proxy).
-func TestPL16_RespuestasEnStreaming(t *testing.T) {
-	release := make(chan struct{})
-	sse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("data: hola\n\n"))
-		w.(http.Flusher).Flush()
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}))
-	t.Cleanup(sse.Close)
-	t.Cleanup(func() { close(release) })
-	p := newPipe(t, func(c *config.Config) { c.Notificaciones.URL = mustURL(sse.URL) })
-	resp := p.do("GET", "/api/v1/notifications/stream", authed(), "")
-	got := make(chan string, 1)
-	go func() {
-		buf := make([]byte, 12)
-		n, _ := io.ReadFull(resp.Body, buf)
-		got <- string(buf[:n])
-	}()
-	select {
-	case s := <-got:
-		if s != "data: hola\n\n" {
-			t.Fatalf("recibido %q", s)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("el evento quedó retenido en el gateway")
-	}
-}
-
-// Caso PL-17 · el cliente se va antes de la respuesta
-// Técnica: Adivinación de errores.
-// Entrada: el servicio tarda; el cliente cancela la petición cuando el servicio ya la recibió
-// Debe hacer / esperado: no se registra "upstream unavailable" (no es una caída del servicio) y
-// la línea de acceso se escribe igual.
-func TestPL17_ElClienteSeVa(t *testing.T) {
-	received := make(chan struct{})
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(received)
-		<-r.Context().Done()
-	}))
-	t.Cleanup(slow.Close)
-	p := newPipe(t, func(c *config.Config) { c.ControlDeAccesos.URL = mustURL(slow.URL) })
-
-	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, "GET", p.srv.URL+"/api/v1/access/qr-codes", nil)
-	req.Header.Set("Authorization", "Bearer "+goodToken)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if resp, err := http.DefaultClient.Do(req); err == nil {
-			resp.Body.Close()
-		}
-	}()
-	<-received
-	cancel()
-	<-done
-	waitLog(t, p.log, "request")
-	if w := p.log.find("upstream unavailable"); len(w) != 0 {
-		t.Fatalf("se registró como caída: %v", w)
-	}
-	// La línea de acceso registra status 200 aunque no hubo respuesta (hallazgo G3).
-}
-
-func waitLog(t *testing.T, l *logSpy, msg string) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for len(l.find(msg)) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("no apareció %q en el log", msg)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
-// Caso PL-18 · los errores del servicio llegan tal cual
-// Técnica: Partición en clases de equivalencia (un status por clase: 4xx de negocio, 409, 5xx).
-// Entrada: el servicio responde 400, 404, 409 y 500 con su propio sobre de error
-// Debe hacer / esperado: el cliente recibe el mismo status, el mismo cuerpo y el mismo
-// Content-Type; el gateway no lo convierte en uno de sus errores (502/503).
-func TestPL18_ErroresDelServicioLleganTalCual(t *testing.T) {
-	for _, status := range []int{400, 404, 409, 500} {
-		t.Run(fmt.Sprintf("PL-18 status %d", status), func(t *testing.T) {
-			body := fmt.Sprintf(`{"success":false,"error":{"code":"SVC_%d","message":"del servicio"}}`, status)
-			svc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/problem+json")
-				w.WriteHeader(status)
-				_, _ = w.Write([]byte(body))
-			}))
-			t.Cleanup(svc.Close)
-			p := newPipe(t, func(c *config.Config) { c.ControlDeAccesos.URL = mustURL(svc.URL) })
-			resp := p.do("POST", "/api/v1/access-grants", authed(), "{}")
-			got, _ := io.ReadAll(resp.Body)
-			if resp.StatusCode != status || string(got) != body || resp.Header.Get("Content-Type") != "application/problem+json" {
-				t.Fatalf("status %d content-type %q body %s", resp.StatusCode, resp.Header.Get("Content-Type"), got)
-			}
-			if len(p.log.find("upstream unavailable")) != 0 {
-				t.Fatal("un error de negocio se registró como caída")
-			}
-		})
+		assert.Equal(t, code, errorCode(t, resp))
 	}
 }

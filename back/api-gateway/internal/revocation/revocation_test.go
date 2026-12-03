@@ -7,7 +7,134 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestRevoked_RV01(t *testing.T) {
+	testCases := []struct {
+		name            string
+		sid             string
+		expectedRevoked bool
+	}{
+		{
+			name:            "should return true when auth revoked the session",
+			sid:             "gone",
+			expectedRevoked: true,
+		},
+		{
+			name:            "should return false when the session was never revoked",
+			sid:             "live",
+			expectedRevoked: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, mr := newChecker(t)
+			require.NoError(t, mr.Set(KeyPrefix+"gone", "1"))
+
+			got, err := r.Revoked(context.Background(), tc.sid)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.expectedRevoked, got)
+		})
+	}
+}
+
+func TestRevoked_RV02(t *testing.T) {
+	testCases := []struct {
+		name        string
+		storedKey   string
+		sid         string
+		expectedKey string
+	}{
+		{
+			name:        "should not count the session as revoked when the key has no prefix",
+			storedKey:   "gone",
+			sid:         "gone",
+			expectedKey: "auth:revoked:sid:",
+		},
+		{
+			name:        "should not count the session as revoked when the key has an incomplete prefix",
+			storedKey:   "auth:revoked:gone",
+			sid:         "gone",
+			expectedKey: "auth:revoked:sid:",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, mr := newChecker(t)
+			require.NoError(t, mr.Set(tc.storedKey, "1"))
+
+			got, err := r.Revoked(context.Background(), tc.sid)
+
+			require.NoError(t, err)
+			assert.False(t, got)
+			assert.Equal(t, tc.expectedKey, KeyPrefix, "prefix must match the auth service")
+		})
+	}
+}
+
+func TestRevoked_RV03(t *testing.T) {
+	testCases := []struct {
+		name string
+		ttl  time.Duration
+
+		expectedBefore bool
+		expectedAfter  bool
+	}{
+		{
+			name:           "should return true before the ttl and false after it when the revocation expires",
+			ttl:            15 * time.Minute,
+			expectedBefore: true,
+			expectedAfter:  false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, mr := newChecker(t)
+			require.NoError(t, mr.Set(KeyPrefix+"s1", "1"))
+			mr.SetTTL(KeyPrefix+"s1", tc.ttl)
+
+			before, _ := r.Revoked(context.Background(), "s1")
+			mr.FastForward(tc.ttl)
+			after, _ := r.Revoked(context.Background(), "s1")
+
+			assert.Equal(t, tc.expectedBefore, before)
+			assert.Equal(t, tc.expectedAfter, after)
+		})
+	}
+}
+
+func TestRevoked_RV04(t *testing.T) {
+	testCases := []struct {
+		name string
+
+		expectedRevoked bool
+		expectedErr     bool
+	}{
+		{
+			name:            "should return the error and false when redis is down",
+			expectedRevoked: false,
+			expectedErr:     true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, mr := newChecker(t)
+			mr.Close()
+
+			got, err := r.Revoked(context.Background(), "s1")
+
+			assert.Equal(t, tc.expectedErr, err != nil)
+			assert.Equal(t, tc.expectedRevoked, got)
+		})
+	}
+}
 
 func newChecker(t *testing.T) (*Redis, *miniredis.Miniredis) {
 	t.Helper()
@@ -15,67 +142,4 @@ func newChecker(t *testing.T) (*Redis, *miniredis.Miniredis) {
 	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
 	return NewRedis(client), mr
-}
-
-// Caso RV-01 · sesión revocada o vigente
-// Técnica: Partición en clases de equivalencia.
-// Entrada: auth escribió auth:revoked:sid:gone; se consulta "gone" y "live"
-// Debe hacer / esperado: gone -> true, live -> false, sin error.
-func TestRV01_SesionRevocadaOVigente(t *testing.T) {
-	r, mr := newChecker(t)
-	_ = mr.Set(KeyPrefix+"gone", "1")
-	for sid, want := range map[string]bool{"gone": true, "live": false} {
-		t.Run("RV-01 "+sid, func(t *testing.T) {
-			got, err := r.Revoked(context.Background(), sid)
-			if err != nil || got != want {
-				t.Fatalf("Revoked(%q) = %v, %v", sid, got, err)
-			}
-		})
-	}
-}
-
-// Caso RV-02 · la clave lleva el prefijo exacto que escribe auth
-// Técnica: Adivinación de errores.
-// Entrada: claves "gone" (sin prefijo) y "auth:revoked:gone" (prefijo incompleto)
-// Debe hacer / esperado: ninguna cuenta como revocada; solo auth:revoked:sid:<sid>.
-func TestRV02_PrefijoExacto(t *testing.T) {
-	r, mr := newChecker(t)
-	_ = mr.Set("gone", "1")
-	_ = mr.Set("auth:revoked:gone", "1")
-	if got, err := r.Revoked(context.Background(), "gone"); err != nil || got {
-		t.Fatalf("Revoked = %v, %v", got, err)
-	}
-	if KeyPrefix != "auth:revoked:sid:" {
-		t.Fatalf("KeyPrefix = %q, debe coincidir con el servicio auth", KeyPrefix)
-	}
-}
-
-// Caso RV-03 · la revocación vence con su TTL
-// Técnica: Transición de estados (revocada -> expirada).
-// Entrada: clave con TTL de 15 min; el reloj de Redis avanza 15 min
-// Debe hacer / esperado: true antes, false después (el token ya habría vencido).
-func TestRV03_LaRevocacionVence(t *testing.T) {
-	r, mr := newChecker(t)
-	_ = mr.Set(KeyPrefix+"s1", "1")
-	mr.SetTTL(KeyPrefix+"s1", 15*time.Minute)
-	if got, _ := r.Revoked(context.Background(), "s1"); !got {
-		t.Fatal("debía estar revocada")
-	}
-	mr.FastForward(15 * time.Minute)
-	if got, _ := r.Revoked(context.Background(), "s1"); got {
-		t.Fatal("seguía revocada tras vencer")
-	}
-}
-
-// Caso RV-04 · Redis caído
-// Técnica: Adivinación de errores.
-// Entrada: el servidor Redis se cierra
-// Debe hacer / esperado: devuelve el error (el gateway decide fallar abierto) y false.
-func TestRV04_RedisCaido(t *testing.T) {
-	r, mr := newChecker(t)
-	mr.Close()
-	got, err := r.Revoked(context.Background(), "s1")
-	if err == nil || got {
-		t.Fatalf("Revoked = %v, %v", got, err)
-	}
 }
