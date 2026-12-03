@@ -30,70 +30,105 @@ func TestServeHTTP_SpoofedHeaders_PL01(t *testing.T) {
 	testCases := []struct {
 		name   string
 		header string
+
+		expectedStatus          int
+		expectedForwardedCustom string
 	}{
 		{
-			name:   "should drop the client value when the request spoofs X-User-ID",
-			header: "X-User-ID",
+			name:                    "should drop the client value when the request spoofs X-User-ID",
+			header:                  "X-User-ID",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs x-user-id",
-			header: "x-user-id",
+			name:                    "should drop the client value when the request spoofs x-user-id",
+			header:                  "x-user-id",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs X-Complex-Role",
-			header: "X-Complex-Role",
+			name:                    "should drop the client value when the request spoofs X-Complex-Role",
+			header:                  "X-Complex-Role",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs X-Tenant-ID",
-			header: "X-Tenant-ID",
+			name:                    "should drop the client value when the request spoofs X-Tenant-ID",
+			header:                  "X-Tenant-ID",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs X-Correlation-ID",
-			header: "X-Correlation-ID",
+			name:                    "should drop the client value when the request spoofs X-Correlation-ID",
+			header:                  "X-Correlation-ID",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs X-Gateway-Secret",
-			header: "X-Gateway-Secret",
+			name:                    "should drop the client value when the request spoofs X-Gateway-Secret",
+			header:                  "X-Gateway-Secret",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs X-Gateway-Signature",
-			header: "X-Gateway-Signature",
+			name:                    "should drop the client value when the request spoofs X-Gateway-Signature",
+			header:                  "X-Gateway-Signature",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs X-Gateway-Timestamp",
-			header: "X-Gateway-Timestamp",
+			name:                    "should drop the client value when the request spoofs X-Gateway-Timestamp",
+			header:                  "X-Gateway-Timestamp",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs x-gateway-anything",
-			header: "x-gateway-anything",
+			name:                    "should drop the client value when the request spoofs x-gateway-anything",
+			header:                  "x-gateway-anything",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs X-Internal-Secret",
-			header: "X-Internal-Secret",
+			name:                    "should drop the client value when the request spoofs X-Internal-Secret",
+			header:                  "X-Internal-Secret",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs X-Internal-Whatever",
-			header: "X-Internal-Whatever",
+			name:                    "should drop the client value when the request spoofs X-Internal-Whatever",
+			header:                  "X-Internal-Whatever",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs X-Forwarded-Host",
-			header: "X-Forwarded-Host",
+			name:                    "should drop the client value when the request spoofs X-Forwarded-Host",
+			header:                  "X-Forwarded-Host",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs X-Forwarded-Prefix",
-			header: "X-Forwarded-Prefix",
+			name:                    "should drop the client value when the request spoofs X-Forwarded-Prefix",
+			header:                  "X-Forwarded-Prefix",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs Forwarded",
-			header: "Forwarded",
+			name:                    "should drop the client value when the request spoofs Forwarded",
+			header:                  "Forwarded",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs X-Real-Ip",
-			header: "X-Real-Ip",
+			name:                    "should drop the client value when the request spoofs X-Real-Ip",
+			header:                  "X-Real-Ip",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 		{
-			name:   "should drop the client value when the request spoofs True-Client-Ip",
-			header: "True-Client-Ip",
+			name:                    "should drop the client value when the request spoofs True-Client-Ip",
+			header:                  "True-Client-Ip",
+			expectedStatus:          http.StatusOK,
+			expectedForwardedCustom: "keep",
 		},
 	}
 
@@ -103,10 +138,10 @@ func TestServeHTTP_SpoofedHeaders_PL01(t *testing.T) {
 
 			resp := p.do("GET", "/api/v1/access/qr-codes", authed(tc.header, "forged", "Accept", "application/json", "X-Custom", "keep"), "")
 
-			require.Equal(t, http.StatusOK, resp.StatusCode)
+			require.Equal(t, tc.expectedStatus, resp.StatusCode)
 			got, _ := p.ca.Got()
 			assert.NotEqual(t, "forged", got.Header.Get(tc.header))
-			assert.Equal(t, "keep", got.Header.Get("X-Custom"))
+			assert.Equal(t, tc.expectedForwardedCustom, got.Header.Get("X-Custom"))
 			assert.Equal(t, "application/json", got.Header.Get("Accept"))
 		})
 	}
@@ -205,17 +240,20 @@ func TestServeHTTP_Revocation_PL03(t *testing.T) {
 		expectedHits     int
 	}{
 		{
-			name:            "should return 401 without calling the service when the session is revoked",
-			setup:           func(p *pipe) { p.revoked.IsRevoked = true },
-			expectedStatus:  401,
-			expectedLookups: []string{"s1"},
+			name:             "should return 401 without calling the service when the session is revoked",
+			setup:            func(p *pipe) { p.revoked.IsRevoked = true },
+			expectedStatus:   401,
+			expectedLookups:  []string{"s1"},
+			expectedWarnings: 0,
+			expectedHits:     0,
 		},
 		{
-			name:            "should forward the request when the session is live",
-			setup:           func(p *pipe) {},
-			expectedStatus:  200,
-			expectedLookups: []string{"s1"},
-			expectedHits:    1,
+			name:             "should forward the request when the session is live",
+			setup:            func(p *pipe) {},
+			expectedStatus:   200,
+			expectedLookups:  []string{"s1"},
+			expectedHits:     1,
+			expectedWarnings: 0,
 		},
 		{
 			name:             "should allow the request and warn when redis fails",
@@ -226,16 +264,20 @@ func TestServeHTTP_Revocation_PL03(t *testing.T) {
 			expectedHits:     1,
 		},
 		{
-			name:           "should not check revocation when a dev token has no sid",
-			setup:          func(p *pipe) { p.verifier.Identity = authn.Identity{UserID: resident, DevToken: true} },
-			expectedStatus: 200,
-			expectedHits:   1,
+			name:             "should not check revocation when a dev token has no sid",
+			setup:            func(p *pipe) { p.verifier.Identity = authn.Identity{UserID: resident, DevToken: true} },
+			expectedStatus:   200,
+			expectedHits:     1,
+			expectedLookups:  nil,
+			expectedWarnings: 0,
 		},
 		{
-			name:           "should not check revocation when there is no redis",
-			setup:          func(p *pipe) { p.gw.revoked = nil },
-			expectedStatus: 200,
-			expectedHits:   1,
+			name:             "should not check revocation when there is no redis",
+			setup:            func(p *pipe) { p.gw.revoked = nil },
+			expectedStatus:   200,
+			expectedHits:     1,
+			expectedLookups:  nil,
+			expectedWarnings: 0,
 		},
 	}
 
@@ -327,6 +369,8 @@ func TestServeHTTP_RateLimitDecision_PL04(t *testing.T) {
 			expectedStatus:     429,
 			expectedCode:       "SYS_004",
 			expectedRetryAfter: "42",
+			expectedWarnings:   0,
+			expectedHits:       0,
 		},
 		{
 			name:               "should return 429 without calling the service when a public route is limited",
@@ -336,16 +380,20 @@ func TestServeHTTP_RateLimitDecision_PL04(t *testing.T) {
 			expectedStatus:     429,
 			expectedCode:       "SYS_004",
 			expectedRetryAfter: "1",
+			expectedWarnings:   0,
+			expectedHits:       0,
 		},
 		{
-			name:             "should allow the request and warn when the limiter fails",
-			method:           "GET",
-			path:             "/api/v1/me/memberships",
-			headers:          authed(),
-			limiterErr:       errors.New("redis down"),
-			expectedStatus:   200,
-			expectedWarnings: 1,
-			expectedHits:     1,
+			name:               "should allow the request and warn when the limiter fails",
+			method:             "GET",
+			path:               "/api/v1/me/memberships",
+			headers:            authed(),
+			limiterErr:         errors.New("redis down"),
+			expectedStatus:     200,
+			expectedWarnings:   1,
+			expectedHits:       1,
+			expectedCode:       "",
+			expectedRetryAfter: "",
 		},
 	}
 
@@ -384,16 +432,24 @@ func TestServeHTTP_ComplexAndRole_PL05(t *testing.T) {
 		expectedHits    int
 	}{
 		{
-			name:           "should not query the role when there is no complex",
-			complexHeader:  "",
-			expectedStatus: 200,
-			expectedHits:   1,
+			name:            "should not query the role when there is no complex",
+			complexHeader:   "",
+			expectedStatus:  200,
+			expectedHits:    1,
+			expectedCode:    "",
+			expectedLookups: nil,
+			expectedComplex: "",
+			expectedRole:    "",
 		},
 		{
-			name:           "should not query the role when the complex is only spaces",
-			complexHeader:  "   ",
-			expectedStatus: 200,
-			expectedHits:   1,
+			name:            "should not query the role when the complex is only spaces",
+			complexHeader:   "   ",
+			expectedStatus:  200,
+			expectedHits:    1,
+			expectedCode:    "",
+			expectedLookups: nil,
+			expectedComplex: "",
+			expectedRole:    "",
 		},
 		{
 			name:            "should normalize the complex when it is uppercase",
@@ -403,6 +459,7 @@ func TestServeHTTP_ComplexAndRole_PL05(t *testing.T) {
 			expectedComplex: complexOne,
 			expectedRole:    "RESIDENT",
 			expectedHits:    1,
+			expectedCode:    "",
 		},
 		{
 			name:            "should normalize the complex when it has braces",
@@ -412,6 +469,7 @@ func TestServeHTTP_ComplexAndRole_PL05(t *testing.T) {
 			expectedComplex: complexOne,
 			expectedRole:    "RESIDENT",
 			expectedHits:    1,
+			expectedCode:    "",
 		},
 		{
 			name:            "should normalize the complex when it has spaces around",
@@ -421,24 +479,37 @@ func TestServeHTTP_ComplexAndRole_PL05(t *testing.T) {
 			expectedComplex: complexOne,
 			expectedRole:    "RESIDENT",
 			expectedHits:    1,
+			expectedCode:    "",
 		},
 		{
-			name:           "should return 422 when the complex is plain text",
-			complexHeader:  "nope",
-			expectedStatus: 422,
-			expectedCode:   "VAL_004",
+			name:            "should return 422 when the complex is plain text",
+			complexHeader:   "nope",
+			expectedStatus:  422,
+			expectedCode:    "VAL_004",
+			expectedLookups: nil,
+			expectedComplex: "",
+			expectedRole:    "",
+			expectedHits:    0,
 		},
 		{
-			name:           "should return 422 when the complex uuid is short",
-			complexHeader:  complexOne[:35],
-			expectedStatus: 422,
-			expectedCode:   "VAL_004",
+			name:            "should return 422 when the complex uuid is short",
+			complexHeader:   complexOne[:35],
+			expectedStatus:  422,
+			expectedCode:    "VAL_004",
+			expectedLookups: nil,
+			expectedComplex: "",
+			expectedRole:    "",
+			expectedHits:    0,
 		},
 		{
-			name:           "should return 422 when the complex carries an injection",
-			complexHeader:  complexOne + ",x",
-			expectedStatus: 422,
-			expectedCode:   "VAL_004",
+			name:            "should return 422 when the complex carries an injection",
+			complexHeader:   complexOne + ",x",
+			expectedStatus:  422,
+			expectedCode:    "VAL_004",
+			expectedLookups: nil,
+			expectedComplex: "",
+			expectedRole:    "",
+			expectedHits:    0,
 		},
 		{
 			name:            "should return 503 without forwarding when the memberships service is down",
@@ -447,6 +518,9 @@ func TestServeHTTP_ComplexAndRole_PL05(t *testing.T) {
 			expectedStatus:  503,
 			expectedCode:    "SYS_005",
 			expectedLookups: []string{resident + "|" + complexOne},
+			expectedComplex: "",
+			expectedRole:    "",
+			expectedHits:    0,
 		},
 		{
 			name:            "should return 403 without forwarding when the user is not a member",
@@ -455,6 +529,9 @@ func TestServeHTTP_ComplexAndRole_PL05(t *testing.T) {
 			expectedStatus:  403,
 			expectedCode:    "PERM_003",
 			expectedLookups: []string{resident + "|" + complexOne},
+			expectedComplex: "",
+			expectedRole:    "",
+			expectedHits:    0,
 		},
 	}
 
@@ -542,23 +619,26 @@ func TestServeHTTP_SignedTenant_PL07(t *testing.T) {
 			expectedSigned: true,
 		},
 		{
-			name:     "should not send tenant headers when auth has no complex",
-			path:     "/api/v1/users/me",
-			secret:   tenantKey,
-			upstream: func(p *pipe) *spy.Upstream { return p.auth },
+			name:           "should not send tenant headers when auth has no complex",
+			path:           "/api/v1/users/me",
+			secret:         tenantKey,
+			upstream:       func(p *pipe) *spy.Upstream { return p.auth },
+			expectedSigned: false,
 		},
 		{
-			name:        "should not send tenant headers when there is no tenant secret",
-			path:        "/api/v1/users/me",
-			withComplex: true,
-			upstream:    func(p *pipe) *spy.Upstream { return p.auth },
+			name:           "should not send tenant headers when there is no tenant secret",
+			path:           "/api/v1/users/me",
+			withComplex:    true,
+			upstream:       func(p *pipe) *spy.Upstream { return p.auth },
+			expectedSigned: false,
 		},
 		{
-			name:        "should not send tenant headers when the route is control-de-accesos",
-			path:        "/api/v1/access/qr-codes",
-			withComplex: true,
-			secret:      tenantKey,
-			upstream:    func(p *pipe) *spy.Upstream { return p.ca },
+			name:           "should not send tenant headers when the route is control-de-accesos",
+			path:           "/api/v1/access/qr-codes",
+			withComplex:    true,
+			secret:         tenantKey,
+			upstream:       func(p *pipe) *spy.Upstream { return p.ca },
+			expectedSigned: false,
 		},
 	}
 
@@ -592,10 +672,21 @@ func TestServeHTTP_PublicRoute_PL08(t *testing.T) {
 	testCases := []struct {
 		name    string
 		headers map[string]string
+
+		expectedStatus        int
+		expectedUserID        string
+		expectedComplexID     string
+		expectedGatewaySecret string
+		expectedVerifications int
 	}{
 		{
-			name:    "should forward without verifying nor sending identity when a public route carries a bad token",
-			headers: map[string]string{"Authorization": "Bearer basura", "X-Complex-ID": complexOne, "X-User-ID": otherUser},
+			name:                  "should forward without verifying nor sending identity when a public route carries a bad token",
+			headers:               map[string]string{"Authorization": "Bearer basura", "X-Complex-ID": complexOne, "X-User-ID": otherUser},
+			expectedStatus:        http.StatusOK,
+			expectedUserID:        "",
+			expectedComplexID:     "",
+			expectedGatewaySecret: "",
+			expectedVerifications: 0,
 		},
 	}
 
@@ -605,12 +696,12 @@ func TestServeHTTP_PublicRoute_PL08(t *testing.T) {
 
 			resp := p.do("POST", "/api/v1/auth/login", tc.headers, "{}")
 
-			require.Equal(t, http.StatusOK, resp.StatusCode)
+			require.Equal(t, tc.expectedStatus, resp.StatusCode)
 			got, _ := p.auth.Got()
-			assert.Empty(t, p.verifier.Tokens)
-			assert.Empty(t, got.Header.Get("X-User-ID"))
-			assert.Empty(t, got.Header.Get("X-Complex-ID"))
-			assert.Empty(t, got.Header.Get("X-Gateway-Secret"))
+			assert.Len(t, p.verifier.Tokens, tc.expectedVerifications)
+			assert.Equal(t, tc.expectedUserID, got.Header.Get("X-User-ID"))
+			assert.Equal(t, tc.expectedComplexID, got.Header.Get("X-Complex-ID"))
+			assert.Equal(t, tc.expectedGatewaySecret, got.Header.Get("X-Gateway-Secret"))
 			assert.Empty(t, got.Header.Get(HeaderTenantID))
 		})
 	}
@@ -628,6 +719,7 @@ func TestServeHTTP_BodySize_PL09(t *testing.T) {
 			name:           "should forward the request when the body has 100 bytes",
 			size:           100,
 			expectedStatus: 200,
+			expectedCode:   "",
 		},
 		{
 			name:           "should return 413 when the body has 101 bytes with Content-Length",
@@ -769,20 +861,24 @@ func TestServeHTTP_RequestID_PL12(t *testing.T) {
 			expectedKept: true,
 		},
 		{
-			name:      "should replace the request id when it has 129 characters",
-			requestID: strings.Repeat("a", 129),
+			name:         "should replace the request id when it has 129 characters",
+			requestID:    strings.Repeat("a", 129),
+			expectedKept: false,
 		},
 		{
-			name:      "should replace the request id when it has a space",
-			requestID: "a b",
+			name:         "should replace the request id when it has a space",
+			requestID:    "a b",
+			expectedKept: false,
 		},
 		{
-			name:      "should replace the request id when it has a slash",
-			requestID: "a/b",
+			name:         "should replace the request id when it has a slash",
+			requestID:    "a/b",
+			expectedKept: false,
 		},
 		{
-			name:      "should generate a request id when it is missing",
-			requestID: "",
+			name:         "should generate a request id when it is missing",
+			requestID:    "",
+			expectedKept: false,
 		},
 	}
 
@@ -935,10 +1031,13 @@ func TestServeHTTP_Streaming_PL16(t *testing.T) {
 	testCases := []struct {
 		name  string
 		event string
+
+		expectedReceived string
 	}{
 		{
-			name:  "should deliver the first event before the service finishes when it streams",
-			event: "data: hola\n\n",
+			name:             "should deliver the first event before the service finishes when it streams",
+			event:            "data: hola\n\n",
+			expectedReceived: "data: hola\n\n",
 		},
 	}
 
@@ -957,7 +1056,7 @@ func TestServeHTTP_Streaming_PL16(t *testing.T) {
 			}()
 			select {
 			case received := <-got:
-				assert.Equal(t, tc.event, received)
+				assert.Equal(t, tc.expectedReceived, received)
 			case <-time.After(2 * time.Second):
 				assert.Fail(t, "the event was held by the gateway")
 			}
@@ -1007,22 +1106,33 @@ func TestServeHTTP_UpstreamErrors_PL18(t *testing.T) {
 	testCases := []struct {
 		name   string
 		status int
+
+		expectedStatus int
+		expectedBody   string
 	}{
 		{
-			name:   "should pass the response through untouched when the service answers 400",
-			status: 400,
+			name:           "should pass the response through untouched when the service answers 400",
+			status:         400,
+			expectedStatus: 400,
+			expectedBody:   `{"success":false,"error":{"code":"SVC_400","message":"del servicio"}}`,
 		},
 		{
-			name:   "should pass the response through untouched when the service answers 404",
-			status: 404,
+			name:           "should pass the response through untouched when the service answers 404",
+			status:         404,
+			expectedStatus: 404,
+			expectedBody:   `{"success":false,"error":{"code":"SVC_404","message":"del servicio"}}`,
 		},
 		{
-			name:   "should pass the response through untouched when the service answers 409",
-			status: 409,
+			name:           "should pass the response through untouched when the service answers 409",
+			status:         409,
+			expectedStatus: 409,
+			expectedBody:   `{"success":false,"error":{"code":"SVC_409","message":"del servicio"}}`,
 		},
 		{
-			name:   "should pass the response through untouched when the service answers 500",
-			status: 500,
+			name:           "should pass the response through untouched when the service answers 500",
+			status:         500,
+			expectedStatus: 500,
+			expectedBody:   `{"success":false,"error":{"code":"SVC_500","message":"del servicio"}}`,
 		},
 	}
 
@@ -1036,8 +1146,8 @@ func TestServeHTTP_UpstreamErrors_PL18(t *testing.T) {
 
 			got, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
-			assert.Equal(t, tc.status, resp.StatusCode)
-			assert.Equal(t, body, string(got))
+			assert.Equal(t, tc.expectedStatus, resp.StatusCode)
+			assert.Equal(t, tc.expectedBody, string(got))
 			assert.Equal(t, "application/problem+json", resp.Header.Get("Content-Type"))
 			assert.Empty(t, p.log.Find("upstream unavailable"))
 		})

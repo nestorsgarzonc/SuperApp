@@ -47,6 +47,7 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 			expectedField:   "X-Complex-ID",
 			expectedInMsg:   "Missing or invalid complex ID",
 			expectedService: 1,
+			expectedAbsent:  nil,
 		},
 		{
 			name:            "should return 422 on body when the QR code is required",
@@ -57,6 +58,7 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 			expectedField:   "body",
 			expectedInMsg:   ErrQRCodeRequired.Error(),
 			expectedService: 1,
+			expectedAbsent:  nil,
 		},
 		{
 			name:            "should return 422 on body when the visitor id is required",
@@ -67,6 +69,7 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 			expectedField:   "body",
 			expectedInMsg:   ErrVisitorIDRequired.Error(),
 			expectedService: 1,
+			expectedAbsent:  nil,
 		},
 		{
 			name:            "should return 422 on body when the unsupported method error is wrapped",
@@ -77,6 +80,7 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 			expectedField:   "body",
 			expectedInMsg:   "FACE",
 			expectedService: 1,
+			expectedAbsent:  nil,
 		},
 		{
 			name:            "should return a generic 500 without the cause when the error is unknown",
@@ -86,12 +90,18 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 			expectedCode:    apperr.ErrCodeInternalError,
 			expectedAbsent:  []string{"pq:", "10.0.0.5"},
 			expectedService: 1,
+			expectedField:   "",
+			expectedInMsg:   "",
 		},
 		{
-			name:           "should return 400 and not call the service when the json is malformed",
-			body:           `{"method":`,
-			expectedStatus: 400,
-			expectedCode:   apperr.ErrCodeBadRequest,
+			name:            "should return 400 and not call the service when the json is malformed",
+			body:            `{"method":`,
+			expectedStatus:  400,
+			expectedCode:    apperr.ErrCodeBadRequest,
+			expectedField:   "",
+			expectedInMsg:   "",
+			expectedAbsent:  nil,
+			expectedService: 0,
 		},
 	}
 
@@ -216,10 +226,15 @@ func TestValidateAccessGrant_AH02(t *testing.T) {
 	writeCases := []struct {
 		name string
 		down error
+
+		expectedStatus int
+		expectedCode   apperr.ErrorCode
 	}{
 		{
-			name: "should return 503 QR_001 on the write routes when the QR system is down",
-			down: &qrsystem.UnavailableError{Cause: qrsystem.CauseCircuitOpen, RetryAfter: time.Second},
+			name:           "should return 503 QR_001 on the write routes when the QR system is down",
+			down:           &qrsystem.UnavailableError{Cause: qrsystem.CauseCircuitOpen, RetryAfter: time.Second},
+			expectedStatus: 503,
+			expectedCode:   apperr.ErrCodeQRUnavailable,
 		},
 	}
 	for _, tc := range writeCases {
@@ -231,7 +246,7 @@ func TestValidateAccessGrant_AH02(t *testing.T) {
 
 			rec := do(NewHandler(s).CreateQRCode, "POST", "/qr", validQRBody(), ctxWith(uuid.New(), uuid.New()), nil)
 
-			assertStatus(t, rec, 503, apperr.ErrCodeQRUnavailable)
+			assertStatus(t, rec, tc.expectedStatus, tc.expectedCode)
 		})
 	}
 }
@@ -249,24 +264,28 @@ func TestRespondGrantWriteError(t *testing.T) {
 			err:            ErrUnitAccessDenied,
 			expectedStatus: 403,
 			expectedCode:   apperr.ErrCodePermissionDenied,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 403 when the denial is wrapped",
 			err:            fmt.Errorf("x: %w", ErrUnitAccessDenied),
 			expectedStatus: 403,
 			expectedCode:   apperr.ErrCodePermissionDenied,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 404 when the unit does not exist",
 			err:            ErrUnitNotFound,
 			expectedStatus: 404,
 			expectedCode:   apperr.ErrCodeResourceNotFound,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 422 on unit_id when the unit belongs to another complex",
 			err:            ErrUnitComplexMismatch,
 			expectedStatus: 422,
 			expectedCode:   apperr.ErrCodeValidationFailed,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 500 without leaking the cause when the error is unknown",
@@ -307,11 +326,12 @@ func TestGetAccessGrant_AH05(t *testing.T) {
 		expectedService int
 	}{
 		{
-			name:           "should return 400 without calling the service when the id is not a uuid",
-			ctx:            ctxWith(user, cx),
-			params:         map[string]string{"id": "abc"},
-			expectedStatus: 400,
-			expectedCode:   apperr.ErrCodeBadRequest,
+			name:            "should return 400 without calling the service when the id is not a uuid",
+			ctx:             ctxWith(user, cx),
+			params:          map[string]string{"id": "abc"},
+			expectedStatus:  400,
+			expectedCode:    apperr.ErrCodeBadRequest,
+			expectedService: 0,
 		},
 		{
 			name:            "should return 404 when the access is denied (anti-enumeration)",
@@ -320,6 +340,7 @@ func TestGetAccessGrant_AH05(t *testing.T) {
 			serviceErr:      ErrUnitAccessDenied,
 			expectedStatus:  404,
 			expectedService: 1,
+			expectedCode:    "",
 		},
 		{
 			name:            "should return 404 when the grant does not exist",
@@ -328,6 +349,7 @@ func TestGetAccessGrant_AH05(t *testing.T) {
 			serviceErr:      ErrAccessGrantNotFound,
 			expectedStatus:  404,
 			expectedService: 1,
+			expectedCode:    "",
 		},
 		{
 			name:            "should return 500 when the service fails",
@@ -336,20 +358,23 @@ func TestGetAccessGrant_AH05(t *testing.T) {
 			serviceErr:      errors.New("db down"),
 			expectedStatus:  500,
 			expectedService: 1,
+			expectedCode:    "",
 		},
 		{
-			name:           "should return 422 without calling the service when the complex is missing",
-			ctx:            ctxWith(user, uuid.Nil),
-			params:         idParams,
-			expectedStatus: 422,
-			expectedCode:   apperr.ErrCodeValidationFailed,
+			name:            "should return 422 without calling the service when the complex is missing",
+			ctx:             ctxWith(user, uuid.Nil),
+			params:          idParams,
+			expectedStatus:  422,
+			expectedCode:    apperr.ErrCodeValidationFailed,
+			expectedService: 0,
 		},
 		{
-			name:           "should return 401 without calling the service when the user is missing",
-			ctx:            ctxWith(uuid.Nil, cx),
-			params:         idParams,
-			expectedStatus: 401,
-			expectedCode:   apperr.ErrCodeAuthFailed,
+			name:            "should return 401 without calling the service when the user is missing",
+			ctx:             ctxWith(uuid.Nil, cx),
+			params:          idParams,
+			expectedStatus:  401,
+			expectedCode:    apperr.ErrCodeAuthFailed,
+			expectedService: 0,
 		},
 	}
 
@@ -418,11 +443,13 @@ func TestCancelAccessGrant_AH06(t *testing.T) {
 		expectedBody    string
 	}{
 		{
-			name:           "should return 400 without calling the service when the id is not a uuid",
-			ctx:            ctxWith(user, cx),
-			params:         map[string]string{"id": "x"},
-			expectedStatus: 400,
-			expectedCode:   apperr.ErrCodeBadRequest,
+			name:            "should return 400 without calling the service when the id is not a uuid",
+			ctx:             ctxWith(user, cx),
+			params:          map[string]string{"id": "x"},
+			expectedStatus:  400,
+			expectedCode:    apperr.ErrCodeBadRequest,
+			expectedService: 0,
+			expectedBody:    "",
 		},
 		{
 			name:            "should return 404 when the access is denied",
@@ -431,6 +458,8 @@ func TestCancelAccessGrant_AH06(t *testing.T) {
 			serviceErr:      ErrUnitAccessDenied,
 			expectedStatus:  404,
 			expectedService: 1,
+			expectedCode:    "",
+			expectedBody:    "",
 		},
 		{
 			name:            "should return 404 when the grant does not exist",
@@ -439,6 +468,8 @@ func TestCancelAccessGrant_AH06(t *testing.T) {
 			serviceErr:      ErrAccessGrantNotFound,
 			expectedStatus:  404,
 			expectedService: 1,
+			expectedCode:    "",
+			expectedBody:    "",
 		},
 		{
 			name:            "should return 500 when the service fails",
@@ -447,6 +478,8 @@ func TestCancelAccessGrant_AH06(t *testing.T) {
 			serviceErr:      errors.New("db down"),
 			expectedStatus:  500,
 			expectedService: 1,
+			expectedCode:    "",
+			expectedBody:    "",
 		},
 		{
 			name:            "should return 200 with a message when the grant is cancelled",
@@ -455,20 +488,25 @@ func TestCancelAccessGrant_AH06(t *testing.T) {
 			expectedStatus:  200,
 			expectedService: 1,
 			expectedBody:    "Access grant cancelled successfully",
+			expectedCode:    "",
 		},
 		{
-			name:           "should return 422 without calling the service when the complex is missing",
-			ctx:            ctxWith(user, uuid.Nil),
-			params:         idParams,
-			expectedStatus: 422,
-			expectedCode:   apperr.ErrCodeValidationFailed,
+			name:            "should return 422 without calling the service when the complex is missing",
+			ctx:             ctxWith(user, uuid.Nil),
+			params:          idParams,
+			expectedStatus:  422,
+			expectedCode:    apperr.ErrCodeValidationFailed,
+			expectedService: 0,
+			expectedBody:    "",
 		},
 		{
-			name:           "should return 401 without calling the service when the user is missing",
-			ctx:            ctxWith(uuid.Nil, cx),
-			params:         idParams,
-			expectedStatus: 401,
-			expectedCode:   apperr.ErrCodeAuthFailed,
+			name:            "should return 401 without calling the service when the user is missing",
+			ctx:             ctxWith(uuid.Nil, cx),
+			params:          idParams,
+			expectedStatus:  401,
+			expectedCode:    apperr.ErrCodeAuthFailed,
+			expectedService: 0,
+			expectedBody:    "",
 		},
 	}
 
@@ -678,11 +716,13 @@ func TestGetUnitAccessGrants_AH08(t *testing.T) {
 		expectedService int
 	}{
 		{
-			name:           "should return 400 without calling the service when unitId is invalid",
-			unitParam:      "no-uuid",
-			target:         "/x",
-			expectedStatus: 400,
-			expectedCode:   apperr.ErrCodeBadRequest,
+			name:            "should return 400 without calling the service when unitId is invalid",
+			unitParam:       "no-uuid",
+			target:          "/x",
+			expectedStatus:  400,
+			expectedCode:    apperr.ErrCodeBadRequest,
+			expectedStatusQ: nil,
+			expectedService: 0,
 		},
 		{
 			name:            "should pass a nil status to the service when no status is given",
@@ -690,6 +730,8 @@ func TestGetUnitAccessGrants_AH08(t *testing.T) {
 			target:          "/x",
 			expectedStatus:  200,
 			expectedService: 1,
+			expectedCode:    "",
+			expectedStatusQ: nil,
 		},
 		{
 			name:            "should pass a status pointer to the service when status is given",
@@ -698,6 +740,7 @@ func TestGetUnitAccessGrants_AH08(t *testing.T) {
 			expectedStatus:  200,
 			expectedStatusQ: testutil.Ptr("ACTIVE"),
 			expectedService: 1,
+			expectedCode:    "",
 		},
 		{
 			name:            "should return 500 when the service fails",
@@ -707,6 +750,7 @@ func TestGetUnitAccessGrants_AH08(t *testing.T) {
 			expectedStatus:  500,
 			expectedCode:    apperr.ErrCodeInternalError,
 			expectedService: 1,
+			expectedStatusQ: nil,
 		},
 	}
 
@@ -765,6 +809,7 @@ func TestHandler_AH09(t *testing.T) {
 				}
 			},
 			expectedStatus: 201, expectedBody: []string{id.String(), `"success":true`},
+			expectedCode: "",
 		},
 		{
 			name:    "should return 201 with the grants when CreateQRBatch works",
@@ -777,6 +822,7 @@ func TestHandler_AH09(t *testing.T) {
 				}
 			},
 			expectedStatus: 201, expectedBody: []string{id.String(), `"success":true`},
+			expectedCode: "",
 		},
 		{
 			name:    "should return 201 with the grant when CreatePreAuth works",
@@ -788,6 +834,7 @@ func TestHandler_AH09(t *testing.T) {
 				}
 			},
 			expectedStatus: 201, expectedBody: []string{id.String(), `"success":true`},
+			expectedCode: "",
 		},
 		{
 			name:    "should return 201 with the grant when CreateAccessGrant works",
@@ -799,6 +846,7 @@ func TestHandler_AH09(t *testing.T) {
 				}
 			},
 			expectedStatus: 201, expectedBody: []string{id.String(), `"success":true`},
+			expectedCode: "",
 		},
 		{
 			name:    "should return 200 with the service body when the access is valid",
@@ -809,6 +857,7 @@ func TestHandler_AH09(t *testing.T) {
 				}
 			},
 			expectedStatus: 200, expectedBody: []string{id.String(), `"valid":true`, "Access granted"},
+			expectedCode: "",
 		},
 		{
 			name:    "should still return 200 when the business validation denies the access",
@@ -819,18 +868,21 @@ func TestHandler_AH09(t *testing.T) {
 				}
 			},
 			expectedStatus: 200, expectedBody: []string{ReasonExpired},
+			expectedCode: "",
 		},
 		{
 			name:    "should return 200 when GetQRCodes lists the grants",
 			handler: func(h *Handler) http.HandlerFunc { return h.GetQRCodes }, method: "GET",
 			configure:      func(t *testing.T, s *stubService) { s.getQRCodes = list },
 			expectedStatus: 200, expectedBody: []string{id.String(), `"success":true`},
+			expectedCode: "",
 		},
 		{
 			name:    "should return 200 when GetPreAuthorizations lists the grants",
 			handler: func(h *Handler) http.HandlerFunc { return h.GetPreAuthorizations }, method: "GET",
 			configure:      func(t *testing.T, s *stubService) { s.getPreAuths = list },
 			expectedStatus: 200, expectedBody: []string{id.String(), `"success":true`},
+			expectedCode: "",
 		},
 		{
 			name:    "should return 200 with the totals when GetGrantSummary works",
@@ -842,18 +894,21 @@ func TestHandler_AH09(t *testing.T) {
 				}
 			},
 			expectedStatus: 200, expectedBody: []string{`"total":3`},
+			expectedCode: "",
 		},
 		{
 			name:    "should return 500 when GetQRCodes fails",
 			handler: func(h *Handler) http.HandlerFunc { return h.GetQRCodes }, method: "GET",
 			configure:      func(t *testing.T, s *stubService) { s.getQRCodes = failing },
 			expectedStatus: 500, expectedCode: apperr.ErrCodeInternalError,
+			expectedBody: nil,
 		},
 		{
 			name:    "should return 500 when GetPreAuthorizations fails",
 			handler: func(h *Handler) http.HandlerFunc { return h.GetPreAuthorizations }, method: "GET",
 			configure:      func(t *testing.T, s *stubService) { s.getPreAuths = failing },
 			expectedStatus: 500, expectedCode: apperr.ErrCodeInternalError,
+			expectedBody: nil,
 		},
 		{
 			name:    "should return 500 when GetGrantSummary fails",
@@ -862,6 +917,7 @@ func TestHandler_AH09(t *testing.T) {
 				s.grantSummary = func(context.Context, uuid.UUID) (*GrantSummary, error) { return nil, errors.New("db") }
 			},
 			expectedStatus: 500, expectedCode: apperr.ErrCodeInternalError,
+			expectedBody: nil,
 		},
 		{
 			name:    "should return 200 with the state when QRSystemStatus is requested",
@@ -872,6 +928,7 @@ func TestHandler_AH09(t *testing.T) {
 				}
 			},
 			expectedStatus: 200, expectedBody: []string{`"state":"OPEN"`, `"fallback":"PRE_AUTH"`},
+			expectedCode: "",
 		},
 	}
 

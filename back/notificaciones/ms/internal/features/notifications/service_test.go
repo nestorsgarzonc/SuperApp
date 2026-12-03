@@ -24,18 +24,23 @@ func TestDispatch_Validation(t *testing.T) {
 	testCases := []struct {
 		name   string
 		mutate func(ev *DispatchInput)
+
+		expectedValidationErr bool
 	}{
 		{
-			name:   "should return a validation error when the title is empty after sanitizing",
-			mutate: func(ev *DispatchInput) { ev.Title = " \x00\x07 " },
+			name:                  "should return a validation error when the title is empty after sanitizing",
+			mutate:                func(ev *DispatchInput) { ev.Title = " \x00\x07 " },
+			expectedValidationErr: true,
 		},
 		{
-			name:   "should return a validation error when the category is unknown",
-			mutate: func(ev *DispatchInput) { ev.Category = "NOPE" },
+			name:                  "should return a validation error when the category is unknown",
+			mutate:                func(ev *DispatchInput) { ev.Category = "NOPE" },
+			expectedValidationErr: true,
 		},
 		{
-			name:   "should return a validation error when the event id is missing",
-			mutate: func(ev *DispatchInput) { ev.EventID = "" },
+			name:                  "should return a validation error when the event id is missing",
+			mutate:                func(ev *DispatchInput) { ev.EventID = "" },
+			expectedValidationErr: true,
 		},
 	}
 
@@ -47,7 +52,7 @@ func TestDispatch_Validation(t *testing.T) {
 
 			err := svc.Dispatch(context.Background(), ev)
 
-			assert.True(t, apperr.IsValidation(err))
+			assert.Equal(t, tc.expectedValidationErr, apperr.IsValidation(err))
 		})
 	}
 }
@@ -62,16 +67,18 @@ func TestDispatch_Recipients(t *testing.T) {
 		expectedNoComplx bool
 	}{
 		{
-			name:          "should filter muted recipients and dedupe when the event has repeated and muted users",
-			event:         func() DispatchInput { return eventFor(a, b, a, muted) },
-			muted:         stub.MutedChecker{muted: true},
-			expectedUsers: []uuid.UUID{a, b},
+			name:             "should filter muted recipients and dedupe when the event has repeated and muted users",
+			event:            func() DispatchInput { return eventFor(a, b, a, muted) },
+			muted:            stub.MutedChecker{muted: true},
+			expectedUsers:    []uuid.UUID{a, b},
+			expectedNoComplx: false,
 		},
 		{
-			name:          "should record the event without rows when everyone is muted",
-			event:         func() DispatchInput { return eventFor(muted) },
-			muted:         stub.MutedChecker{muted: true},
-			expectedUsers: []uuid.UUID{},
+			name:             "should record the event without rows when everyone is muted",
+			event:            func() DispatchInput { return eventFor(muted) },
+			muted:            stub.MutedChecker{muted: true},
+			expectedUsers:    []uuid.UUID{},
+			expectedNoComplx: false,
 		},
 		{
 			name: "should allow an account-level event without complex when the category is ACCOUNT",
@@ -82,6 +89,7 @@ func TestDispatch_Recipients(t *testing.T) {
 				return ev
 			},
 			expectedNoComplx: true,
+			expectedUsers:    nil,
 		},
 	}
 
@@ -111,12 +119,13 @@ func TestDispatch_Recipients(t *testing.T) {
 
 func TestDispatch_Delivery(t *testing.T) {
 	testCases := []struct {
-		name string
-		run  func(t *testing.T)
+		name             string
+		run              func(t *testing.T) map[string]any
+		expectedResponse map[string]any
 	}{
 		{
 			name: "should record a delivery status per recipient when pushes succeed, partially fail or fail",
-			run: func(t *testing.T) {
+			run: func(t *testing.T) map[string]any {
 				ok, partial, failed, noDevice := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 				repo := newFakeRepo()
 				tokens := &spy.Tokens{ByUser: map[uuid.UUID][]string{
@@ -138,17 +147,21 @@ func TestDispatch_Delivery(t *testing.T) {
 				require.NoError(t, svc.Dispatch(context.Background(), eventFor(ok, partial, failed, noDevice)))
 				svc.Wait()
 
-				assert.Len(t, pusher.Sent, 3, "users without devices are not pushed")
-				assert.Len(t, repo.deliveries, 3, "users without devices stay INBOX_ONLY")
-				assert.ElementsMatch(t,
-					[]string{DeliveryStatusPushSent, DeliveryStatusPushPartial, DeliveryStatusPushFailed},
-					values(repo.deliveries))
-				assert.Equal(t, []string{"partial-stale"}, tokens.Deleted, "unregistered tokens are pruned")
+				return map[string]any{
+					"pushes":     len(pusher.Sent),
+					"deliveries": sorted(values(repo.deliveries)),
+					"pruned":     tokens.Deleted,
+				}
+			},
+			expectedResponse: map[string]any{
+				"pushes":     3, // users without devices are not pushed
+				"deliveries": sorted([]string{DeliveryStatusPushSent, DeliveryStatusPushPartial, DeliveryStatusPushFailed}),
+				"pruned":     []string{"partial-stale"},
 			},
 		},
 		{
 			name: "should persist the event once when the same event id is delivered twice",
-			run: func(t *testing.T) {
+			run: func(t *testing.T) map[string]any {
 				repo := newFakeRepo()
 				svc := newTestService(repo, nil, nil, nil)
 				ev := validEvent()
@@ -156,12 +169,13 @@ func TestDispatch_Delivery(t *testing.T) {
 				require.NoError(t, svc.Dispatch(context.Background(), ev))
 				require.NoError(t, svc.Dispatch(context.Background(), ev), "redelivery is not an error")
 
-				assert.Len(t, repo.created, 1)
+				return map[string]any{"persistedEvents": len(repo.created)}
 			},
+			expectedResponse: map[string]any{"persistedEvents": 1},
 		},
 		{
 			name: "should push with high priority when the category is critical",
-			run: func(t *testing.T) {
+			run: func(t *testing.T) map[string]any {
 				u := uuid.New()
 				pusher := &spy.Pusher{}
 				svc := newTestService(newFakeRepo(), &spy.Tokens{ByUser: map[uuid.UUID][]string{u: {"t"}}}, pusher, nil)
@@ -173,25 +187,27 @@ func TestDispatch_Delivery(t *testing.T) {
 				svc.Wait()
 
 				require.Len(t, pusher.Sent, 1)
-				assert.True(t, pusher.Sent[0].Critical)
+				return map[string]any{"critical": pusher.Sent[0].Critical}
 			},
+			expectedResponse: map[string]any{"critical": true},
 		},
 		{
 			name: "should return a transient error when the repository fails",
-			run: func(t *testing.T) {
+			run: func(t *testing.T) map[string]any {
 				repo := newFakeRepo()
 				repo.createErr = errors.New("connection refused")
 				svc := newTestService(repo, nil, nil, nil)
 
 				err := svc.Dispatch(context.Background(), validEvent())
 
-				require.Error(t, err)
-				assert.False(t, apperr.IsValidation(err), "DB errors must be retried, not dead-lettered")
+				return map[string]any{"failed": err != nil, "validation": apperr.IsValidation(err)}
 			},
+			// DB errors must be retried, not dead-lettered
+			expectedResponse: map[string]any{"failed": true, "validation": false},
 		},
 		{
 			name: "should finish the push when the caller context is cancelled",
-			run: func(t *testing.T) {
+			run: func(t *testing.T) map[string]any {
 				u := uuid.New()
 				repo := newFakeRepo()
 				release := make(chan struct{})
@@ -207,12 +223,13 @@ func TestDispatch_Delivery(t *testing.T) {
 				close(release)
 				svc.Wait()
 
-				assert.Equal(t, []string{DeliveryStatusPushSent}, values(repo.deliveries))
+				return map[string]any{"deliveries": values(repo.deliveries)}
 			},
+			expectedResponse: map[string]any{"deliveries": []string{DeliveryStatusPushSent}},
 		},
 		{
 			name: "should not queue a critical push behind a non-critical broadcast",
-			run: func(t *testing.T) {
+			run: func(t *testing.T) map[string]any {
 				block := make(chan struct{})
 				criticalSent := make(chan struct{})
 				pusher := &spy.Pusher{Result: func(m push.Message) (push.Result, error) {
@@ -242,16 +259,20 @@ func TestDispatch_Delivery(t *testing.T) {
 
 				select {
 				case <-criticalSent:
+					return map[string]any{"criticalSent": true}
 				case <-time.After(2 * time.Second):
-					assert.Fail(t, "critical push was blocked behind the non-critical broadcast")
+					return map[string]any{"criticalSent": false}
 				}
 			},
+			expectedResponse: map[string]any{"criticalSent": true},
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.run(t)
+			response := tc.run(t)
+
+			assert.Equal(t, tc.expectedResponse, response)
 		})
 	}
 }
@@ -265,19 +286,24 @@ func TestGetUserNotifications(t *testing.T) {
 		expectedValidation bool
 	}{
 		{
-			name:           "should filter by the group types and label each item when groups are given",
-			groups:         []string{"ASSEMBLIES", "VOTES"},
-			expectedTypes:  []string{"ASSEMBLY", "VOTE"},
-			expectedGroups: []string{"VOTES", "INTERCOM"},
+			name:               "should filter by the group types and label each item when groups are given",
+			groups:             []string{"ASSEMBLIES", "VOTES"},
+			expectedTypes:      []string{"ASSEMBLY", "VOTE"},
+			expectedGroups:     []string{"VOTES", "INTERCOM"},
+			expectedValidation: false,
 		},
 		{
-			name:           "should not filter by type when no group is given",
-			expectedGroups: []string{"VOTES", "INTERCOM"},
+			name:               "should not filter by type when no group is given",
+			expectedGroups:     []string{"VOTES", "INTERCOM"},
+			expectedTypes:      nil,
+			expectedValidation: false,
 		},
 		{
 			name:               "should return a validation error when the group is unknown",
 			groups:             []string{"NOPE"},
 			expectedValidation: true,
+			expectedTypes:      nil,
+			expectedGroups:     nil,
 		},
 	}
 
@@ -365,3 +391,8 @@ func eventFor(userIDs ...uuid.UUID) DispatchInput {
 }
 
 func values(m map[uuid.UUID]string) []string { return slices.Collect(maps.Values(m)) }
+
+func sorted(items []string) []string {
+	slices.Sort(items)
+	return items
+}

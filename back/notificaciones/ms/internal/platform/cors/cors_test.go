@@ -36,12 +36,15 @@ func TestMiddleware(t *testing.T) {
 			expectedReached:     true,
 			expectedStatus:      http.StatusUnauthorized,
 			expectedAllowOrigin: "*",
+			expectedAllowHeader: "",
 		},
 		{
-			name:            "should not set CORS headers when the request has no Origin",
-			method:          http.MethodGet,
-			expectedReached: true,
-			expectedStatus:  http.StatusUnauthorized,
+			name:                "should not set CORS headers when the request has no Origin",
+			method:              http.MethodGet,
+			expectedReached:     true,
+			expectedStatus:      http.StatusUnauthorized,
+			expectedAllowOrigin: "",
+			expectedAllowHeader: "",
 		},
 	}
 

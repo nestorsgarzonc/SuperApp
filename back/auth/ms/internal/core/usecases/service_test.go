@@ -43,12 +43,16 @@ func TestRegister(t *testing.T) {
 			expectedEmail:        "user@example.test",
 			expectedPersistEmail: "user@example.test",
 			expectedPersistHash:  "bcrypt-hash",
+			expectedErr:          nil,
 		},
 		{
-			name:        "should return ErrInvalidArgument when password is too weak",
-			email:       "x@y.test",
-			password:    "short",
-			expectedErr: domain.ErrInvalidArgument,
+			name:                 "should return ErrInvalidArgument when password is too weak",
+			email:                "x@y.test",
+			password:             "short",
+			expectedErr:          domain.ErrInvalidArgument,
+			expectedEmail:        "",
+			expectedPersistEmail: "",
+			expectedPersistHash:  "",
 		},
 	}
 
@@ -109,19 +113,26 @@ func TestLogin(t *testing.T) {
 		expectRefreshNotEmpty bool
 	}{
 		{
-			name:           "should return ErrInvalidCredentials and burn a dummy hash when the account does not exist",
-			user:           activeUser,
-			email:          "missing@example.test",
-			password:       "wrong",
-			expectedErr:    domain.ErrInvalidCredentials,
-			expectedBurned: 1,
+			name:                "should return ErrInvalidCredentials and burn a dummy hash when the account does not exist",
+			user:                activeUser,
+			email:               "missing@example.test",
+			password:            "wrong",
+			expectedErr:         domain.ErrInvalidCredentials,
+			expectedBurned:      1,
+			expectedSessionFlow: false,
+			expectedUserID:      "",
+			expectedAccessToken: "",
 		},
 		{
-			name:        "should return ErrInvalidCredentials when the account is inactive",
-			user:        inactiveUser,
-			email:       "inactive@example.test",
-			password:    "correct-password",
-			expectedErr: domain.ErrInvalidCredentials,
+			name:                "should return ErrInvalidCredentials when the account is inactive",
+			user:                inactiveUser,
+			email:               "inactive@example.test",
+			password:            "correct-password",
+			expectedErr:         domain.ErrInvalidCredentials,
+			expectedBurned:      0,
+			expectedSessionFlow: false,
+			expectedUserID:      "",
+			expectedAccessToken: "",
 		},
 		{
 			name:                  "should create a session and return tokens when credentials are valid",
@@ -132,6 +143,8 @@ func TestLogin(t *testing.T) {
 			expectedUserID:        "u1",
 			expectedAccessToken:   "signed-access-token",
 			expectRefreshNotEmpty: true,
+			expectedErr:           nil,
+			expectedBurned:        0,
 		},
 	}
 
@@ -235,10 +248,15 @@ func TestLogout(t *testing.T) {
 	testCases := []struct {
 		name  string
 		token string
+
+		expectedErr              error
+		expectedClearTokenStored bool
 	}{
 		{
-			name:  "should pass a one-way hash of the refresh token to the repository when logging out",
-			token: "opaque-refresh-token",
+			name:                     "should pass a one-way hash of the refresh token to the repository when logging out",
+			token:                    "opaque-refresh-token",
+			expectedErr:              nil,
+			expectedClearTokenStored: false,
 		},
 	}
 
@@ -249,9 +267,9 @@ func TestLogout(t *testing.T) {
 
 			err := s.Logout(context.Background(), tc.token)
 
-			require.NoError(t, err)
+			require.ErrorIs(t, err, tc.expectedErr)
 			assert.NotEmpty(t, repo.RefreshHash)
-			assert.NotEqual(t, tc.token, repo.RefreshHash)
+			assert.Equal(t, tc.expectedClearTokenStored, tc.token == repo.RefreshHash)
 		})
 	}
 }
@@ -300,11 +318,15 @@ func TestUpdateUser(t *testing.T) {
 			expectedUpdatedID:   "user-1",
 			expectedStatusID:    "user-1",
 			expectedStatusValue: "LOCKED",
+			expectedErr:         nil,
 		},
 		{
-			name:        "should return ErrInvalidArgument and not reach the repository when the status is invalid",
-			status:      &invalidStatus,
-			expectedErr: domain.ErrInvalidArgument,
+			name:                "should return ErrInvalidArgument and not reach the repository when the status is invalid",
+			status:              &invalidStatus,
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedUpdatedID:   "",
+			expectedStatusID:    "",
+			expectedStatusValue: "",
 		},
 	}
 
@@ -324,138 +346,199 @@ func TestUpdateUser(t *testing.T) {
 }
 
 func TestManagement(t *testing.T) {
+	ctx := context.Background()
 	tenant := "tenant-1"
 	updatedName, updatedCode := "Resident Updated", "homes.write"
 	testCases := []struct {
-		name string
-		run  func(t *testing.T, s *testApplication, repo *spy.ManagementRepository)
+		name             string
+		call             func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error)
+		expectedResponse map[string]any
+		expectedErr      error
 	}{
 		{
 			name: "should return the generated role and persist its tenant when creating a role",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				role, err := s.CreateRole(context.Background(), roleusecase.CreateRequester{Code: "TENANT_ADMIN", Name: "Tenant Admin", Scope: "TENANT", TenantID: &tenant})
-
-				require.NoError(t, err)
-				assert.NotEmpty(t, role.ID)
-				assert.True(t, role.Enabled)
-				assert.Equal(t, role.ID, repo.Role.ID)
-				require.NotNil(t, repo.Role.TenantID)
-				assert.Equal(t, tenant, *repo.Role.TenantID)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				role, err := s.CreateRole(ctx, roleusecase.CreateRequester{Code: "TENANT_ADMIN", Name: "Tenant Admin", Scope: "TENANT", TenantID: &tenant})
+				return map[string]any{
+					"hasID":           role.ID != "",
+					"enabled":         role.Enabled,
+					"persistedSameID": repo.Role.ID == role.ID,
+					"persistedTenant": repo.Role.TenantID,
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"hasID":           true,
+				"enabled":         true,
+				"persistedSameID": true,
+				"persistedTenant": &tenant,
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should delegate to the repository when updating a role",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				_, err := s.UpdateRole(context.Background(), roleusecase.UpdateRequester{RoleID: "role-1", Name: &updatedName, TenantID: &tenant})
-
-				require.NoError(t, err)
-				assert.Equal(t, "role-1", repo.UpdatedRoleID)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				_, err := s.UpdateRole(ctx, roleusecase.UpdateRequester{RoleID: "role-1", Name: &updatedName, TenantID: &tenant})
+				return map[string]any{
+					"updatedRole": repo.UpdatedRoleID,
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"updatedRole": "role-1",
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should delegate to the repository when deleting a role",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				_, err := s.DeleteRole(context.Background(), roleusecase.DeleteRequester{RoleID: "role-1", TenantID: &tenant})
-
-				require.NoError(t, err)
-				assert.Equal(t, "role-1", repo.DeletedRoleID)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				_, err := s.DeleteRole(ctx, roleusecase.DeleteRequester{RoleID: "role-1", TenantID: &tenant})
+				return map[string]any{
+					"deletedRole": repo.DeletedRoleID,
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"deletedRole": "role-1",
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should return the generated permission id when creating a permission",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				permission, err := s.CreatePermission(context.Background(), permissionusecase.CreateRequester{Code: "homes.read", Description: "Read homes"})
-
-				require.NoError(t, err)
-				assert.NotEmpty(t, permission.ID)
-				assert.Equal(t, permission.ID, repo.Permission.ID)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				permission, err := s.CreatePermission(ctx, permissionusecase.CreateRequester{Code: "homes.read", Description: "Read homes"})
+				return map[string]any{
+					"hasID":           permission.ID != "",
+					"persistedSameID": repo.Permission.ID == permission.ID,
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"hasID":           true,
+				"persistedSameID": true,
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should delegate to the repository when updating a permission",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				_, err := s.UpdatePermission(context.Background(), permissionusecase.UpdateRequester{PermissionID: "permission-1", Code: &updatedCode})
-
-				require.NoError(t, err)
-				assert.Equal(t, "permission-1", repo.UpdatedPermissionID)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				_, err := s.UpdatePermission(ctx, permissionusecase.UpdateRequester{PermissionID: "permission-1", Code: &updatedCode})
+				return map[string]any{
+					"updatedPermission": repo.UpdatedPermissionID,
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"updatedPermission": "permission-1",
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should delegate to the repository when deleting a permission",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				_, err := s.DeletePermission(context.Background(), permissionusecase.DeleteRequester{PermissionID: "permission-1"})
-
-				require.NoError(t, err)
-				assert.Equal(t, "permission-1", repo.DeletedPermissionID)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				_, err := s.DeletePermission(ctx, permissionusecase.DeleteRequester{PermissionID: "permission-1"})
+				return map[string]any{
+					"deletedPermission": repo.DeletedPermissionID,
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"deletedPermission": "permission-1",
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should delegate to the repository when granting a permission to a role",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				_, err := s.GrantPermission(context.Background(), authorizationusecase.RolePermissionParams{RoleID: "role-1", PermissionID: "permission-1", TenantID: &tenant})
-
-				require.NoError(t, err)
-				assert.Equal(t, "role-1:permission-1", repo.GrantedRole)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				_, err := s.GrantPermission(ctx, authorizationusecase.RolePermissionParams{RoleID: "role-1", PermissionID: "permission-1", TenantID: &tenant})
+				return map[string]any{
+					"granted": repo.GrantedRole,
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"granted": "role-1:permission-1",
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should delegate to the repository when revoking a permission from a role",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				_, err := s.RevokePermission(context.Background(), authorizationusecase.RolePermissionParams{RoleID: "role-1", PermissionID: "permission-1", TenantID: &tenant})
-
-				require.NoError(t, err)
-				assert.Equal(t, "role-1:permission-1", repo.RevokedRole)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				_, err := s.RevokePermission(ctx, authorizationusecase.RolePermissionParams{RoleID: "role-1", PermissionID: "permission-1", TenantID: &tenant})
+				return map[string]any{
+					"revoked": repo.RevokedRole,
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"revoked": "role-1:permission-1",
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should keep the actor and tenant context when assigning a role",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				_, err := s.AssignRole(context.Background(), authorizationusecase.AssignRoleParams{UserID: "user-1", RoleID: "role-1", TenantID: &tenant, ActorID: "actor-1"})
-
-				require.NoError(t, err)
-				assert.Equal(t, "user-1", repo.AssignedUser)
-				assert.Equal(t, "role-1", repo.AssignedRole)
-				assert.Equal(t, "actor-1", repo.AssignedActor)
-				require.NotNil(t, repo.AssignedTenant)
-				assert.Equal(t, tenant, *repo.AssignedTenant)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				_, err := s.AssignRole(ctx, authorizationusecase.AssignRoleParams{UserID: "user-1", RoleID: "role-1", TenantID: &tenant, ActorID: "actor-1"})
+				return map[string]any{
+					"user":   repo.AssignedUser,
+					"role":   repo.AssignedRole,
+					"actor":  repo.AssignedActor,
+					"tenant": repo.AssignedTenant,
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"user":   "user-1",
+				"role":   "role-1",
+				"actor":  "actor-1",
+				"tenant": &tenant,
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should delegate to the repository when removing a role from a user",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				_, err := s.RevokeRole(context.Background(), authorizationusecase.RevokeRoleParams{UserID: "user-1", RoleID: "role-1", TenantID: &tenant})
-
-				require.NoError(t, err)
-				assert.Equal(t, "user-1", repo.RevokedUser)
-				assert.Equal(t, "role-1", repo.RevokedAssignedRole)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				_, err := s.RevokeRole(ctx, authorizationusecase.RevokeRoleParams{UserID: "user-1", RoleID: "role-1", TenantID: &tenant})
+				return map[string]any{
+					"user": repo.RevokedUser,
+					"role": repo.RevokedAssignedRole,
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"user": "user-1",
+				"role": "role-1",
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should return every role when the user has multiple effective roles",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				roles, err := s.EffectiveRoles(context.Background(), authorizationusecase.EffectiveRolesRequester{UserID: "user-1", TenantID: &tenant})
-
-				require.NoError(t, err)
-				assert.Len(t, roles.Roles, 2)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				roles, err := s.EffectiveRoles(ctx, authorizationusecase.EffectiveRolesRequester{UserID: "user-1", TenantID: &tenant})
+				return map[string]any{
+					"roles": len(roles.Roles),
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"roles": 2,
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should return every permission when the user has multiple roles",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				permissions, err := s.EffectivePermissions(context.Background(), authorizationusecase.EffectivePermissionsRequester{UserID: "user-1", TenantID: &tenant})
-
-				require.NoError(t, err)
-				assert.Len(t, permissions.Permissions, 2)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				permissions, err := s.EffectivePermissions(ctx, authorizationusecase.EffectivePermissionsRequester{UserID: "user-1", TenantID: &tenant})
+				return map[string]any{
+					"permissions": len(permissions.Permissions),
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"permissions": 2,
+			},
+			expectedErr: nil,
 		},
 		{
 			name: "should allow the permission when the repository grants it",
-			run: func(t *testing.T, s *testApplication, repo *spy.ManagementRepository) {
-				result, err := s.CheckPermission(context.Background(), authorizationusecase.CheckPermissionRequester{UserID: "user-1", PermissionCode: "homes.read", TenantID: &tenant})
-
-				require.NoError(t, err)
-				assert.True(t, result.Allowed)
+			call: func(s *testApplication, repo *spy.ManagementRepository) (map[string]any, error) {
+				result, err := s.CheckPermission(ctx, authorizationusecase.CheckPermissionRequester{UserID: "user-1", PermissionCode: "homes.read", TenantID: &tenant})
+				return map[string]any{
+					"allowed": result.Allowed,
+				}, err
 			},
+			expectedResponse: map[string]any{
+				"allowed": true,
+			},
+			expectedErr: nil,
 		},
 	}
 
@@ -470,7 +553,10 @@ func TestManagement(t *testing.T) {
 			}
 			s := newTestApplication(repo, &spy.Passwords{}, stub.Tokens{}, testIDs(), contracts.Config{})
 
-			tc.run(t, s, repo)
+			response, err := tc.call(s, repo)
+
+			require.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedResponse, response)
 		})
 	}
 }

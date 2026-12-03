@@ -94,42 +94,70 @@ func TestRole_MB03(t *testing.T) {
 		name   string
 		status int
 		body   string
+
+		expectedRole   string
+		expectedMember bool
+		expectedErr    error
 	}{
 		{
-			name:   "should fail closed when the role is empty",
-			status: 200,
-			body:   `{"data":{"role":""}}`,
+			name:           "should fail closed when the role is empty",
+			status:         200,
+			body:           `{"data":{"role":""}}`,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
 		},
 		{
-			name:   "should fail closed when the role is only spaces",
-			status: 200,
-			body:   `{"data":{"role":"   "}}`,
+			name:           "should fail closed when the role is only spaces",
+			status:         200,
+			body:           `{"data":{"role":"   "}}`,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
 		},
 		{
-			name:   "should fail closed when the body has no data",
-			status: 200,
-			body:   `{}`,
+			name:           "should fail closed when the body has no data",
+			status:         200,
+			body:           `{}`,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
 		},
 		{
-			name:   "should fail closed when the json is invalid",
-			status: 200,
-			body:   `{"data":`,
+			name:           "should fail closed when the json is invalid",
+			status:         200,
+			body:           `{"data":`,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
 		},
 		{
-			name:   "should fail closed when the service answers 401 for a wrong secret",
-			status: 401,
+			name:           "should fail closed when the service answers 401 for a wrong secret",
+			status:         401,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
 		},
 		{
-			name:   "should fail closed when the service answers 403",
-			status: 403,
+			name:           "should fail closed when the service answers 403",
+			status:         403,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
 		},
 		{
-			name:   "should fail closed when the service answers 500",
-			status: 500,
+			name:           "should fail closed when the service answers 500",
+			status:         500,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
 		},
 		{
-			name:   "should fail closed when the service answers 503",
-			status: 503,
+			name:           "should fail closed when the service answers 503",
+			status:         503,
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    ErrUnavailable,
 		},
 	}
 
@@ -140,9 +168,9 @@ func TestRole_MB03(t *testing.T) {
 
 			role, member, err := r.Role(context.Background(), user, complexA)
 
-			assert.ErrorIs(t, err, ErrUnavailable)
-			assert.False(t, member)
-			assert.Empty(t, role)
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedMember, member)
+			assert.Equal(t, tc.expectedRole, role)
 		})
 	}
 }
@@ -150,9 +178,16 @@ func TestRole_MB03(t *testing.T) {
 func TestRole_MB04(t *testing.T) {
 	testCases := []struct {
 		name string
+
+		expectedRole   string
+		expectedMember bool
+		expectedErr    error
 	}{
 		{
-			name: "should return member false without error when the service answers 404",
+			name:           "should return member false without error when the service answers 404",
+			expectedRole:   "",
+			expectedMember: false,
+			expectedErr:    nil,
 		},
 	}
 
@@ -163,9 +198,9 @@ func TestRole_MB04(t *testing.T) {
 
 			role, member, err := r.Role(context.Background(), user, complexA)
 
-			assert.NoError(t, err)
-			assert.False(t, member)
-			assert.Empty(t, role)
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedMember, member)
+			assert.Equal(t, tc.expectedRole, role)
 		})
 	}
 }
@@ -173,9 +208,12 @@ func TestRole_MB04(t *testing.T) {
 func TestRole_MB05(t *testing.T) {
 	testCases := []struct {
 		name string
+
+		expectedErr error
 	}{
 		{
-			name: "should return ErrUnavailable when the service is unreachable",
+			name:        "should return ErrUnavailable when the service is unreachable",
+			expectedErr: ErrUnavailable,
 		},
 	}
 
@@ -187,7 +225,7 @@ func TestRole_MB05(t *testing.T) {
 
 			_, _, err := r.Role(context.Background(), user, complexA)
 
-			assert.ErrorIs(t, err, ErrUnavailable)
+			assert.ErrorIs(t, err, tc.expectedErr)
 		})
 	}
 }
@@ -234,16 +272,29 @@ func TestRole_MB07(t *testing.T) {
 		name        string
 		ttl         time.Duration
 		negativeTTL time.Duration
+
+		expectedMemberBefore bool
+		expectedCallsBefore  int64
+		expectedMemberAfter  bool
+		expectedCallsAfter   int64
 	}{
 		{
-			name:        "should remember a non member for 10s when the ttl is 60s",
-			ttl:         time.Minute,
-			negativeTTL: 10 * time.Second,
+			name:                 "should remember a non member for 10s when the ttl is 60s",
+			ttl:                  time.Minute,
+			negativeTTL:          10 * time.Second,
+			expectedMemberBefore: false,
+			expectedCallsBefore:  1,
+			expectedMemberAfter:  true,
+			expectedCallsAfter:   2,
 		},
 		{
-			name:        "should remember a non member for at least 1s when the ttl is 3s",
-			ttl:         3 * time.Second,
-			negativeTTL: time.Second,
+			name:                 "should remember a non member for at least 1s when the ttl is 3s",
+			ttl:                  3 * time.Second,
+			negativeTTL:          time.Second,
+			expectedMemberBefore: false,
+			expectedCallsBefore:  1,
+			expectedMemberAfter:  true,
+			expectedCallsAfter:   2,
 		},
 	}
 
@@ -260,10 +311,10 @@ func TestRole_MB07(t *testing.T) {
 			clock.Add(time.Nanosecond)
 			_, memberAfter, _ := r.Role(context.Background(), user, complexA)
 
-			assert.False(t, memberBefore, "must still be cached as non member")
-			assert.EqualValues(t, 1, callsBefore)
-			assert.True(t, memberAfter, "must query again once the negative ttl expires")
-			assert.EqualValues(t, 2, f.Calls.Load())
+			assert.Equal(t, tc.expectedMemberBefore, memberBefore)
+			assert.Equal(t, tc.expectedCallsBefore, callsBefore)
+			assert.Equal(t, tc.expectedMemberAfter, memberAfter)
+			assert.Equal(t, tc.expectedCallsAfter, f.Calls.Load())
 		})
 	}
 }
@@ -414,14 +465,21 @@ func TestRole_MB12(t *testing.T) {
 	testCases := []struct {
 		name    string
 		expired bool
+
+		expectedEntries   int
+		expectedStoredKey string
 	}{
 		{
-			name:    "should keep only the new entry when the full cache holds expired entries",
-			expired: true,
+			name:              "should keep only the new entry when the full cache holds expired entries",
+			expired:           true,
+			expectedEntries:   1,
+			expectedStoredKey: user + "|" + complexA,
 		},
 		{
-			name:    "should restart with only the new entry when the full cache holds live entries",
-			expired: false,
+			name:              "should restart with only the new entry when the full cache holds live entries",
+			expired:           false,
+			expectedEntries:   1,
+			expectedStoredKey: user + "|" + complexA,
 		},
 	}
 
@@ -439,8 +497,8 @@ func TestRole_MB12(t *testing.T) {
 
 			_, _, _ = r.Role(context.Background(), user, complexA)
 
-			assert.Len(t, r.entries, 1)
-			assert.Contains(t, r.entries, user+"|"+complexA, "the new entry must be stored")
+			assert.Len(t, r.entries, tc.expectedEntries)
+			assert.Contains(t, r.entries, tc.expectedStoredKey)
 		})
 	}
 }
@@ -475,10 +533,19 @@ func TestRole_MB14(t *testing.T) {
 	testCases := []struct {
 		name string
 		host string
+
+		expectedRole    string
+		expectedMember  bool
+		expectedErr     bool
+		expectedEntries int
 	}{
 		{
-			name: "should return an error without caching anything when the base url host is invalid",
-			host: "bad host",
+			name:            "should return an error without caching anything when the base url host is invalid",
+			host:            "bad host",
+			expectedRole:    "",
+			expectedMember:  false,
+			expectedErr:     true,
+			expectedEntries: 0,
 		},
 	}
 
@@ -488,10 +555,10 @@ func TestRole_MB14(t *testing.T) {
 
 			role, member, err := r.Role(context.Background(), user, complexA)
 
-			assert.Error(t, err)
-			assert.False(t, member)
-			assert.Empty(t, role)
-			assert.Empty(t, r.entries)
+			assert.Equal(t, tc.expectedErr, err != nil)
+			assert.Equal(t, tc.expectedMember, member)
+			assert.Equal(t, tc.expectedRole, role)
+			assert.Len(t, r.entries, tc.expectedEntries)
 		})
 	}
 }

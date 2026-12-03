@@ -19,22 +19,28 @@ func TestValidate_MV00(t *testing.T) {
 	testCases := []struct {
 		name     string
 		validate func() map[string][]string
+
+		expectedErrors int
 	}{
 		{
-			name:     "should have no errors when the base AccessGrant request is used",
-			validate: func() map[string][]string { return okAG().validate() },
+			name:           "should have no errors when the base AccessGrant request is used",
+			validate:       func() map[string][]string { return okAG().validate() },
+			expectedErrors: 0,
 		},
 		{
-			name:     "should have no errors when the base PreAuth request is used",
-			validate: func() map[string][]string { return okPA().validate() },
+			name:           "should have no errors when the base PreAuth request is used",
+			validate:       func() map[string][]string { return okPA().validate() },
+			expectedErrors: 0,
 		},
 		{
-			name:     "should have no errors when the base QRCode request is used",
-			validate: func() map[string][]string { return okQR().validate() },
+			name:           "should have no errors when the base QRCode request is used",
+			validate:       func() map[string][]string { return okQR().validate() },
+			expectedErrors: 0,
 		},
 		{
-			name:     "should have no errors when the base Batch request is used",
-			validate: func() map[string][]string { return okBatch().validate() },
+			name:           "should have no errors when the base Batch request is used",
+			validate:       func() map[string][]string { return okBatch().validate() },
+			expectedErrors: 0,
 		},
 	}
 
@@ -42,7 +48,7 @@ func TestValidate_MV00(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			errs := tc.validate()
 
-			assert.Empty(t, errs)
+			assert.Len(t, errs, tc.expectedErrors)
 		})
 	}
 }
@@ -64,12 +70,14 @@ func TestValidate_MV01(t *testing.T) {
 			expectedErr: true,
 		},
 		{
-			name:     "should pass when the quantity is 1",
-			quantity: 1,
+			name:        "should pass when the quantity is 1",
+			quantity:    1,
+			expectedErr: false,
 		},
 		{
-			name:     "should pass when the quantity is 100",
-			quantity: 100,
+			name:        "should pass when the quantity is 100",
+			quantity:    100,
+			expectedErr: false,
 		},
 		{
 			name:        "should fail when the quantity is 101",
@@ -104,9 +112,11 @@ func TestValidate_MV02(t *testing.T) {
 		expectedMsg string
 	}{
 		{
-			name:    "should pass when the AccessGrant name has 200 bytes",
-			request: "AccessGrant",
-			length:  200,
+			name:        "should pass when the AccessGrant name has 200 bytes",
+			request:     "AccessGrant",
+			length:      200,
+			expectedErr: false,
+			expectedMsg: "",
 		},
 		{
 			name:        "should fail when the AccessGrant name has 201 bytes",
@@ -116,9 +126,11 @@ func TestValidate_MV02(t *testing.T) {
 			expectedMsg: "at most 200",
 		},
 		{
-			name:    "should pass when the PreAuth name has 200 bytes",
-			request: "PreAuth",
-			length:  200,
+			name:        "should pass when the PreAuth name has 200 bytes",
+			request:     "PreAuth",
+			length:      200,
+			expectedErr: false,
+			expectedMsg: "",
 		},
 		{
 			name:        "should fail when the PreAuth name has 201 bytes",
@@ -128,9 +140,11 @@ func TestValidate_MV02(t *testing.T) {
 			expectedMsg: "at most 200",
 		},
 		{
-			name:    "should pass when the QRCode name has 200 bytes",
-			request: "QRCode",
-			length:  200,
+			name:        "should pass when the QRCode name has 200 bytes",
+			request:     "QRCode",
+			length:      200,
+			expectedErr: false,
+			expectedMsg: "",
 		},
 		{
 			name:        "should fail when the QRCode name has 201 bytes",
@@ -185,11 +199,13 @@ func TestValidate_MV04(t *testing.T) {
 		expectedMsg string
 	}{
 		{
-			name:   "should pass when the AccessGrant id number has 50 chars",
-			target: "AccessGrant id",
-			field:  "visitor_id_number",
-			fill:   "9",
-			length: 50,
+			name:        "should pass when the AccessGrant id number has 50 chars",
+			target:      "AccessGrant id",
+			field:       "visitor_id_number",
+			fill:        "9",
+			length:      50,
+			expectedErr: false,
+			expectedMsg: "",
 		},
 		{
 			name:        "should fail when the AccessGrant id number has 51 chars",
@@ -201,11 +217,13 @@ func TestValidate_MV04(t *testing.T) {
 			expectedMsg: "at most 50",
 		},
 		{
-			name:   "should pass when the PreAuth id number has 50 chars",
-			target: "PreAuth id",
-			field:  "visitor_id_number",
-			fill:   "9",
-			length: 50,
+			name:        "should pass when the PreAuth id number has 50 chars",
+			target:      "PreAuth id",
+			field:       "visitor_id_number",
+			fill:        "9",
+			length:      50,
+			expectedErr: false,
+			expectedMsg: "",
 		},
 		{
 			name:        "should fail when the PreAuth id number has 51 chars",
@@ -217,11 +235,13 @@ func TestValidate_MV04(t *testing.T) {
 			expectedMsg: "at most 50",
 		},
 		{
-			name:   "should pass when the AccessGrant details have 1000 chars",
-			target: "AccessGrant details",
-			field:  "details",
-			fill:   "d",
-			length: 1000,
+			name:        "should pass when the AccessGrant details have 1000 chars",
+			target:      "AccessGrant details",
+			field:       "details",
+			fill:        "d",
+			length:      1000,
+			expectedErr: false,
+			expectedMsg: "",
 		},
 		{
 			name:        "should fail when the AccessGrant details have 1001 chars",
@@ -233,11 +253,13 @@ func TestValidate_MV04(t *testing.T) {
 			expectedMsg: "at most 1000",
 		},
 		{
-			name:   "should pass when the PreAuth details have 1000 chars",
-			target: "PreAuth details",
-			field:  "details",
-			fill:   "d",
-			length: 1000,
+			name:        "should pass when the PreAuth details have 1000 chars",
+			target:      "PreAuth details",
+			field:       "details",
+			fill:        "d",
+			length:      1000,
+			expectedErr: false,
+			expectedMsg: "",
 		},
 		{
 			name:        "should fail when the PreAuth details have 1001 chars",
@@ -285,8 +307,10 @@ func TestValidate_MV05(t *testing.T) {
 			expectedErr: true, expectedMsg: "required for PRE_AUTH",
 		},
 		{
-			name:     "should not require the id number when an AccessGrant is a QR",
-			validate: func() map[string][]string { return okAG().validate() },
+			name:        "should not require the id number when an AccessGrant is a QR",
+			validate:    func() map[string][]string { return okAG().validate() },
+			expectedErr: false,
+			expectedMsg: "",
 		},
 		{
 			name: "should pass when an AccessGrant PRE_AUTH has a valid id number",
@@ -295,6 +319,8 @@ func TestValidate_MV05(t *testing.T) {
 				r.Method, r.VisitorIDNumber = MethodPreAuth, testutil.Ptr("1010")
 				return r.validate()
 			},
+			expectedErr: false,
+			expectedMsg: "",
 		},
 		{
 			name: "should fail when a PreAuth has an empty id number",
@@ -328,22 +354,27 @@ func TestValidate_MV06(t *testing.T) {
 		{
 			name:        "should pass when the visitor type is DELIVERY",
 			visitorType: VisitorTypeDelivery,
+			expectedErr: false,
 		},
 		{
 			name:        "should pass when the visitor type is VISITOR",
 			visitorType: VisitorTypeVisitor,
+			expectedErr: false,
 		},
 		{
 			name:        "should pass when the visitor type is SERVICE",
 			visitorType: VisitorTypeService,
+			expectedErr: false,
 		},
 		{
 			name:        "should pass when the visitor type is CONTRACTOR",
 			visitorType: VisitorTypeContractor,
+			expectedErr: false,
 		},
 		{
 			name:        "should pass when the visitor type is GUEST",
 			visitorType: VisitorTypeGuest,
+			expectedErr: false,
 		},
 		{
 			name:        "should fail when the visitor type is lowercase",
@@ -521,12 +552,14 @@ func TestValidate_MV08(t *testing.T) {
 		expectedErr bool
 	}{
 		{
-			name:   "should pass when the method is QR",
-			method: MethodQR,
+			name:        "should pass when the method is QR",
+			method:      MethodQR,
+			expectedErr: false,
 		},
 		{
-			name:   "should pass when the method is PRE_AUTH",
-			method: MethodPreAuth,
+			name:        "should pass when the method is PRE_AUTH",
+			method:      MethodPreAuth,
+			expectedErr: false,
 		},
 		{
 			name:        "should fail when the method is empty",
@@ -559,22 +592,33 @@ func TestValidate_MV10(t *testing.T) {
 	testCases := []struct {
 		name     string
 		validate func() map[string][]string
+
+		expectedErrorOnField string
+		expectedMessage      string
 	}{
 		{
-			name:     "should fail with required on unit_id when the AccessGrant has no unit",
-			validate: func() map[string][]string { r := okAG(); r.UnitID = uuid.Nil; return r.validate() },
+			name:                 "should fail with required on unit_id when the AccessGrant has no unit",
+			validate:             func() map[string][]string { r := okAG(); r.UnitID = uuid.Nil; return r.validate() },
+			expectedErrorOnField: "unit_id",
+			expectedMessage:      "required",
 		},
 		{
-			name:     "should fail with required on unit_id when the PreAuth has no unit",
-			validate: func() map[string][]string { r := okPA(); r.UnitID = uuid.Nil; return r.validate() },
+			name:                 "should fail with required on unit_id when the PreAuth has no unit",
+			validate:             func() map[string][]string { r := okPA(); r.UnitID = uuid.Nil; return r.validate() },
+			expectedErrorOnField: "unit_id",
+			expectedMessage:      "required",
 		},
 		{
-			name:     "should fail with required on unit_id when the QRCode has no unit",
-			validate: func() map[string][]string { r := okQR(); r.UnitID = uuid.Nil; return r.validate() },
+			name:                 "should fail with required on unit_id when the QRCode has no unit",
+			validate:             func() map[string][]string { r := okQR(); r.UnitID = uuid.Nil; return r.validate() },
+			expectedErrorOnField: "unit_id",
+			expectedMessage:      "required",
 		},
 		{
-			name:     "should fail with required on unit_id when the Batch has no unit",
-			validate: func() map[string][]string { r := okBatch(); r.UnitID = uuid.Nil; return r.validate() },
+			name:                 "should fail with required on unit_id when the Batch has no unit",
+			validate:             func() map[string][]string { r := okBatch(); r.UnitID = uuid.Nil; return r.validate() },
+			expectedErrorOnField: "unit_id",
+			expectedMessage:      "required",
 		},
 	}
 
@@ -582,7 +626,7 @@ func TestValidate_MV10(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			errs := tc.validate()
 
-			assertField(t, errs, "unit_id", true, "required")
+			assertField(t, errs, tc.expectedErrorOnField, true, tc.expectedMessage)
 		})
 	}
 }

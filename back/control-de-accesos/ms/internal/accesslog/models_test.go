@@ -20,20 +20,24 @@ func TestCreateRequestValidate_ALE1(t *testing.T) {
 		expectedField string // "" = must be valid
 	}{
 		{
-			name:   "should be valid when it is a regular entry",
-			mutate: func(r *CreateRequest) {},
+			name:          "should be valid when it is a regular entry",
+			mutate:        func(r *CreateRequest) {},
+			expectedField: "",
 		},
 		{
-			name:   "should be valid when it is a regular exit",
-			mutate: func(r *CreateRequest) { r.Movement = MovementExit },
+			name:          "should be valid when it is a regular exit",
+			mutate:        func(r *CreateRequest) { r.Movement = MovementExit },
+			expectedField: "",
 		},
 		{
-			name:   "should be valid when it is a denied attempt",
-			mutate: func(r *CreateRequest) { r.Movement = MovementAttempt; r.Result = ResultDenied },
+			name:          "should be valid when it is a denied attempt",
+			mutate:        func(r *CreateRequest) { r.Movement = MovementAttempt; r.Result = ResultDenied },
+			expectedField: "",
 		},
 		{
-			name:   "should be valid when an offline timestamp is backdated within the window",
-			mutate: func(r *CreateRequest) { r.OccurredAt = &recent },
+			name:          "should be valid when an offline timestamp is backdated within the window",
+			mutate:        func(r *CreateRequest) { r.OccurredAt = &recent },
+			expectedField: "",
 		},
 		{
 			name:          "should fail on client_id when it is missing",
@@ -113,8 +117,9 @@ func TestListFilterValidate_ALE2(t *testing.T) {
 		expectedField string // "" = must be valid
 	}{
 		{
-			name:   "should be valid when the range is ordered and the movement is known",
-			filter: ListFilter{From: &a, To: &b, Movement: MovementExit},
+			name:          "should be valid when the range is ordered and the movement is known",
+			filter:        ListFilter{From: &a, To: &b, Movement: MovementExit},
+			expectedField: "",
 		},
 		{
 			name:          "should fail on to when it is not after from",

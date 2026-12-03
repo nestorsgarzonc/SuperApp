@@ -503,18 +503,23 @@ func TestRoutePublic_RT05_NoPublicRoutes(t *testing.T) {
 	testCases := []struct {
 		name string
 		path string
+
+		expectedHasPublicRoutes bool
 	}{
 		{
-			name: "should have no public routes when the path is /api/v1/users",
-			path: "/api/v1/users",
+			name:                    "should have no public routes when the path is /api/v1/users",
+			path:                    "/api/v1/users",
+			expectedHasPublicRoutes: false,
 		},
 		{
-			name: "should have no public routes when the path is /api/v1/roles",
-			path: "/api/v1/roles",
+			name:                    "should have no public routes when the path is /api/v1/roles",
+			path:                    "/api/v1/roles",
+			expectedHasPublicRoutes: false,
 		},
 		{
-			name: "should have no public routes when the path is /api/v1/sessions",
-			path: "/api/v1/sessions",
+			name:                    "should have no public routes when the path is /api/v1/sessions",
+			path:                    "/api/v1/sessions",
+			expectedHasPublicRoutes: false,
 		},
 	}
 
@@ -522,7 +527,7 @@ func TestRoutePublic_RT05_NoPublicRoutes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			route, _ := match(BuildRoutes(routesConfig(false)), tc.path)
 
-			assert.Nil(t, route.Public)
+			assert.Equal(t, tc.expectedHasPublicRoutes, route.Public != nil)
 		})
 	}
 }
@@ -762,47 +767,51 @@ func TestSignTenant_RT08(t *testing.T) {
 		name      string
 		signature string
 		different bool
+
+		expectedEqualsReference bool
 	}{
 		{
-			name:      "should match the known HMAC-SHA256 vector when the inputs are the reference ones",
-			signature: base,
-			different: false,
+			name:                    "should match the known HMAC-SHA256 vector when the inputs are the reference ones",
+			signature:               base,
+			different:               false,
+			expectedEqualsReference: true,
 		},
 		{
-			name:      "should change the signature when the user changes",
-			signature: SignTenant(tenantKey, "v", "t", "1700000000"),
-			different: true,
+			name:                    "should change the signature when the user changes",
+			signature:               SignTenant(tenantKey, "v", "t", "1700000000"),
+			different:               true,
+			expectedEqualsReference: false,
 		},
 		{
-			name:      "should change the signature when the complex changes",
-			signature: SignTenant(tenantKey, "u", "s", "1700000000"),
-			different: true,
+			name:                    "should change the signature when the complex changes",
+			signature:               SignTenant(tenantKey, "u", "s", "1700000000"),
+			different:               true,
+			expectedEqualsReference: false,
 		},
 		{
-			name:      "should change the signature when the timestamp changes",
-			signature: SignTenant(tenantKey, "u", "t", "1700000001"),
-			different: true,
+			name:                    "should change the signature when the timestamp changes",
+			signature:               SignTenant(tenantKey, "u", "t", "1700000001"),
+			different:               true,
+			expectedEqualsReference: false,
 		},
 		{
-			name:      "should change the signature when the secret changes",
-			signature: SignTenant(tenantKey+"x", "u", "t", "1700000000"),
-			different: true,
+			name:                    "should change the signature when the secret changes",
+			signature:               SignTenant(tenantKey+"x", "u", "t", "1700000000"),
+			different:               true,
+			expectedEqualsReference: false,
 		},
 		{
-			name:      "should change the signature when the separator is injected in the user",
-			signature: SignTenant(tenantKey, "u\nt", "", "1700000000"),
-			different: true,
+			name:                    "should change the signature when the separator is injected in the user",
+			signature:               SignTenant(tenantKey, "u\nt", "", "1700000000"),
+			different:               true,
+			expectedEqualsReference: false,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Len(t, tc.signature, 64)
-			if tc.different {
-				assert.NotEqual(t, base, tc.signature)
-				return
-			}
-			assert.Equal(t, knownSignature, tc.signature)
+			assert.Equal(t, tc.expectedEqualsReference, tc.signature == knownSignature)
 		})
 	}
 }

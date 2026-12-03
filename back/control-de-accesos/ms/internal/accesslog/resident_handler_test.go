@@ -44,18 +44,21 @@ func TestResidentMovement_AL08a(t *testing.T) {
 			err:            ErrClientIDTaken,
 			expectedStatus: http.StatusConflict,
 			expectedCode:   "RES_002",
+			expectedAudit:  "",
 		},
 		{
 			name:           "should return 403 PERM_001 without auditing when the user is not a resident",
 			err:            ErrNotResident,
 			expectedStatus: http.StatusForbidden,
 			expectedCode:   "PERM_001",
+			expectedAudit:  "",
 		},
 		{
 			name:           "should return 500 SYS_001 without auditing when the database fails",
 			err:            errors.New("pq: deadlock"),
 			expectedStatus: http.StatusInternalServerError,
 			expectedCode:   "SYS_001",
+			expectedAudit:  "",
 		},
 		{
 			name:           "should return 409 RES_002 and audit DENIED when the error is wrapped",
@@ -109,6 +112,7 @@ func TestResidentMovement_AL08b(t *testing.T) {
 			movement:       MovementEntry,
 			created:        false,
 			expectedStatus: http.StatusOK,
+			expectedAction: "",
 		},
 	}
 
@@ -199,11 +203,12 @@ func TestResidentMovement_AL08d(t *testing.T) {
 		expectedLogCount int
 	}{
 		{
-			name:           "should keep the 409 response when there is no auditor",
-			setup:          func(f *fixture, _ *logSpy) { f.h.auditor = nil },
-			repoErr:        ErrAlreadyOutside,
-			movement:       MovementExit,
-			expectedStatus: http.StatusConflict,
+			name:             "should keep the 409 response when there is no auditor",
+			setup:            func(f *fixture, _ *logSpy) { f.h.auditor = nil },
+			repoErr:          ErrAlreadyOutside,
+			movement:         MovementExit,
+			expectedStatus:   http.StatusConflict,
+			expectedLogCount: 0,
 		},
 		{
 			name: "should keep the 201 response and log the failure when the audit write fails",
@@ -247,8 +252,9 @@ func TestResidentMe_AL09a(t *testing.T) {
 			expectedLimit: 20,
 		},
 		{
-			name:  "should return 422 when limit is 0",
-			query: "?limit=0",
+			name:          "should return 422 when limit is 0",
+			query:         "?limit=0",
+			expectedLimit: 0,
 		},
 		{
 			name:          "should accept limit 1 when it is the lower bound",
@@ -263,12 +269,14 @@ func TestResidentMe_AL09a(t *testing.T) {
 			expectedLimit: 100,
 		},
 		{
-			name:  "should return 422 when limit is 101",
-			query: "?limit=101",
+			name:          "should return 422 when limit is 101",
+			query:         "?limit=101",
+			expectedLimit: 0,
 		},
 		{
-			name:  "should return 422 when limit is not a number",
-			query: "?limit=abc",
+			name:          "should return 422 when limit is not a number",
+			query:         "?limit=abc",
+			expectedLimit: 0,
 		},
 	}
 
@@ -302,8 +310,10 @@ func TestResidentMe_AL09b(t *testing.T) {
 		expectedMovements int
 	}{
 		{
-			name:           "should be UNKNOWN without since when there is no history",
-			expectedStatus: StatusUnknown,
+			name:              "should be UNKNOWN without since when there is no history",
+			expectedStatus:    StatusUnknown,
+			expectedSince:     nil,
+			expectedMovements: 0,
 		},
 		{
 			name:              "should be INSIDE since the last entry when the last movement is an entry",
@@ -356,14 +366,16 @@ func TestResidentMe_AL09c(t *testing.T) {
 		expectedRepoCalls int
 	}{
 		{
-			name:           "should return 422 without calling the repository when the complex is missing",
-			ctx:            func(*fixture) context.Context { return context.Background() },
-			expectedStatus: http.StatusUnprocessableEntity,
+			name:              "should return 422 without calling the repository when the complex is missing",
+			ctx:               func(*fixture) context.Context { return context.Background() },
+			expectedStatus:    http.StatusUnprocessableEntity,
+			expectedRepoCalls: 0,
 		},
 		{
-			name:           "should return 401 without calling the repository when the user is missing",
-			ctx:            ctxSoloComplejo,
-			expectedStatus: http.StatusUnauthorized,
+			name:              "should return 401 without calling the repository when the user is missing",
+			ctx:               ctxSoloComplejo,
+			expectedStatus:    http.StatusUnauthorized,
+			expectedRepoCalls: 0,
 		},
 		{
 			name:              "should return 500 when the repository fails",
@@ -405,12 +417,14 @@ func TestPresence_AL09d(t *testing.T) {
 			name:           "should return 422 when the complex is missing",
 			ctx:            func(*fixture) context.Context { return context.Background() },
 			expectedStatus: http.StatusUnprocessableEntity,
+			expectedNames:  nil,
 		},
 		{
 			name:           "should return 500 when the repository fails",
 			ctx:            func(f *fixture) context.Context { return f.ctx() },
 			repoErr:        errors.New("boom"),
 			expectedStatus: http.StatusInternalServerError,
+			expectedNames:  nil,
 		},
 	}
 

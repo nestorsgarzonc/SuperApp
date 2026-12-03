@@ -160,9 +160,10 @@ func TestHandler_Refresh(t *testing.T) {
 		expectedRotations int
 	}{
 		{
-			name:           "should return 401 without querying the database when the token exceeds 512 characters",
-			token:          strings.Repeat("a", 513),
-			expectedStatus: http.StatusUnauthorized,
+			name:              "should return 401 without querying the database when the token exceeds 512 characters",
+			token:             strings.Repeat("a", 513),
+			expectedStatus:    http.StatusUnauthorized,
+			expectedRotations: 0,
 		},
 	}
 
@@ -187,13 +188,15 @@ func TestLogout(t *testing.T) {
 		expectedRefreshErr     error
 	}{
 		{
-			name:               "should revoke the session and block refreshing when logging out with its token",
-			useOwnToken:        true,
-			expectedRefreshErr: domain.ErrInvalidToken,
+			name:                   "should revoke the session and block refreshing when logging out with its token",
+			useOwnToken:            true,
+			expectedRefreshErr:     domain.ErrInvalidToken,
+			expectedActiveSessions: 0,
 		},
 		{
 			name:                   "should not fail nor affect other sessions when the token is unknown",
 			expectedActiveSessions: 1,
+			expectedRefreshErr:     nil,
 		},
 	}
 

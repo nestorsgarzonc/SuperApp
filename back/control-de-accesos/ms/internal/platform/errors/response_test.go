@@ -40,8 +40,10 @@ func TestDecodeJSONLenient_ER02(t *testing.T) {
 		expectedStatus int
 	}{
 		{
-			name: "should decode the body when it is a normal JSON object",
-			body: `{"name":"Ana"}`,
+			name:           "should decode the body when it is a normal JSON object",
+			body:           `{"name":"Ana"}`,
+			expectedErr:    false,
+			expectedStatus: 0,
 		},
 		{
 			name:           "should return 400 when the JSON is malformed",

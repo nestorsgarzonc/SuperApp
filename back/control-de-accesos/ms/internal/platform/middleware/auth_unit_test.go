@@ -63,8 +63,9 @@ func TestValidateJWT_MW01(t *testing.T) {
 			expectedErr: "token expired",
 		},
 		{
-			name:  "should accept the token when exp is 60 seconds in the future",
-			token: testutil.ForgeHS256Token(hdr, hsClaims(user, time.Now().Add(60*time.Second)), unitSecret),
+			name:        "should accept the token when exp is 60 seconds in the future",
+			token:       testutil.ForgeHS256Token(hdr, hsClaims(user, time.Now().Add(60*time.Second)), unitSecret),
+			expectedErr: "",
 		},
 	}
 
@@ -132,8 +133,9 @@ func TestValidateJWT_MW02(t *testing.T) {
 			expectedErr: "invalid signature",
 		},
 		{
-			name:  "should accept the intact token when nothing was tampered (positive control)",
-			token: good,
+			name:        "should accept the intact token when nothing was tampered (positive control)",
+			token:       good,
+			expectedErr: "",
 		},
 	}
 
@@ -188,13 +190,15 @@ func TestValidateJWT_MW03(t *testing.T) {
 			expectedErr: "unsupported JWT type",
 		},
 		{
-			name:  "should accept the token when typ is missing",
-			token: testutil.ForgeHS256Token(map[string]any{"alg": "HS256"}, claims, unitSecret),
+			name:        "should accept the token when typ is missing",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "HS256"}, claims, unitSecret),
+			expectedErr: "",
 		},
 		{
-			name:     "should reject the token when RS256 is not configured",
-			token:    testutil.ForgeHS256Token(map[string]any{"alg": "RS256", "typ": "JWT"}, claims, unitSecret),
-			anyError: true,
+			name:        "should reject the token when RS256 is not configured",
+			token:       testutil.ForgeHS256Token(map[string]any{"alg": "RS256", "typ": "JWT"}, claims, unitSecret),
+			anyError:    true,
+			expectedErr: "",
 		},
 	}
 
@@ -374,6 +378,7 @@ func TestAuthMiddleware_MW06(t *testing.T) {
 			header:         "Bearer " + good,
 			setHeader:      true,
 			expectedStatus: 200,
+			expectedMsg:    "",
 		},
 	}
 
@@ -424,28 +429,40 @@ func TestAuthMiddleware_MW07(t *testing.T) {
 		expectedRole    string
 	}{
 		{
-			name:           "should return 401 when the gateway secret is wrong",
-			headers:        map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user},
-			expectedStatus: 401,
-			expectedMsg:    notGateway,
+			name:            "should return 401 when the gateway secret is wrong",
+			headers:         map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user},
+			expectedStatus:  401,
+			expectedMsg:     notGateway,
+			expectedUser:    "",
+			expectedComplex: "",
+			expectedRole:    "",
 		},
 		{
-			name:           "should return 401 when the secret has the right prefix but is longer",
-			headers:        map[string]string{"X-Gateway-Secret": "gw-unit-secret-x", "X-User-ID": user},
-			expectedStatus: 401,
-			expectedMsg:    notGateway,
+			name:            "should return 401 when the secret has the right prefix but is longer",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret-x", "X-User-ID": user},
+			expectedStatus:  401,
+			expectedMsg:     notGateway,
+			expectedUser:    "",
+			expectedComplex: "",
+			expectedRole:    "",
 		},
 		{
-			name:           "should return 401 when the secret is right but X-User-ID is missing",
-			headers:        map[string]string{"X-Gateway-Secret": "gw-unit-secret"},
-			expectedStatus: 401,
-			expectedMsg:    "authentication required",
+			name:            "should return 401 when the secret is right but X-User-ID is missing",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret"},
+			expectedStatus:  401,
+			expectedMsg:     "authentication required",
+			expectedUser:    "",
+			expectedComplex: "",
+			expectedRole:    "",
 		},
 		{
-			name:           "should return 401 when X-Complex-ID is invalid",
-			headers:        map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": "no-uuid"},
-			expectedStatus: 401,
-			expectedMsg:    "invalid complex ID format",
+			name:            "should return 401 when X-Complex-ID is invalid",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "X-Complex-ID": "no-uuid"},
+			expectedStatus:  401,
+			expectedMsg:     "invalid complex ID format",
+			expectedUser:    "",
+			expectedComplex: "",
+			expectedRole:    "",
 		},
 		{
 			name:            "should normalize the role to GUARD when it has spaces and lowercase",
@@ -454,6 +471,7 @@ func TestAuthMiddleware_MW07(t *testing.T) {
 			expectedUser:    user,
 			expectedComplex: cx,
 			expectedRole:    "GUARD",
+			expectedMsg:     "",
 		},
 		{
 			name:            "should not set a role in the context when no role is sent",
@@ -461,18 +479,26 @@ func TestAuthMiddleware_MW07(t *testing.T) {
 			expectedStatus:  200,
 			expectedUser:    user,
 			expectedComplex: cx,
+			expectedMsg:     "",
+			expectedRole:    "",
 		},
 		{
-			name:           "should return 401 and not fall back to a valid JWT when the gateway secret is wrong",
-			headers:        map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user, "Authorization": "Bearer " + validJWT},
-			expectedStatus: 401,
-			expectedMsg:    notGateway,
+			name:            "should return 401 and not fall back to a valid JWT when the gateway secret is wrong",
+			headers:         map[string]string{"X-Gateway-Secret": "otro", "X-User-ID": user, "Authorization": "Bearer " + validJWT},
+			expectedStatus:  401,
+			expectedMsg:     notGateway,
+			expectedUser:    "",
+			expectedComplex: "",
+			expectedRole:    "",
 		},
 		{
-			name:           "should prefer the gateway identity when a valid JWT is also sent",
-			headers:        map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "Authorization": "Bearer " + validJWT},
-			expectedStatus: 200,
-			expectedUser:   user,
+			name:            "should prefer the gateway identity when a valid JWT is also sent",
+			headers:         map[string]string{"X-Gateway-Secret": "gw-unit-secret", "X-User-ID": user, "Authorization": "Bearer " + validJWT},
+			expectedStatus:  200,
+			expectedUser:    user,
+			expectedMsg:     "",
+			expectedComplex: "",
+			expectedRole:    "",
 		},
 	}
 
@@ -523,6 +549,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			checker:        &stub.ComplexChecker{OK: true},
 			expectedStatus: 401,
 			expectedMsg:    "authentication required",
+			expectedCalls:  0,
 		},
 		{
 			name:           "should return 401 when the user is not a uuid",
@@ -531,6 +558,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			checker:        &stub.ComplexChecker{OK: true},
 			expectedStatus: 401,
 			expectedMsg:    "invalid user ID",
+			expectedCalls:  0,
 		},
 		{
 			name:           "should return 400 when there is no complex",
@@ -538,6 +566,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			checker:        &stub.ComplexChecker{OK: true},
 			expectedStatus: 400,
 			expectedMsg:    "complex ID is required",
+			expectedCalls:  0,
 		},
 		{
 			name:           "should return 400 when the complex is invalid",
@@ -546,6 +575,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			checker:        &stub.ComplexChecker{OK: true},
 			expectedStatus: 400,
 			expectedMsg:    "invalid complex ID format",
+			expectedCalls:  0,
 		},
 		{
 			name:           "should return 500 when the checker fails",
@@ -581,6 +611,7 @@ func TestRequireComplexAccessMiddleware_MW08(t *testing.T) {
 			checker:        &stub.ComplexChecker{OK: true},
 			expectedStatus: 200,
 			expectedCalls:  1,
+			expectedMsg:    "",
 		},
 	}
 
@@ -630,56 +661,67 @@ func TestRequireComplexAccessMiddleware_MW08b(t *testing.T) {
 			name:            "should pick the complexId url param when every source is present",
 			in:              sources{ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]},
 			expectedComplex: ids[0],
+			expectedMsg:     "",
 		},
 		{
 			name:            "should pick complex_id when there is no complexId param",
 			in:              sources{"", ids[1], ids[2], ids[3], ids[4], ids[5]},
 			expectedComplex: ids[1],
+			expectedMsg:     "",
 		},
 		{
 			name:            "should pick the claim when there are no url params",
 			in:              sources{"", "", ids[2], ids[3], ids[4], ids[5]},
 			expectedComplex: ids[2],
+			expectedMsg:     "",
 		},
 		{
 			name:            "should pick the header when there is no claim",
 			in:              sources{"", "", "", ids[3], ids[4], ids[5]},
 			expectedComplex: ids[3],
+			expectedMsg:     "",
 		},
 		{
 			name:            "should pick the complex_id query when there is no header",
 			in:              sources{"", "", "", "", ids[4], ids[5]},
 			expectedComplex: ids[4],
+			expectedMsg:     "",
 		},
 		{
 			name:            "should pick the complexId query when it is the only source",
 			in:              sources{"", "", "", "", "", ids[5]},
 			expectedComplex: ids[5],
+			expectedMsg:     "",
 		},
 		{
-			name:        "should return 400 when the url param is invalid even if the claim is valid",
-			in:          sources{"basura", "", ids[2], "", "", ""},
-			expectedMsg: "invalid complex ID format",
+			name:            "should return 400 when the url param is invalid even if the claim is valid",
+			in:              sources{"basura", "", ids[2], "", "", ""},
+			expectedMsg:     "invalid complex ID format",
+			expectedComplex: "",
 		},
 		{
-			name:        "should return 400 when the claim is invalid even if the header is valid",
-			in:          sources{"", "", "basura", ids[3], "", ""},
-			expectedMsg: "invalid complex ID format",
+			name:            "should return 400 when the claim is invalid even if the header is valid",
+			in:              sources{"", "", "basura", ids[3], "", ""},
+			expectedMsg:     "invalid complex ID format",
+			expectedComplex: "",
 		},
 		{
-			name:        "should return 400 when the header is invalid even if the query is valid",
-			in:          sources{"", "", "", "basura", ids[4], ""},
-			expectedMsg: "invalid complex ID format",
+			name:            "should return 400 when the header is invalid even if the query is valid",
+			in:              sources{"", "", "", "basura", ids[4], ""},
+			expectedMsg:     "invalid complex ID format",
+			expectedComplex: "",
 		},
 		{
 			name:            "should ignore later invalid candidates when an earlier one is valid",
 			in:              sources{"", "", ids[2], "basura", "basura", "basura"},
 			expectedComplex: ids[2],
+			expectedMsg:     "",
 		},
 		{
-			name:        "should return 400 when there is no source at all",
-			in:          sources{},
-			expectedMsg: "complex ID is required",
+			name:            "should return 400 when there is no source at all",
+			in:              sources{},
+			expectedMsg:     "complex ID is required",
+			expectedComplex: "",
 		},
 	}
 
@@ -751,6 +793,8 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 401,
 			expectedMsg:    "authentication required",
+			expectedCalls:  0,
+			expectedUnit:   uuid.Nil,
 		},
 		{
 			name:           "should return 401 when the user is not a uuid",
@@ -759,6 +803,8 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 401,
 			expectedMsg:    "authentication required",
+			expectedCalls:  0,
+			expectedUnit:   uuid.Nil,
 		},
 		{
 			name:           "should return 400 when there is no unit",
@@ -766,6 +812,8 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 400,
 			expectedMsg:    "unit ID is required",
+			expectedCalls:  0,
+			expectedUnit:   uuid.Nil,
 		},
 		{
 			name:           "should return 400 when the unit is invalid",
@@ -774,6 +822,8 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 400,
 			expectedMsg:    "invalid unit ID format",
+			expectedCalls:  0,
+			expectedUnit:   uuid.Nil,
 		},
 		{
 			name:           "should return 500 when the checker fails",
@@ -803,6 +853,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			expectedStatus: 200,
 			expectedCalls:  1,
 			expectedUnit:   unit,
+			expectedMsg:    "",
 		},
 		{
 			name:           "should read the unit_id url param when it is the only source",
@@ -812,6 +863,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			expectedStatus: 200,
 			expectedCalls:  1,
 			expectedUnit:   unit,
+			expectedMsg:    "",
 		},
 		{
 			name:           "should read the unit_id query when it is the only source",
@@ -821,6 +873,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			expectedStatus: 200,
 			expectedCalls:  1,
 			expectedUnit:   unit,
+			expectedMsg:    "",
 		},
 		{
 			name:           "should read the unitId query when it is the only source",
@@ -830,6 +883,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			expectedStatus: 200,
 			expectedCalls:  1,
 			expectedUnit:   unit,
+			expectedMsg:    "",
 		},
 		{
 			name:           "should prefer the url param over the query when both are present",
@@ -840,6 +894,7 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			expectedStatus: 200,
 			expectedCalls:  1,
 			expectedUnit:   unit,
+			expectedMsg:    "",
 		},
 		{
 			name:           "should return 400 when the first candidate is invalid even if the query is valid",
@@ -849,6 +904,8 @@ func TestRequireUnitAccessMiddleware_MW09(t *testing.T) {
 			checker:        &stub.UnitChecker{OK: true},
 			expectedStatus: 400,
 			expectedMsg:    "invalid unit ID format",
+			expectedCalls:  0,
+			expectedUnit:   uuid.Nil,
 		},
 	}
 
@@ -979,29 +1036,34 @@ func TestOptionalAuthMiddleware_MW11(t *testing.T) {
 		expectedUser string
 	}{
 		{
-			name:      "should continue without identity when there is no header",
-			header:    "",
-			setHeader: false,
+			name:         "should continue without identity when there is no header",
+			header:       "",
+			setHeader:    false,
+			expectedUser: "",
 		},
 		{
-			name:      "should continue without identity when the token is garbage",
-			header:    "Bearer basura",
-			setHeader: true,
+			name:         "should continue without identity when the token is garbage",
+			header:       "Bearer basura",
+			setHeader:    true,
+			expectedUser: "",
 		},
 		{
-			name:      "should continue without identity when the token is expired",
-			header:    "Bearer " + expired,
-			setHeader: true,
+			name:         "should continue without identity when the token is expired",
+			header:       "Bearer " + expired,
+			setHeader:    true,
+			expectedUser: "",
 		},
 		{
-			name:      "should continue without identity when the signature was tampered",
-			header:    "Bearer " + tampered,
-			setHeader: true,
+			name:         "should continue without identity when the signature was tampered",
+			header:       "Bearer " + tampered,
+			setHeader:    true,
+			expectedUser: "",
 		},
 		{
-			name:      "should continue without identity when the scheme is not Bearer",
-			header:    "Token " + good,
-			setHeader: true,
+			name:         "should continue without identity when the scheme is not Bearer",
+			header:       "Token " + good,
+			setHeader:    true,
+			expectedUser: "",
 		},
 		{
 			name:         "should load the identity when the token is valid",
@@ -1057,11 +1119,15 @@ func TestApplyEnvironmentAuth_MW12(t *testing.T) {
 			name:           "should require a token when ENV is empty",
 			env:            "",
 			expectedStatus: 401,
+			expectedUser:   "",
+			expectedCalled: false,
 		},
 		{
 			name:           "should require a token when ENV is production",
 			env:            "production",
 			expectedStatus: 401,
+			expectedUser:   "",
+			expectedCalled: false,
 		},
 		{
 			name:           "should load the user when ENV is production and the token is valid",
@@ -1075,17 +1141,22 @@ func TestApplyEnvironmentAuth_MW12(t *testing.T) {
 			name:           "should require a token when ENV is an unknown value like staging",
 			env:            "staging",
 			expectedStatus: 401,
+			expectedUser:   "",
+			expectedCalled: false,
 		},
 		{
 			name:           "should require a token when ENV is Development with a capital (fail-closed)",
 			env:            "Development",
 			expectedStatus: 401,
+			expectedUser:   "",
+			expectedCalled: false,
 		},
 		{
 			name:           "should let the request pass when ENV is development and there is no token",
 			env:            "development",
 			expectedStatus: 200,
 			expectedCalled: true,
+			expectedUser:   "",
 		},
 		{
 			name:           "should pass without a user when ENV is development and the token is invalid",
@@ -1093,6 +1164,7 @@ func TestApplyEnvironmentAuth_MW12(t *testing.T) {
 			token:          "basura",
 			expectedStatus: 200,
 			expectedCalled: true,
+			expectedUser:   "",
 		},
 		{
 			name:           "should load the user when ENV is development and the token is valid",
@@ -1137,12 +1209,13 @@ func TestGenerateJWT_MW13(t *testing.T) {
 	empty := context.Background()
 
 	testCases := []struct {
-		name  string
-		check func(t *testing.T)
+		name             string
+		check            func(t *testing.T) map[string]any
+		expectedResponse map[string]any
 	}{
 		{
 			name: "should return coherent claims with a ~24h lifetime when a JWT is generated",
-			check: func(t *testing.T) {
+			check: func(t *testing.T) map[string]any {
 				before := time.Now().Unix()
 				token := validToken(t, user, "ADMIN", cx)
 				after := time.Now().Unix()
@@ -1150,72 +1223,132 @@ func TestGenerateJWT_MW13(t *testing.T) {
 				c, err := ValidateJWT(token)
 
 				require.NoError(t, err)
-				assert.Equal(t, user, c.UserID)
-				assert.Equal(t, "u@x.co", c.Email)
-				assert.Equal(t, "ADMIN", c.Role)
-				assert.Equal(t, cx, c.ComplexID)
+				keepsUserIDResult := c.UserID == user
+				emailResult := c.Email
+				roleResult := c.Role
+				keepsComplexIDResult := c.ComplexID == cx
 				assert.GreaterOrEqual(t, c.IssuedAt, before)
 				assert.LessOrEqual(t, c.IssuedAt, after)
 				// Margen de ±2 s alrededor de 24 h por redondeo a segundos.
 				assert.InDelta(t, int64(24*time.Hour/time.Second), c.ExpiresAt-c.IssuedAt, 2)
+				return map[string]any{
+					"keepsUserID":    keepsUserIDResult,
+					"email":          emailResult,
+					"role":           roleResult,
+					"keepsComplexID": keepsComplexIDResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"keepsUserID":    true,
+				"email":          "u@x.co",
+				"role":           "ADMIN",
+				"keepsComplexID": true,
 			},
 		},
 		{
 			name: "should return empty strings when the context has no values",
-			check: func(t *testing.T) {
-				assert.Empty(t, GetUserID(empty))
-				assert.Empty(t, GetComplexID(empty))
-				assert.Empty(t, GetUserRole(empty))
+			check: func(t *testing.T) map[string]any {
+				emptyUserIDResult := len(GetUserID(empty)) == 0
+				emptyComplexIDResult := len(GetComplexID(empty)) == 0
+				emptyRoleResult := len(GetUserRole(empty)) == 0
+				return map[string]any{
+					"emptyUserID":    emptyUserIDResult,
+					"emptyComplexID": emptyComplexIDResult,
+					"emptyRole":      emptyRoleResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"emptyUserID":    true,
+				"emptyComplexID": true,
+				"emptyRole":      true,
 			},
 		},
 		{
 			name: "should fail when GetUserIDAsUUID has no user",
-			check: func(t *testing.T) {
+			check: func(t *testing.T) map[string]any {
 				_, err := GetUserIDAsUUID(empty)
-				assert.Error(t, err)
+				failsResult := err != nil
+				return map[string]any{
+					"fails": failsResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"fails": true,
 			},
 		},
 		{
 			name: "should fail when GetComplexIDAsUUID has no complex",
-			check: func(t *testing.T) {
+			check: func(t *testing.T) map[string]any {
 				_, err := GetComplexIDAsUUID(empty)
-				assert.Error(t, err)
+				failsResult := err != nil
+				return map[string]any{
+					"fails": failsResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"fails": true,
 			},
 		},
 		{
 			name: "should fail when GetUserIDAsUUID has a non-uuid value",
-			check: func(t *testing.T) {
+			check: func(t *testing.T) map[string]any {
 				_, err := GetUserIDAsUUID(ctxWithUser("no-uuid", "", ""))
-				assert.Error(t, err)
+				failsResult := err != nil
+				return map[string]any{
+					"fails": failsResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"fails": true,
 			},
 		},
 		{
 			name: "should fail when GetComplexIDAsUUID has a non-uuid value",
-			check: func(t *testing.T) {
+			check: func(t *testing.T) map[string]any {
 				_, err := GetComplexIDAsUUID(ctxWithUser("", "no-uuid", ""))
-				assert.Error(t, err)
+				failsResult := err != nil
+				return map[string]any{
+					"fails": failsResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"fails": true,
 			},
 		},
 		{
 			name: "should not count a non-string value as the user when it sits under the same key",
-			check: func(t *testing.T) {
-				assert.Empty(t, GetUserID(context.WithValue(empty, UserIDKey, 42)))
+			check: func(t *testing.T) map[string]any {
+				emptyUserIDResult := len(GetUserID(context.WithValue(empty, UserIDKey, 42))) == 0
+				return map[string]any{
+					"emptyUserID": emptyUserIDResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"emptyUserID": true,
 			},
 		},
 		{
 			name: "should return the user as uuid when the context has a valid user",
-			check: func(t *testing.T) {
+			check: func(t *testing.T) map[string]any {
 				got, err := GetUserIDAsUUID(ctxWithUser(user, "", ""))
 
 				require.NoError(t, err)
-				assert.Equal(t, user, got.String())
+				returnsUserResult := got.String() == user
+				return map[string]any{
+					"returnsUser": returnsUserResult,
+				}
+			},
+			expectedResponse: map[string]any{
+				"returnsUser": true,
 			},
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.check(t)
+			response := tc.check(t)
+
+			assert.Equal(t, tc.expectedResponse, response)
 		})
 	}
 }
@@ -1235,18 +1368,21 @@ func TestRequireStaffMiddleware_MW14(t *testing.T) {
 			ctx:            ctxWithUser("", cx, "GUARD"),
 			checker:        &stub.StaffChecker{OK: true},
 			expectedStatus: 401,
+			expectedCalls:  0,
 		},
 		{
 			name:           "should return 401 when the user is not a uuid",
 			ctx:            ctxWithUser("x", cx, "GUARD"),
 			checker:        &stub.StaffChecker{OK: true},
 			expectedStatus: 401,
+			expectedCalls:  0,
 		},
 		{
 			name:           "should return 400 when the complex in the context is not a uuid",
 			ctx:            ctxWithUser(user, "x", "GUARD"),
 			checker:        &stub.StaffChecker{OK: true},
 			expectedStatus: 400,
+			expectedCalls:  0,
 		},
 		{
 			name:           "should return 403 when the user is not staff of the complex",

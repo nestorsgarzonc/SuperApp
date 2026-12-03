@@ -26,9 +26,11 @@ func TestCreateQRBatch_GSE1(t *testing.T) {
 		expectedSingleCreates int
 	}{
 		{
-			name:      "should return ErrUnavailable and write nothing when the QR system fails on the 4th code",
-			quantity:  10,
-			failAfter: 3, // emite 3 códigos y el 4.º falla
+			name:                  "should return ErrUnavailable and write nothing when the QR system fails on the 4th code",
+			quantity:              10,
+			failAfter:             3, // emite 3 códigos y el 4.º falla
+			expectedTxCalls:       0,
+			expectedSingleCreates: 0,
 		},
 	}
 
@@ -56,10 +58,11 @@ func TestCreateQRBatch_GSE2(t *testing.T) {
 		expectedSingleCreates int
 	}{
 		{
-			name:            "should insert 25 grants with unique codes in one transaction when the QR system works",
-			quantity:        25,
-			expectedGrants:  25,
-			expectedTxCalls: 1,
+			name:                  "should insert 25 grants with unique codes in one transaction when the QR system works",
+			quantity:              25,
+			expectedGrants:        25,
+			expectedTxCalls:       1,
+			expectedSingleCreates: 0,
 		},
 	}
 

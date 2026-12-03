@@ -78,6 +78,7 @@ func TestBreaker_CBE03(t *testing.T) {
 			name:          "should reject with CIRCUIT_OPEN without calling the dependency when the circuit is open",
 			openFor:       10 * time.Second,
 			expectedCause: CauseCircuitOpen,
+			expectedCalls: 0,
 		},
 	}
 
@@ -198,6 +199,7 @@ func TestBreaker_CBE07(t *testing.T) {
 		{
 			name:               "should reject a second call and close afterwards when a probe is in flight",
 			expectedFinalState: Closed,
+			expectedCalls:      0,
 		},
 	}
 
@@ -236,9 +238,10 @@ func TestBreaker_CBE08(t *testing.T) {
 		expectedFailures int
 	}{
 		{
-			name:          "should return context.Canceled and not count a failure when the client hangs up",
-			expectedErr:   context.Canceled,
-			expectedState: Closed,
+			name:             "should return context.Canceled and not count a failure when the client hangs up",
+			expectedErr:      context.Canceled,
+			expectedState:    Closed,
+			expectedFailures: 0,
 		},
 	}
 
@@ -265,9 +268,10 @@ func TestBreaker_CBE09(t *testing.T) {
 		expectedCalls int32
 	}{
 		{
-			name:        "should reject 200 concurrent calls within 40ms without touching the dependency when the circuit is open",
-			concurrent:  200,
-			maxDuration: 40 * time.Millisecond,
+			name:          "should reject 200 concurrent calls within 40ms without touching the dependency when the circuit is open",
+			concurrent:    200,
+			maxDuration:   40 * time.Millisecond,
+			expectedCalls: 0,
 		},
 	}
 
@@ -334,9 +338,14 @@ func TestSystem_CBE10(t *testing.T) {
 func TestBreaker_CBE11(t *testing.T) {
 	testCases := []struct {
 		name string
+
+		expectedStateAfterCooldown State
+		expectedStateAfterProbe    State
 	}{
 		{
-			name: "should report HALF_OPEN once the cool-down is over and close after a successful probe",
+			name:                       "should report HALF_OPEN once the cool-down is over and close after a successful probe",
+			expectedStateAfterCooldown: HalfOpen,
+			expectedStateAfterProbe:    Closed,
 		},
 	}
 
@@ -351,10 +360,10 @@ func TestBreaker_CBE11(t *testing.T) {
 			clk.Advance(11 * time.Second)
 
 			st = b.Status()
-			assert.Equal(t, HalfOpen, st.State, "after the cool-down the status must invite a probe")
+			assert.Equal(t, tc.expectedStateAfterCooldown, st.State, "after the cool-down the status must invite a probe")
 			assert.Zero(t, st.RetryAfter)
 			assert.NoError(t, b.Do(context.Background(), ok))
-			assert.Equal(t, Closed, b.Status().State, "probe should close the circuit")
+			assert.Equal(t, tc.expectedStateAfterProbe, b.Status().State, "probe should close the circuit")
 		})
 	}
 }
@@ -362,9 +371,14 @@ func TestBreaker_CBE11(t *testing.T) {
 func TestSystem_CBE12(t *testing.T) {
 	testCases := []struct {
 		name string
+
+		expectedStateAfterCooldown string
+		expectedStateAfterProbe    string
 	}{
 		{
-			name: "should recover the public availability through HALF_OPEN to CLOSED when the cool-down passes and the probe works",
+			name:                       "should recover the public availability through HALF_OPEN to CLOSED when the cool-down passes and the probe works",
+			expectedStateAfterCooldown: "HALF_OPEN",
+			expectedStateAfterProbe:    "CLOSED",
 		},
 	}
 
@@ -383,12 +397,12 @@ func TestSystem_CBE12(t *testing.T) {
 
 			a := sys.Availability()
 			assert.True(t, a.Available, "clients must be told to retry once the cool-down is over")
-			assert.Equal(t, "HALF_OPEN", a.State)
+			assert.Equal(t, tc.expectedStateAfterCooldown, a.State)
 			_, err := sys.Issue(context.Background())
 			assert.NoError(t, err, "the probe should succeed")
 			a = sys.Availability()
 			assert.True(t, a.Available)
-			assert.Equal(t, "CLOSED", a.State, "should be CLOSED after a successful probe")
+			assert.Equal(t, tc.expectedStateAfterProbe, a.State, "should be CLOSED after a successful probe")
 		})
 	}
 }
@@ -404,10 +418,11 @@ func TestBreaker_CBE13(t *testing.T) {
 		expectedFailures int
 	}{
 		{
-			name:          "should reject with OVERLOADED without counting a failure when all slots are busy",
-			maxConcurrent: 2,
-			expectedCause: CauseOverloaded,
-			expectedState: Closed,
+			name:             "should reject with OVERLOADED without counting a failure when all slots are busy",
+			maxConcurrent:    2,
+			expectedCause:    CauseOverloaded,
+			expectedState:    Closed,
+			expectedFailures: 0,
 		},
 	}
 
@@ -451,10 +466,13 @@ func TestBreaker_CBE14(t *testing.T) {
 	testCases := []struct {
 		name    string
 		timeout time.Duration
+
+		expectedDeadlock bool
 	}{
 		{
-			name:    "should not deadlock when the onChange callback re-enters the breaker",
-			timeout: 2 * time.Second,
+			name:             "should not deadlock when the onChange callback re-enters the breaker",
+			timeout:          2 * time.Second,
+			expectedDeadlock: false,
 		},
 	}
 
@@ -469,11 +487,13 @@ func TestBreaker_CBE14(t *testing.T) {
 
 			go func() { _ = b.Do(context.Background(), fail) }()
 
+			deadlocked := false
 			select {
 			case <-done:
 			case <-time.After(tc.timeout):
-				assert.Fail(t, "onChange deadlocked: callbacks must run after the lock is released")
+				deadlocked = true
 			}
+			assert.Equal(t, tc.expectedDeadlock, deadlocked, "callbacks must run after the lock is released")
 		})
 	}
 }
@@ -486,9 +506,10 @@ func TestBreaker_CBE15(t *testing.T) {
 		expectedInflight int
 	}{
 		{
-			name:          "should leave the in-flight counter at zero when mixed successes, failures and timeouts finish",
-			calls:         100,
-			maxConcurrent: 3,
+			name:             "should leave the in-flight counter at zero when mixed successes, failures and timeouts finish",
+			calls:            100,
+			maxConcurrent:    3,
+			expectedInflight: 0,
 		},
 	}
 

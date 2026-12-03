@@ -81,10 +81,15 @@ func TestRevoked_RV03(t *testing.T) {
 	testCases := []struct {
 		name string
 		ttl  time.Duration
+
+		expectedBefore bool
+		expectedAfter  bool
 	}{
 		{
-			name: "should return true before the ttl and false after it when the revocation expires",
-			ttl:  15 * time.Minute,
+			name:           "should return true before the ttl and false after it when the revocation expires",
+			ttl:            15 * time.Minute,
+			expectedBefore: true,
+			expectedAfter:  false,
 		},
 	}
 
@@ -98,8 +103,8 @@ func TestRevoked_RV03(t *testing.T) {
 			mr.FastForward(tc.ttl)
 			after, _ := r.Revoked(context.Background(), "s1")
 
-			assert.True(t, before, "must be revoked before the ttl")
-			assert.False(t, after, "must not stay revoked after the ttl")
+			assert.Equal(t, tc.expectedBefore, before)
+			assert.Equal(t, tc.expectedAfter, after)
 		})
 	}
 }
@@ -107,9 +112,14 @@ func TestRevoked_RV03(t *testing.T) {
 func TestRevoked_RV04(t *testing.T) {
 	testCases := []struct {
 		name string
+
+		expectedRevoked bool
+		expectedErr     bool
 	}{
 		{
-			name: "should return the error and false when redis is down",
+			name:            "should return the error and false when redis is down",
+			expectedRevoked: false,
+			expectedErr:     true,
 		},
 	}
 
@@ -120,8 +130,8 @@ func TestRevoked_RV04(t *testing.T) {
 
 			got, err := r.Revoked(context.Background(), "s1")
 
-			assert.Error(t, err)
-			assert.False(t, got)
+			assert.Equal(t, tc.expectedErr, err != nil)
+			assert.Equal(t, tc.expectedRevoked, got)
 		})
 	}
 }

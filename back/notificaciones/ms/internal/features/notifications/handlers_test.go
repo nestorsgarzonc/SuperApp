@@ -42,6 +42,7 @@ func TestHandler_Inbox(t *testing.T) {
 				assert.Equal(t, 10, svc.gotLimit)
 				assert.Equal(t, []string{"ASSEMBLIES", "VOTES"}, svc.gotGroups)
 			},
+			expectedNoLeak: "",
 		},
 		{
 			name:           "should return 422 when the complex header is missing",
@@ -49,6 +50,7 @@ func TestHandler_Inbox(t *testing.T) {
 			path:           "/users/me/notifications",
 			svc:            &fakeService{},
 			expectedStatus: http.StatusUnprocessableEntity,
+			expectedNoLeak: "",
 		},
 		{
 			name:           "should return 500 without leaking the cause when the service fails internally",
@@ -137,12 +139,14 @@ func TestHandler_Dispatch(t *testing.T) {
 			body:           `{not json`,
 			svc:            &dispatchService{},
 			expectedStatus: http.StatusUnprocessableEntity,
+			expectedInput:  nil,
 		},
 		{
 			name:           "should return 422 when the service rejects the category",
 			body:           `{}`,
 			svc:            &dispatchService{err: apperr.Field("category", "Unknown category")},
 			expectedStatus: http.StatusUnprocessableEntity,
+			expectedInput:  nil,
 		},
 	}
 

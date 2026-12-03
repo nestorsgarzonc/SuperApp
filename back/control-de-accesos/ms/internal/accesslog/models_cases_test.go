@@ -1,6 +1,8 @@
 package accesslog
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,39 +17,47 @@ func TestCreateRequestValidate_AL02(t *testing.T) {
 		movement string
 		result   string
 		valid    bool
+
+		expectedErrorFields []string
 	}{
 		{
-			name:     "should be valid when an entry is authorized",
-			movement: MovementEntry,
-			result:   ResultAuthorized,
-			valid:    true,
+			name:                "should be valid when an entry is authorized",
+			movement:            MovementEntry,
+			result:              ResultAuthorized,
+			valid:               true,
+			expectedErrorFields: []string{},
 		},
 		{
-			name:     "should fail on result when an entry is denied",
-			movement: MovementEntry,
-			result:   ResultDenied,
+			name:                "should fail on result when an entry is denied",
+			movement:            MovementEntry,
+			result:              ResultDenied,
+			expectedErrorFields: []string{"result"},
 		},
 		{
-			name:     "should be valid when an exit is authorized",
-			movement: MovementExit,
-			result:   ResultAuthorized,
-			valid:    true,
+			name:                "should be valid when an exit is authorized",
+			movement:            MovementExit,
+			result:              ResultAuthorized,
+			valid:               true,
+			expectedErrorFields: []string{},
 		},
 		{
-			name:     "should fail on result when an exit is denied",
-			movement: MovementExit,
-			result:   ResultDenied,
+			name:                "should fail on result when an exit is denied",
+			movement:            MovementExit,
+			result:              ResultDenied,
+			expectedErrorFields: []string{"result"},
 		},
 		{
-			name:     "should fail on result when an attempt is authorized",
-			movement: MovementAttempt,
-			result:   ResultAuthorized,
+			name:                "should fail on result when an attempt is authorized",
+			movement:            MovementAttempt,
+			result:              ResultAuthorized,
+			expectedErrorFields: []string{"result"},
 		},
 		{
-			name:     "should be valid when an attempt is denied",
-			movement: MovementAttempt,
-			result:   ResultDenied,
-			valid:    true,
+			name:                "should be valid when an attempt is denied",
+			movement:            MovementAttempt,
+			result:              ResultDenied,
+			valid:               true,
+			expectedErrorFields: []string{},
 		},
 	}
 
@@ -58,12 +68,7 @@ func TestCreateRequestValidate_AL02(t *testing.T) {
 
 			errs := r.validate(now)
 
-			if tc.valid {
-				assert.Empty(t, errs)
-				return
-			}
-			assert.Len(t, errs, 1)
-			assert.Len(t, errs["result"], 1)
+			assert.ElementsMatch(t, tc.expectedErrorFields, slices.Collect(maps.Keys(errs)))
 		})
 	}
 }
@@ -81,50 +86,60 @@ func TestCreateRequestValidate_AL03(t *testing.T) {
 		field string
 		bytes int
 		valid bool
+
+		expectedErrorFields []string
 	}{
 		{
-			name:  "should be valid when visitor_name has 200 bytes",
-			field: "visitor_name",
-			bytes: 200,
-			valid: true,
+			name:                "should be valid when visitor_name has 200 bytes",
+			field:               "visitor_name",
+			bytes:               200,
+			valid:               true,
+			expectedErrorFields: []string{},
 		},
 		{
-			name:  "should fail only on visitor_name when it has 201 bytes",
-			field: "visitor_name",
-			bytes: 201,
+			name:                "should fail only on visitor_name when it has 201 bytes",
+			field:               "visitor_name",
+			bytes:               201,
+			expectedErrorFields: []string{"visitor_name"},
 		},
 		{
-			name:  "should be valid when unit_label has 200 bytes",
-			field: "unit_label",
-			bytes: 200,
-			valid: true,
+			name:                "should be valid when unit_label has 200 bytes",
+			field:               "unit_label",
+			bytes:               200,
+			valid:               true,
+			expectedErrorFields: []string{},
 		},
 		{
-			name:  "should fail only on unit_label when it has 201 bytes",
-			field: "unit_label",
-			bytes: 201,
+			name:                "should fail only on unit_label when it has 201 bytes",
+			field:               "unit_label",
+			bytes:               201,
+			expectedErrorFields: []string{"unit_label"},
 		},
 		{
-			name:  "should be valid when visitor_type has 200 bytes",
-			field: "visitor_type",
-			bytes: 200,
-			valid: true,
+			name:                "should be valid when visitor_type has 200 bytes",
+			field:               "visitor_type",
+			bytes:               200,
+			valid:               true,
+			expectedErrorFields: []string{},
 		},
 		{
-			name:  "should fail only on visitor_type when it has 201 bytes",
-			field: "visitor_type",
-			bytes: 201,
+			name:                "should fail only on visitor_type when it has 201 bytes",
+			field:               "visitor_type",
+			bytes:               201,
+			expectedErrorFields: []string{"visitor_type"},
 		},
 		{
-			name:  "should be valid when vehicle has 200 bytes",
-			field: "vehicle",
-			bytes: 200,
-			valid: true,
+			name:                "should be valid when vehicle has 200 bytes",
+			field:               "vehicle",
+			bytes:               200,
+			valid:               true,
+			expectedErrorFields: []string{},
 		},
 		{
-			name:  "should fail only on vehicle when it has 201 bytes",
-			field: "vehicle",
-			bytes: 201,
+			name:                "should fail only on vehicle when it has 201 bytes",
+			field:               "vehicle",
+			bytes:               201,
+			expectedErrorFields: []string{"vehicle"},
 		},
 	}
 
@@ -135,12 +150,7 @@ func TestCreateRequestValidate_AL03(t *testing.T) {
 
 			errs := r.validate(now)
 
-			if tc.valid {
-				assert.Empty(t, errs)
-				return
-			}
-			assert.Len(t, errs, 1)
-			assert.Len(t, errs[tc.field], 1)
+			assert.ElementsMatch(t, tc.expectedErrorFields, slices.Collect(maps.Keys(errs)))
 		})
 	}
 }
@@ -183,16 +193,20 @@ func TestCheckTransition_AL04(t *testing.T) {
 		expectedMsgPart string
 	}{
 		{
-			name:           "should allow an entry when there is no last movement",
-			last:           "",
-			want:           MovementEntry,
-			expectedStatus: StatusUnknown,
+			name:            "should allow an entry when there is no last movement",
+			last:            "",
+			want:            MovementEntry,
+			expectedStatus:  StatusUnknown,
+			expectedErr:     nil,
+			expectedMsgPart: "",
 		},
 		{
-			name:           "should allow an exit when there is no last movement",
-			last:           "",
-			want:           MovementExit,
-			expectedStatus: StatusUnknown,
+			name:            "should allow an exit when there is no last movement",
+			last:            "",
+			want:            MovementExit,
+			expectedStatus:  StatusUnknown,
+			expectedErr:     nil,
+			expectedMsgPart: "",
 		},
 		{
 			name:            "should return ErrAlreadyInside when entering after an entry",
@@ -203,16 +217,20 @@ func TestCheckTransition_AL04(t *testing.T) {
 			expectedMsgPart: "inside",
 		},
 		{
-			name:           "should allow an exit when the last movement was an entry",
-			last:           MovementEntry,
-			want:           MovementExit,
-			expectedStatus: StatusInside,
+			name:            "should allow an exit when the last movement was an entry",
+			last:            MovementEntry,
+			want:            MovementExit,
+			expectedStatus:  StatusInside,
+			expectedErr:     nil,
+			expectedMsgPart: "",
 		},
 		{
-			name:           "should allow an entry when the last movement was an exit",
-			last:           MovementExit,
-			want:           MovementEntry,
-			expectedStatus: StatusOutside,
+			name:            "should allow an entry when the last movement was an exit",
+			last:            MovementExit,
+			want:            MovementEntry,
+			expectedStatus:  StatusOutside,
+			expectedErr:     nil,
+			expectedMsgPart: "",
 		},
 		{
 			name:            "should return ErrAlreadyOutside when exiting after an exit",

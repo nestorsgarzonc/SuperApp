@@ -85,10 +85,13 @@ func TestNotify_GSE6(t *testing.T) {
 	testCases := []struct {
 		name    string
 		members []uuid.UUID
+
+		expectedNotifications int
 	}{
 		{
-			name:    "should not send a notification when the actor is the only unit member",
-			members: []uuid.UUID{actor},
+			name:                  "should not send a notification when the actor is the only unit member",
+			members:               []uuid.UUID{actor},
+			expectedNotifications: 0,
 		},
 	}
 
@@ -99,11 +102,8 @@ func TestNotify_GSE6(t *testing.T) {
 
 			svc.notify(context.Background(), eventGrantCancelled, grant, &actor)
 
-			select {
-			case e := <-n.Events:
-				assert.Fail(t, "no notification expected", "got %+v", e)
-			case <-time.After(200 * time.Millisecond):
-			}
+			time.Sleep(200 * time.Millisecond)
+			assert.Len(t, n.Events, tc.expectedNotifications)
 		})
 	}
 }

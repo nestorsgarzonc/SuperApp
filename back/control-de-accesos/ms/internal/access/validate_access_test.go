@@ -57,18 +57,31 @@ func TestVA02_MetodoNoSoportado(t *testing.T) {
 	testCases := []struct {
 		name   string
 		method string
+
+		expectedErr         error
+		expectedResponse    *ValidateAccessResponse
+		expectedAuditResult string
 	}{
 		{
-			name:   "should return ErrUnsupportedMethod when the method is empty",
-			method: "",
+			name:                "should return ErrUnsupportedMethod when the method is empty",
+			method:              "",
+			expectedErr:         ErrUnsupportedMethod,
+			expectedResponse:    nil,
+			expectedAuditResult: audit.ResultDenied,
 		},
 		{
-			name:   "should return ErrUnsupportedMethod when the method is lowercase",
-			method: "qr",
+			name:                "should return ErrUnsupportedMethod when the method is lowercase",
+			method:              "qr",
+			expectedErr:         ErrUnsupportedMethod,
+			expectedResponse:    nil,
+			expectedAuditResult: audit.ResultDenied,
 		},
 		{
-			name:   "should return ErrUnsupportedMethod when the method is FACE",
-			method: "FACE",
+			name:                "should return ErrUnsupportedMethod when the method is FACE",
+			method:              "FACE",
+			expectedErr:         ErrUnsupportedMethod,
+			expectedResponse:    nil,
+			expectedAuditResult: audit.ResultDenied,
 		},
 	}
 
@@ -79,10 +92,10 @@ func TestVA02_MetodoNoSoportado(t *testing.T) {
 
 			resp, err := w.svc.ValidateAccess(w.ctx(), ValidateAccessRequest{Method: tc.method})
 
-			assert.ErrorIs(t, err, ErrUnsupportedMethod)
-			assert.Nil(t, resp)
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedResponse, resp)
 			e := w.aud.Only(t)
-			assert.Equal(t, audit.ResultDenied, e.Result)
+			assert.Equal(t, tc.expectedAuditResult, e.Result)
 			require.NotNil(t, e.ComplexID)
 			assert.Equal(t, w.complexID, *e.ComplexID)
 		})
@@ -94,14 +107,24 @@ func TestVA03_QRSinCodigo(t *testing.T) {
 	testCases := []struct {
 		name    string
 		request ValidateAccessRequest
+
+		expectedErr         error
+		expectedResponse    *ValidateAccessResponse
+		expectedAuditResult string
 	}{
 		{
-			name:    "should return ErrQRCodeRequired when the QR code is nil",
-			request: ValidateAccessRequest{Method: MethodQR},
+			name:                "should return ErrQRCodeRequired when the QR code is nil",
+			request:             ValidateAccessRequest{Method: MethodQR},
+			expectedErr:         ErrQRCodeRequired,
+			expectedResponse:    nil,
+			expectedAuditResult: audit.ResultDenied,
 		},
 		{
-			name:    "should return ErrQRCodeRequired when the QR code is empty",
-			request: ValidateAccessRequest{Method: MethodQR, QRCode: &empty},
+			name:                "should return ErrQRCodeRequired when the QR code is empty",
+			request:             ValidateAccessRequest{Method: MethodQR, QRCode: &empty},
+			expectedErr:         ErrQRCodeRequired,
+			expectedResponse:    nil,
+			expectedAuditResult: audit.ResultDenied,
 		},
 	}
 
@@ -112,11 +135,11 @@ func TestVA03_QRSinCodigo(t *testing.T) {
 
 			resp, err := w.svc.ValidateAccess(w.ctx(), tc.request)
 
-			assert.ErrorIs(t, err, ErrQRCodeRequired)
-			assert.Nil(t, resp)
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedResponse, resp)
 			_, scanned := w.qr.Counts()
 			assert.Zero(t, scanned, "el lector QR no debe consultarse sin codigo")
-			assert.Equal(t, audit.ResultDenied, w.aud.Only(t).Result)
+			assert.Equal(t, tc.expectedAuditResult, w.aud.Only(t).Result)
 		})
 	}
 }
@@ -219,16 +242,23 @@ func TestVA07_FalloDeBDSePropaga(t *testing.T) {
 		name    string
 		failing string
 		request ValidateAccessRequest
+
+		expectedErr      error
+		expectedResponse *ValidateAccessResponse
 	}{
 		{
-			name:    "should propagate the error without a response when the QR lookup fails",
-			failing: "GetAccessGrantByQRHash",
-			request: qrReq("x"),
+			name:             "should propagate the error without a response when the QR lookup fails",
+			failing:          "GetAccessGrantByQRHash",
+			request:          qrReq("x"),
+			expectedErr:      boom,
+			expectedResponse: nil,
 		},
 		{
-			name:    "should propagate the error without a response when the PRE_AUTH lookup fails",
-			failing: "GetActiveAccessGrantsByVisitorID",
-			request: preReq("123"),
+			name:             "should propagate the error without a response when the PRE_AUTH lookup fails",
+			failing:          "GetActiveAccessGrantsByVisitorID",
+			request:          preReq("123"),
+			expectedErr:      boom,
+			expectedResponse: nil,
 		},
 	}
 
@@ -239,8 +269,8 @@ func TestVA07_FalloDeBDSePropaga(t *testing.T) {
 
 			resp, err := w.svc.ValidateAccess(w.ctx(), tc.request)
 
-			assert.ErrorIs(t, err, boom, "el error de BD debe propagarse (no Valid=false)")
-			assert.Nil(t, resp)
+			assert.ErrorIs(t, err, tc.expectedErr, "el error de BD debe propagarse (no Valid=false)")
+			assert.Equal(t, tc.expectedResponse, resp)
 		})
 	}
 }
@@ -250,14 +280,30 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 	testCases := []struct {
 		name   string
 		withQR bool
+
+		expectedValid       bool
+		expectedUnitName    string
+		expectedVisitorName string
+		expectedStatus      string
+		expectedAuditResult string
 	}{
 		{
-			name:   "should consume the grant, audit ALLOWED and notify the unit when a QR is valid",
-			withQR: true,
+			name:                "should consume the grant, audit ALLOWED and notify the unit when a QR is valid",
+			withQR:              true,
+			expectedValid:       true,
+			expectedUnitName:    "A-101",
+			expectedVisitorName: "Juan",
+			expectedStatus:      StatusUsed,
+			expectedAuditResult: audit.ResultAllowed,
 		},
 		{
-			name:   "should consume the grant, audit ALLOWED and notify the unit when no QR reader is wired",
-			withQR: false,
+			name:                "should consume the grant, audit ALLOWED and notify the unit when no QR reader is wired",
+			withQR:              false,
+			expectedValid:       true,
+			expectedUnitName:    "A-101",
+			expectedVisitorName: "Juan",
+			expectedStatus:      StatusUsed,
+			expectedAuditResult: audit.ResultAllowed,
 		},
 	}
 
@@ -275,23 +321,23 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 
 			require.NoError(t, err)
 			require.NotNil(t, resp)
-			assert.True(t, resp.Valid)
+			assert.Equal(t, tc.expectedValid, resp.Valid)
 			require.NotNil(t, resp.UnitName)
-			assert.Equal(t, "A-101", *resp.UnitName)
+			assert.Equal(t, tc.expectedUnitName, *resp.UnitName)
 			require.NotNil(t, resp.UnitID)
 			assert.Equal(t, w.unitID, *resp.UnitID)
 			require.NotNil(t, resp.AccessGrant)
 			assert.Equal(t, g.ID, resp.AccessGrant.ID)
 			require.NotNil(t, resp.VisitorName)
-			assert.Equal(t, "Juan", *resp.VisitorName)
+			assert.Equal(t, tc.expectedVisitorName, *resp.VisitorName)
 			assert.Equal(t, 1, w.repo.count("TryMarkGrantUsed"))
 			assert.Equal(t, w.userID, w.repo.usedByArgs[0])
 			s := w.repo.snapshot(g.ID)
-			assert.Equal(t, StatusUsed, s.Status)
+			assert.Equal(t, tc.expectedStatus, s.Status)
 			require.NotNil(t, s.UsedBy)
 			assert.Equal(t, w.userID, *s.UsedBy)
 			e := w.aud.Only(t)
-			assert.Equal(t, audit.ResultAllowed, e.Result)
+			assert.Equal(t, tc.expectedAuditResult, e.Result)
 			require.NotNil(t, e.ResourceID)
 			assert.Equal(t, g.ID, *e.ResourceID)
 			ev := waitEvent(t, *n)
@@ -304,10 +350,15 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 	preAuthCases := []struct {
 		name string
 		id   string
+
+		expectedValid  bool
+		expectedStatus string
 	}{
 		{
-			name: "should consume the PRE_AUTH grant when the visitor id matches an active grant",
-			id:   "1010",
+			name:           "should consume the PRE_AUTH grant when the visitor id matches an active grant",
+			id:             "1010",
+			expectedValid:  true,
+			expectedStatus: StatusUsed,
 		},
 	}
 	for _, tc := range preAuthCases {
@@ -322,9 +373,9 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 			resp, err := w.svc.ValidateAccess(w.ctx(), preReq(tc.id))
 
 			require.NoError(t, err)
-			assert.True(t, resp.Valid)
+			assert.Equal(t, tc.expectedValid, resp.Valid)
 			assert.Equal(t, g.ID, resp.AccessGrant.ID)
-			assert.Equal(t, StatusUsed, w.repo.snapshot(g.ID).Status, "el pase PRE_AUTH debe quedar USED")
+			assert.Equal(t, tc.expectedStatus, w.repo.snapshot(g.ID).Status, "el pase PRE_AUTH debe quedar USED")
 		})
 	}
 }
@@ -336,21 +387,34 @@ func TestVA09_PaseUsadoEsAlreadyUsed(t *testing.T) {
 		name  string
 		from  time.Time
 		until time.Time
+
+		expectedReason      string
+		expectedAuditReason string
+		expectedAuditResult string
 	}{
 		{
-			name:  "should return ALREADY_USED when the used grant is inside its window",
-			from:  now.Add(-hour),
-			until: now.Add(hour),
+			name:                "should return ALREADY_USED when the used grant is inside its window",
+			from:                now.Add(-hour),
+			until:               now.Add(hour),
+			expectedReason:      ReasonAlreadyUsed,
+			expectedAuditReason: "status USED",
+			expectedAuditResult: audit.ResultDenied,
 		},
 		{
-			name:  "should return ALREADY_USED when the used grant is before its window",
-			from:  now.Add(hour),
-			until: now.Add(2 * hour),
+			name:                "should return ALREADY_USED when the used grant is before its window",
+			from:                now.Add(hour),
+			until:               now.Add(2 * hour),
+			expectedReason:      ReasonAlreadyUsed,
+			expectedAuditReason: "status USED",
+			expectedAuditResult: audit.ResultDenied,
 		},
 		{
-			name:  "should return ALREADY_USED when the used grant window already ended",
-			from:  now.Add(-2 * hour),
-			until: now.Add(-hour),
+			name:                "should return ALREADY_USED when the used grant window already ended",
+			from:                now.Add(-2 * hour),
+			until:               now.Add(-hour),
+			expectedReason:      ReasonAlreadyUsed,
+			expectedAuditReason: "status USED",
+			expectedAuditResult: audit.ResultDenied,
 		},
 	}
 
@@ -365,11 +429,11 @@ func TestVA09_PaseUsadoEsAlreadyUsed(t *testing.T) {
 
 			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
 
-			assertDenied(t, resp, err, ReasonAlreadyUsed)
+			assertDenied(t, resp, err, tc.expectedReason)
 			assert.Zero(t, w.repo.count("TryMarkGrantUsed"))
 			e := w.aud.Only(t)
-			assert.Equal(t, "status USED", e.Reason)
-			assert.Equal(t, audit.ResultDenied, e.Result)
+			assert.Equal(t, tc.expectedAuditReason, e.Reason)
+			assert.Equal(t, tc.expectedAuditResult, e.Result)
 		})
 	}
 }
@@ -652,14 +716,24 @@ func TestVA19_PreAuthSinCedula(t *testing.T) {
 	testCases := []struct {
 		name    string
 		request ValidateAccessRequest
+
+		expectedErr         error
+		expectedResponse    *ValidateAccessResponse
+		expectedAuditResult string
 	}{
 		{
-			name:    "should return ErrVisitorIDRequired when the visitor id is nil",
-			request: ValidateAccessRequest{Method: MethodPreAuth},
+			name:                "should return ErrVisitorIDRequired when the visitor id is nil",
+			request:             ValidateAccessRequest{Method: MethodPreAuth},
+			expectedErr:         ErrVisitorIDRequired,
+			expectedResponse:    nil,
+			expectedAuditResult: audit.ResultDenied,
 		},
 		{
-			name:    "should return ErrVisitorIDRequired when the visitor id is empty",
-			request: ValidateAccessRequest{Method: MethodPreAuth, VisitorIDNumber: &empty},
+			name:                "should return ErrVisitorIDRequired when the visitor id is empty",
+			request:             ValidateAccessRequest{Method: MethodPreAuth, VisitorIDNumber: &empty},
+			expectedErr:         ErrVisitorIDRequired,
+			expectedResponse:    nil,
+			expectedAuditResult: audit.ResultDenied,
 		},
 	}
 
@@ -670,9 +744,9 @@ func TestVA19_PreAuthSinCedula(t *testing.T) {
 
 			resp, err := w.svc.ValidateAccess(w.ctx(), tc.request)
 
-			assert.ErrorIs(t, err, ErrVisitorIDRequired)
-			assert.Nil(t, resp)
-			assert.Equal(t, audit.ResultDenied, w.aud.Only(t).Result)
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedResponse, resp)
+			assert.Equal(t, tc.expectedAuditResult, w.aud.Only(t).Result)
 		})
 	}
 }
@@ -768,10 +842,15 @@ func TestVA25_FallaElNombreDeLaUnidadNoBloqueaElAcceso(t *testing.T) {
 	testCases := []struct {
 		name    string
 		unitErr error
+
+		expectedValid    bool
+		expectedUnitName *string
 	}{
 		{
-			name:    "should be valid with a nil unit name and keep the unit id when the directory fails",
-			unitErr: errors.New("directory down"),
+			name:             "should be valid with a nil unit name and keep the unit id when the directory fails",
+			unitErr:          errors.New("directory down"),
+			expectedValid:    true,
+			expectedUnitName: nil,
 		},
 	}
 
@@ -785,8 +864,8 @@ func TestVA25_FallaElNombreDeLaUnidadNoBloqueaElAcceso(t *testing.T) {
 			resp, err := w.svc.ValidateAccess(w.ctx(), qrReq(*g.QRCodeHash))
 
 			require.NoError(t, err)
-			assert.True(t, resp.Valid)
-			assert.Nil(t, resp.UnitName)
+			assert.Equal(t, tc.expectedValid, resp.Valid)
+			assert.Equal(t, tc.expectedUnitName, resp.UnitName)
 			require.NotNil(t, resp.UnitID, "UnitID debe seguir presente")
 			assert.Equal(t, w.unitID, *resp.UnitID)
 		})

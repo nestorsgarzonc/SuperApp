@@ -39,18 +39,21 @@ func TestTenant(t *testing.T) {
 			timestamp:      now,
 			signed:         true,
 			expectedTenant: new(testTenant),
+			expectedErr:    nil,
 		},
 		{
-			name:        "should return ErrForbidden when the signature is invalid",
-			timestamp:   now,
-			signature:   "00",
-			expectedErr: domain.ErrForbidden,
+			name:           "should return ErrForbidden when the signature is invalid",
+			timestamp:      now,
+			signature:      "00",
+			expectedErr:    domain.ErrForbidden,
+			expectedTenant: nil,
 		},
 		{
-			name:        "should return ErrForbidden when the signature is stale",
-			timestamp:   now - 120,
-			signed:      true,
-			expectedErr: domain.ErrForbidden,
+			name:           "should return ErrForbidden when the signature is stale",
+			timestamp:      now - 120,
+			signed:         true,
+			expectedErr:    domain.ErrForbidden,
+			expectedTenant: nil,
 		},
 	}
 
@@ -78,9 +81,14 @@ func TestTenant(t *testing.T) {
 func TestTenant_NoHeader(t *testing.T) {
 	testCases := []struct {
 		name string
+
+		expectedTenant *string
+		expectedErr    error
 	}{
 		{
-			name: "should return no tenant and no error when the request has no tenant header",
+			name:           "should return no tenant and no error when the request has no tenant header",
+			expectedTenant: nil,
+			expectedErr:    nil,
 		},
 	}
 
@@ -91,8 +99,8 @@ func TestTenant_NoHeader(t *testing.T) {
 
 			tenant, err := api.Tenant(r, "user")
 
-			assert.NoError(t, err)
-			assert.Nil(t, tenant)
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedTenant, tenant)
 		})
 	}
 }
@@ -108,6 +116,7 @@ func TestTenantMemberAssertion(t *testing.T) {
 			name:         "should accept the assertion when actor, target and tenant match the signature",
 			signedTenant: testTenant,
 			params:       TenantMemberAssertionParams{ActorID: testActor, TargetID: testTarget, TenantID: testTenant},
+			expectedErr:  nil,
 		},
 		{
 			name:         "should return ErrForbidden when the assertion was signed for a different target",

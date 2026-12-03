@@ -78,30 +78,35 @@ func TestTokens_Verify(t *testing.T) {
 			token: func(t *testing.T, _ *authjwt.Tokens, path string, _ *rsa.PrivateKey) string {
 				return issue(t, loadTokens(t, path, tkIssuer, tkAudience, -time.Minute))
 			},
+			expectedValid: false,
 		},
 		{
 			name: "should reject the token when the payload is tampered",
 			token: func(t *testing.T, tokens *authjwt.Tokens, _ string, _ *rsa.PrivateKey) string {
 				return tamperSubject(t, issue(t, tokens))
 			},
+			expectedValid: false,
 		},
 		{
 			name: "should reject the token when it is signed with HS256",
 			token: func(t *testing.T, tokens *authjwt.Tokens, _ string, _ *rsa.PrivateKey) string {
 				return testutil.SignToken(t, gojwt.SigningMethodHS256, validClaims("s1"), kidOf(t, tokens), []byte("clave-simetrica-de-prueba-0123456789"))
 			},
+			expectedValid: false,
 		},
 		{
 			name: "should reject the token when the algorithm is none",
 			token: func(t *testing.T, tokens *authjwt.Tokens, _ string, _ *rsa.PrivateKey) string {
 				return testutil.SignToken(t, gojwt.SigningMethodNone, validClaims("s1"), kidOf(t, tokens), gojwt.UnsafeAllowNoneSignatureType)
 			},
+			expectedValid: false,
 		},
 		{
 			name: "should reject the token when the kid is unknown",
 			token: func(t *testing.T, _ *authjwt.Tokens, _ string, key *rsa.PrivateKey) string {
 				return testutil.SignToken(t, gojwt.SigningMethodRS256, validClaims("s1"), "otra-llave", key)
 			},
+			expectedValid: false,
 		},
 		{
 			name: "should reject the token when it is signed with another key",
@@ -109,24 +114,28 @@ func TestTokens_Verify(t *testing.T) {
 				otherPath, _ := testutil.WriteRSAKey(t, 2048)
 				return issue(t, loadTokens(t, otherPath, tkIssuer, tkAudience, time.Minute))
 			},
+			expectedValid: false,
 		},
 		{
 			name: "should reject the token when the issuer is another one",
 			token: func(t *testing.T, _ *authjwt.Tokens, path string, _ *rsa.PrivateKey) string {
 				return issue(t, loadTokens(t, path, "https://otro-emisor.example.test", tkAudience, time.Minute))
 			},
+			expectedValid: false,
 		},
 		{
 			name: "should reject the token when the audience is another one",
 			token: func(t *testing.T, _ *authjwt.Tokens, path string, _ *rsa.PrivateKey) string {
 				return issue(t, loadTokens(t, path, tkIssuer, "otra-api", time.Minute))
 			},
+			expectedValid: false,
 		},
 		{
 			name: "should reject the token when it has no session id",
 			token: func(t *testing.T, tokens *authjwt.Tokens, _ string, key *rsa.PrivateKey) string {
 				return testutil.SignToken(t, gojwt.SigningMethodRS256, validClaims(""), kidOf(t, tokens), key)
 			},
+			expectedValid: false,
 		},
 	}
 
@@ -155,8 +164,9 @@ func TestLoadTokens(t *testing.T) {
 			expectedValid: true,
 		},
 		{
-			name: "should refuse the key when it has fewer than 2048 bits",
-			bits: 1024,
+			name:          "should refuse the key when it has fewer than 2048 bits",
+			bits:          1024,
+			expectedValid: false,
 		},
 	}
 

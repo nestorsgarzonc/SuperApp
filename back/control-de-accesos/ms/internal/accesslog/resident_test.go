@@ -15,24 +15,28 @@ func TestCheckTransition_ALE3(t *testing.T) {
 		expectedErr error
 	}{
 		{
-			name: "should allow an entry when it is the first movement",
-			last: "",
-			want: MovementEntry,
+			name:        "should allow an entry when it is the first movement",
+			last:        "",
+			want:        MovementEntry,
+			expectedErr: nil,
 		},
 		{
-			name: "should allow an exit when it is the first movement",
-			last: "",
-			want: MovementExit,
+			name:        "should allow an exit when it is the first movement",
+			last:        "",
+			want:        MovementExit,
+			expectedErr: nil,
 		},
 		{
-			name: "should allow an entry when the last movement was an exit",
-			last: MovementExit,
-			want: MovementEntry,
+			name:        "should allow an entry when the last movement was an exit",
+			last:        MovementExit,
+			want:        MovementEntry,
+			expectedErr: nil,
 		},
 		{
-			name: "should allow an exit when the last movement was an entry",
-			last: MovementEntry,
-			want: MovementExit,
+			name:        "should allow an exit when the last movement was an entry",
+			last:        MovementEntry,
+			want:        MovementExit,
+			expectedErr: nil,
 		},
 		{
 			name:        "should return ErrAlreadyInside when entering while inside",
@@ -96,8 +100,9 @@ func TestResidentMovementRequestValidate_ALE5(t *testing.T) {
 		expectedField string // "" = must be valid
 	}{
 		{
-			name:    "should be valid when client_id is set and the movement is an entry",
-			request: ResidentMovementRequest{ClientID: uuid.New(), Movement: MovementEntry},
+			name:          "should be valid when client_id is set and the movement is an entry",
+			request:       ResidentMovementRequest{ClientID: uuid.New(), Movement: MovementEntry},
+			expectedField: "",
 		},
 		{
 			name:          "should fail on client_id when it is missing",

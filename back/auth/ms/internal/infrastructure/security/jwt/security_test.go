@@ -21,7 +21,8 @@ func TestTokens_Verify(t *testing.T) {
 		expectedErr     bool
 	}{
 		{
-			name: "should verify the claims and publish one JWKS key when the token is signed by the same key",
+			name:        "should verify the claims and publish one JWKS key when the token is signed by the same key",
+			expectedErr: false,
 		},
 		{
 			name:            "should reject the token when it is verified with a different key",
@@ -60,10 +61,13 @@ func TestTokens_Expiry(t *testing.T) {
 	testCases := []struct {
 		name string
 		ttl  time.Duration
+
+		expectedErr bool
 	}{
 		{
-			name: "should reject the token when its TTL is already in the past",
-			ttl:  -time.Minute,
+			name:        "should reject the token when its TTL is already in the past",
+			ttl:         -time.Minute,
+			expectedErr: true,
 		},
 	}
 
@@ -75,7 +79,7 @@ func TestTokens_Expiry(t *testing.T) {
 
 			_, err = tokens.Verify(raw)
 
-			assert.Error(t, err)
+			assert.Equal(t, tc.expectedErr, err != nil)
 		})
 	}
 }

@@ -16,41 +16,48 @@ import (
 
 func TestCategories(t *testing.T) {
 	testCases := []struct {
-		name  string
-		check func(t *testing.T)
+		name             string
+		call             func() any
+		expectedResponse any
 	}{
 		{
 			name: "should know every category when it is one of the declared ones",
-			check: func(t *testing.T) {
+			call: func() any {
+				known := []bool{}
 				for _, c := range []string{CategorySOS, CategoryCall, CategoryVisitor, CategoryReservation, CategoryVote, CategoryAccount} {
-					assert.True(t, IsKnown(c), c)
+					known = append(known, IsKnown(c))
 				}
+				return known
 			},
+			expectedResponse: []bool{true, true, true, true, true, true},
 		},
 		{
-			name: "should not know a category when it was never declared",
-			check: func(t *testing.T) {
-				assert.False(t, IsKnown("AMENITY"))
-			},
+			name:             "should not know a category when it was never declared",
+			call:             func() any { return IsKnown("AMENITY") },
+			expectedResponse: false,
 		},
 		{
-			name: "should map each category to its group when asking for GroupOf",
-			check: func(t *testing.T) {
-				assert.Equal(t, GroupIntercom, GroupOf(CategoryCall))
-				assert.Equal(t, GroupVotes, GroupOf(CategoryVote))
-			},
+			name:             "should return the intercom group when the category is a call",
+			call:             func() any { return GroupOf(CategoryCall) },
+			expectedResponse: GroupIntercom,
 		},
 		{
-			name: "should return the categories of the groups when asking for CategoriesOf",
-			check: func(t *testing.T) {
-				assert.Equal(t, []string{CategoryAssembly, CategoryVote}, CategoriesOf([]string{GroupAssemblies, GroupVotes}))
-			},
+			name:             "should return the votes group when the category is a vote",
+			call:             func() any { return GroupOf(CategoryVote) },
+			expectedResponse: GroupVotes,
+		},
+		{
+			name:             "should return the categories of the groups when asking for CategoriesOf",
+			call:             func() any { return CategoriesOf([]string{GroupAssemblies, GroupVotes}) },
+			expectedResponse: []string{CategoryAssembly, CategoryVote},
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.check(t)
+			response := tc.call()
+
+			assert.Equal(t, tc.expectedResponse, response)
 		})
 	}
 }
@@ -77,32 +84,36 @@ func TestChecker_FilterRecipients(t *testing.T) {
 			expectedQueries: 1,
 		},
 		{
-			name:       "should always deliver without hitting the database when the category is visitor",
-			category:   CategoryVisitor,
-			recipients: []uuid.UUID{muted},
-			setup:      func(repo *fake.PreferencesRepo) { repo.Set(muted, GroupAccessControl, false) },
-			expected:   []uuid.UUID{muted},
+			name:            "should always deliver without hitting the database when the category is visitor",
+			category:        CategoryVisitor,
+			recipients:      []uuid.UUID{muted},
+			setup:           func(repo *fake.PreferencesRepo) { repo.Set(muted, GroupAccessControl, false) },
+			expected:        []uuid.UUID{muted},
+			expectedQueries: 0,
 		},
 		{
-			name:       "should always deliver without hitting the database when the category is SOS",
-			category:   CategorySOS,
-			recipients: []uuid.UUID{muted},
-			setup:      func(repo *fake.PreferencesRepo) { repo.Set(muted, GroupAccessControl, false) },
-			expected:   []uuid.UUID{muted},
+			name:            "should always deliver without hitting the database when the category is SOS",
+			category:        CategorySOS,
+			recipients:      []uuid.UUID{muted},
+			setup:           func(repo *fake.PreferencesRepo) { repo.Set(muted, GroupAccessControl, false) },
+			expected:        []uuid.UUID{muted},
+			expectedQueries: 0,
 		},
 		{
-			name:       "should always deliver without hitting the database when the category is call",
-			category:   CategoryCall,
-			recipients: []uuid.UUID{muted},
-			setup:      func(repo *fake.PreferencesRepo) { repo.Set(muted, GroupIntercom, false) },
-			expected:   []uuid.UUID{muted},
+			name:            "should always deliver without hitting the database when the category is call",
+			category:        CategoryCall,
+			recipients:      []uuid.UUID{muted},
+			setup:           func(repo *fake.PreferencesRepo) { repo.Set(muted, GroupIntercom, false) },
+			expected:        []uuid.UUID{muted},
+			expectedQueries: 0,
 		},
 		{
-			name:       "should always deliver without hitting the database when the category is account",
-			category:   CategoryAccount,
-			recipients: []uuid.UUID{muted},
-			setup:      func(repo *fake.PreferencesRepo) { repo.Set(muted, GroupSystem, false) },
-			expected:   []uuid.UUID{muted},
+			name:            "should always deliver without hitting the database when the category is account",
+			category:        CategoryAccount,
+			recipients:      []uuid.UUID{muted},
+			setup:           func(repo *fake.PreferencesRepo) { repo.Set(muted, GroupSystem, false) },
+			expected:        []uuid.UUID{muted},
+			expectedQueries: 0,
 		},
 		{
 			name:            "should fail open and deliver to everyone when the repository errors",
@@ -189,37 +200,44 @@ func TestService_UpdatePreferences(t *testing.T) {
 				{Group: GroupVotes, Enabled: testutil.Ptr(false)},
 				{Group: GroupReservations, Enabled: testutil.Ptr(true)},
 			}},
-			expectedRows: map[string]bool{GroupVotes: false, GroupReservations: true},
+			expectedRows:       map[string]bool{GroupVotes: false, GroupReservations: true},
+			expectedValidation: false,
 		},
 		{
 			name:               "should return a validation error when the request is empty",
 			request:            UpdatePreferencesRequest{},
 			expectedValidation: true,
+			expectedRows:       nil,
 		},
 		{
 			name:               "should return a validation error when the access control group is locked",
 			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupAccessControl, Enabled: testutil.Ptr(false)}}},
 			expectedValidation: true,
+			expectedRows:       nil,
 		},
 		{
 			name:               "should return a validation error when the intercom group is locked",
 			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupIntercom, Enabled: testutil.Ptr(false)}}},
 			expectedValidation: true,
+			expectedRows:       nil,
 		},
 		{
 			name:               "should return a validation error when the group is the system group",
 			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupSystem, Enabled: testutil.Ptr(false)}}},
 			expectedValidation: true,
+			expectedRows:       nil,
 		},
 		{
 			name:               "should return a validation error when the group is unknown",
 			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: "NOPE", Enabled: testutil.Ptr(false)}}},
 			expectedValidation: true,
+			expectedRows:       nil,
 		},
 		{
 			name:               "should return a validation error when enabled is missing",
 			request:            UpdatePreferencesRequest{Preferences: []PreferenceUpdate{{Group: GroupVotes}}},
 			expectedValidation: true,
+			expectedRows:       nil,
 		},
 	}
 

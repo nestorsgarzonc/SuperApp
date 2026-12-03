@@ -236,9 +236,16 @@ func TestRedisAllow_RL07(t *testing.T) {
 func TestRedisAllow_RL08(t *testing.T) {
 	testCases := []struct {
 		name string
+
+		expectedAllowed bool
+		expectedRetry   time.Duration
+		expectedErr     bool
 	}{
 		{
-			name: "should allow the request and return the error when redis is down",
+			name:            "should allow the request and return the error when redis is down",
+			expectedAllowed: true,
+			expectedRetry:   0,
+			expectedErr:     true,
 		},
 	}
 
@@ -249,9 +256,9 @@ func TestRedisAllow_RL08(t *testing.T) {
 
 			ok, retry, err := l.Allow(context.Background(), "k", 1, time.Minute)
 
-			assert.True(t, ok)
-			assert.Zero(t, retry)
-			assert.Error(t, err)
+			assert.Equal(t, tc.expectedAllowed, ok)
+			assert.Equal(t, tc.expectedRetry, retry)
+			assert.Equal(t, tc.expectedErr, err != nil)
 		})
 	}
 }

@@ -27,6 +27,7 @@ func TestMiddleware(t *testing.T) {
 			expectedReached:     false,
 			expectedStatus:      http.StatusNoContent,
 			expectedAllowOrigin: "*",
+			expectedCredentials: "",
 		},
 		{
 			name:                "should allow any origin without credentials when the request has an Origin",
@@ -38,10 +39,12 @@ func TestMiddleware(t *testing.T) {
 			expectedCredentials: "",
 		},
 		{
-			name:            "should leave the response untouched when the request has no Origin",
-			method:          http.MethodPost,
-			expectedReached: true,
-			expectedStatus:  http.StatusOK,
+			name:                "should leave the response untouched when the request has no Origin",
+			method:              http.MethodPost,
+			expectedReached:     true,
+			expectedStatus:      http.StatusOK,
+			expectedAllowOrigin: "",
+			expectedCredentials: "",
 		},
 	}
 

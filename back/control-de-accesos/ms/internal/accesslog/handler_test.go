@@ -237,9 +237,11 @@ func TestCreate_AL05fg(t *testing.T) {
 		expectedLogMsg   string
 	}{
 		{
-			name:           "should return 201 when there is no auditor",
-			setup:          func(f *fixture, _ *logSpy) { f.h.auditor = nil },
-			expectedStatus: http.StatusCreated,
+			name:             "should return 201 when there is no auditor",
+			setup:            func(f *fixture, _ *logSpy) { f.h.auditor = nil },
+			expectedStatus:   http.StatusCreated,
+			expectedLogCount: 0,
+			expectedLogMsg:   "",
 		},
 		{
 			name: "should return 201 and log the failure when the audit write fails",
@@ -319,8 +321,9 @@ func TestList_AL07a(t *testing.T) {
 			expectedLimit: 100,
 		},
 		{
-			name:  "should return 422 when limit is 0",
-			query: "limit=0",
+			name:          "should return 422 when limit is 0",
+			query:         "limit=0",
+			expectedLimit: 0,
 		},
 		{
 			name:          "should accept limit 1 when it is the lower bound",
@@ -335,16 +338,19 @@ func TestList_AL07a(t *testing.T) {
 			expectedLimit: 500,
 		},
 		{
-			name:  "should return 422 when limit is 501",
-			query: "limit=501",
+			name:          "should return 422 when limit is 501",
+			query:         "limit=501",
+			expectedLimit: 0,
 		},
 		{
-			name:  "should return 422 when limit is not a number",
-			query: "limit=abc",
+			name:          "should return 422 when limit is not a number",
+			query:         "limit=abc",
+			expectedLimit: 0,
 		},
 		{
-			name:  "should return 422 when limit is negative",
-			query: "limit=-1",
+			name:          "should return 422 when limit is negative",
+			query:         "limit=-1",
+			expectedLimit: 0,
 		},
 	}
 
@@ -378,8 +384,9 @@ func TestList_AL07b(t *testing.T) {
 		expectedField string // "" = filtros válidos
 	}{
 		{
-			name:  "should pass the filters to the repository when they are valid",
-			query: "from=" + enc(from) + "&to=" + enc(to) + "&movement=EXIT&result=AUTHORIZED&subject=VISITOR",
+			name:          "should pass the filters to the repository when they are valid",
+			query:         "from=" + enc(from) + "&to=" + enc(to) + "&movement=EXIT&result=AUTHORIZED&subject=VISITOR",
+			expectedField: "",
 		},
 		{
 			name:          "should return 422 on from when it is not RFC3339",
@@ -457,9 +464,10 @@ func TestList_AL07c(t *testing.T) {
 		expectedRepoCalls int
 	}{
 		{
-			name:           "should return 422 without calling the repository when the complex is missing",
-			ctx:            func(*fixture) context.Context { return context.Background() },
-			expectedStatus: http.StatusUnprocessableEntity,
+			name:              "should return 422 without calling the repository when the complex is missing",
+			ctx:               func(*fixture) context.Context { return context.Background() },
+			expectedStatus:    http.StatusUnprocessableEntity,
+			expectedRepoCalls: 0,
 		},
 		{
 			name:              "should return 500 when the repository fails",

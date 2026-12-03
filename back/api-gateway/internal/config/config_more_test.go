@@ -47,9 +47,10 @@ func TestLoad_ServiceURLs_CF04(t *testing.T) {
 			expectedErr: true,
 		},
 		{
-			name:  "should accept AUTH_URL when it is https",
-			key:   "AUTH_URL",
-			value: "https://svc.internal:443/base",
+			name:        "should accept AUTH_URL when it is https",
+			key:         "AUTH_URL",
+			value:       "https://svc.internal:443/base",
+			expectedErr: false,
 		},
 		{
 			name:        "should fail naming CONTROL_ACCESOS_URL when it is empty",
@@ -82,9 +83,10 @@ func TestLoad_ServiceURLs_CF04(t *testing.T) {
 			expectedErr: true,
 		},
 		{
-			name:  "should accept CONTROL_ACCESOS_URL when it is https",
-			key:   "CONTROL_ACCESOS_URL",
-			value: "https://svc.internal:443/base",
+			name:        "should accept CONTROL_ACCESOS_URL when it is https",
+			key:         "CONTROL_ACCESOS_URL",
+			value:       "https://svc.internal:443/base",
+			expectedErr: false,
 		},
 		{
 			name:        "should fail naming NOTIFICACIONES_URL when it is empty",
@@ -117,9 +119,10 @@ func TestLoad_ServiceURLs_CF04(t *testing.T) {
 			expectedErr: true,
 		},
 		{
-			name:  "should accept NOTIFICACIONES_URL when it is https",
-			key:   "NOTIFICACIONES_URL",
-			value: "https://svc.internal:443/base",
+			name:        "should accept NOTIFICACIONES_URL when it is https",
+			key:         "NOTIFICACIONES_URL",
+			value:       "https://svc.internal:443/base",
+			expectedErr: false,
 		},
 	}
 
@@ -146,8 +149,9 @@ func TestLoad_TenantSecret_CF05(t *testing.T) {
 		expectedErr bool
 	}{
 		{
-			name:   "should accept an empty secret when no tenant is sent",
-			secret: "",
+			name:        "should accept an empty secret when no tenant is sent",
+			secret:      "",
+			expectedErr: false,
 		},
 		{
 			name:        "should fail when the secret has 31 bytes",
@@ -155,8 +159,9 @@ func TestLoad_TenantSecret_CF05(t *testing.T) {
 			expectedErr: true,
 		},
 		{
-			name:   "should accept the secret when it has 32 bytes",
-			secret: strings.Repeat("k", 32),
+			name:        "should accept the secret when it has 32 bytes",
+			secret:      strings.Repeat("k", 32),
+			expectedErr: false,
 		},
 	}
 
@@ -195,8 +200,9 @@ func TestLoad_NumericValues_CF06(t *testing.T) {
 			expectedErr: true,
 		},
 		{
-			name:  "should accept the value when it is 1",
-			value: "1",
+			name:        "should accept the value when it is 1",
+			value:       "1",
+			expectedErr: false,
 		},
 	}
 
@@ -216,25 +222,19 @@ func TestLoad_NumericValues_CF06(t *testing.T) {
 
 func TestLoad_DefaultsAndExplicitValues_CF07(t *testing.T) {
 	testCases := []struct {
-		name   string
-		env    map[string]string
-		assert func(t *testing.T, c Config)
+		name             string
+		env              map[string]string
+		expectedResponse Config
 	}{
 		{
 			name: "should use the documented defaults when only the required variables are set",
-			assert: func(t *testing.T, c Config) {
-				assert.Equal(t, "8080", c.Port)
-				assert.Equal(t, "superapp-api", c.AuthAudience)
-				assert.Equal(t, 10, c.PublicRatePerMin)
-				assert.EqualValues(t, 1<<20, c.MaxBodyBytes)
-				assert.Equal(t, 30*time.Second, c.UpstreamTimeout)
-				assert.Equal(t, time.Minute, c.RoleCacheTTL)
-				assert.False(t, c.TrustForwardedFor)
-				assert.False(t, c.ExposeDevRoutes)
-				assert.False(t, c.IsDevelopment())
-				assert.Empty(t, c.CORSAllowedOrigins)
-				assert.Equal(t, "a", c.ControlDeAccesos.Secret)
-				assert.Empty(t, c.Auth.Secret)
+			expectedResponse: Config{
+				Port:             "8080",
+				AuthAudience:     "superapp-api",
+				PublicRatePerMin: 10,
+				MaxBodyBytes:     1 << 20,
+				UpstreamTimeout:  30 * time.Second,
+				RoleCacheTTL:     time.Minute,
 			},
 		},
 		{
@@ -248,21 +248,21 @@ func TestLoad_DefaultsAndExplicitValues_CF07(t *testing.T) {
 				"EXPOSE_DEV_ROUTES":        "1",
 				"UPSTREAM_TIMEOUT_SECONDS": "5",
 			},
-			assert: func(t *testing.T, c Config) {
-				assert.Equal(t, "9000", c.Port)
-				assert.Equal(t, "http://keys/jwks", c.AuthJWKSURL)
-				assert.Equal(t, []string{"http://a.example", "http://b.example"}, c.CORSAllowedOrigins)
-				assert.True(t, c.TrustForwardedFor)
-				assert.True(t, c.ExposeDevRoutes)
-				assert.Equal(t, 5*time.Second, c.UpstreamTimeout)
-				assert.True(t, c.IsDevelopment())
+			expectedResponse: Config{
+				Env:                "development",
+				Port:               "9000",
+				AuthJWKSURL:        "http://keys/jwks",
+				CORSAllowedOrigins: []string{"http://a.example", "http://b.example"},
+				TrustForwardedFor:  true,
+				ExposeDevRoutes:    true,
+				UpstreamTimeout:    5 * time.Second,
 			},
 		},
 		{
 			name: "should treat an invalid boolean as false when TRUST_FORWARDED_FOR is not a boolean",
 			env:  map[string]string{"TRUST_FORWARDED_FOR": "si"},
-			assert: func(t *testing.T, c Config) {
-				assert.False(t, c.TrustForwardedFor)
+			expectedResponse: Config{
+				TrustForwardedFor: false,
 			},
 		},
 	}
@@ -277,7 +277,27 @@ func TestLoad_DefaultsAndExplicitValues_CF07(t *testing.T) {
 			c, err := Load()
 
 			require.NoError(t, err)
-			tc.assert(t, c)
+			expected := tc.expectedResponse
+			assert.Equal(t, expected.TrustForwardedFor, c.TrustForwardedFor)
+			if expected.Port == "" {
+				return
+			}
+			assert.Equal(t, expected.Port, c.Port)
+			assert.Equal(t, expected.UpstreamTimeout, c.UpstreamTimeout)
+			assert.Equal(t, expected.ExposeDevRoutes, c.ExposeDevRoutes)
+			assert.Equal(t, expected.Env == "development", c.IsDevelopment())
+			if expected.AuthAudience != "" {
+				assert.Equal(t, expected.AuthAudience, c.AuthAudience)
+				assert.Equal(t, expected.PublicRatePerMin, c.PublicRatePerMin)
+				assert.Equal(t, expected.MaxBodyBytes, c.MaxBodyBytes)
+				assert.Equal(t, expected.RoleCacheTTL, c.RoleCacheTTL)
+				assert.Empty(t, c.CORSAllowedOrigins)
+				assert.Equal(t, "a", c.ControlDeAccesos.Secret)
+				assert.Empty(t, c.Auth.Secret)
+				return
+			}
+			assert.Equal(t, expected.AuthJWKSURL, c.AuthJWKSURL)
+			assert.Equal(t, expected.CORSAllowedOrigins, c.CORSAllowedOrigins)
 		})
 	}
 }
@@ -286,22 +306,28 @@ func TestLoad_Environment_CF08(t *testing.T) {
 	testCases := []struct {
 		name string
 		env  string
+
+		expectedErr string
 	}{
 		{
-			name: "should reject DEV_HS256_SECRET when ENV is staging",
-			env:  "staging",
+			name:        "should reject DEV_HS256_SECRET when ENV is staging",
+			env:         "staging",
+			expectedErr: "ENV=development",
 		},
 		{
-			name: "should reject DEV_HS256_SECRET when ENV is Development with a capital",
-			env:  "Development",
+			name:        "should reject DEV_HS256_SECRET when ENV is Development with a capital",
+			env:         "Development",
+			expectedErr: "ENV=development",
 		},
 		{
-			name: "should reject DEV_HS256_SECRET when ENV is dev",
-			env:  "dev",
+			name:        "should reject DEV_HS256_SECRET when ENV is dev",
+			env:         "dev",
+			expectedErr: "ENV=development",
 		},
 		{
-			name: "should reject DEV_HS256_SECRET when ENV is prod",
-			env:  "prod",
+			name:        "should reject DEV_HS256_SECRET when ENV is prod",
+			env:         "prod",
+			expectedErr: "ENV=development",
 		},
 	}
 
@@ -313,7 +339,7 @@ func TestLoad_Environment_CF08(t *testing.T) {
 
 			_, err := Load()
 
-			assert.Error(t, err)
+			assert.ErrorContains(t, err, tc.expectedErr)
 		})
 	}
 }

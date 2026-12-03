@@ -35,14 +35,18 @@ func TestVerify_ValidRS256Token_AN01(t *testing.T) {
 	testCases := []struct {
 		name string
 		sub  string
+
+		expectedIdentity Identity
 	}{
 		{
-			name: "should return the identity when the subject is canonical",
-			sub:  userID,
+			name:             "should return the identity when the subject is canonical",
+			sub:              userID,
+			expectedIdentity: Identity{UserID: userID, SessionID: sid},
 		},
 		{
-			name: "should return the canonical user id when the subject is uppercase",
-			sub:  strings.ToUpper(userID),
+			name:             "should return the canonical user id when the subject is uppercase",
+			sub:              strings.ToUpper(userID),
+			expectedIdentity: Identity{UserID: userID, SessionID: sid},
 		},
 	}
 
@@ -55,7 +59,7 @@ func TestVerify_ValidRS256Token_AN01(t *testing.T) {
 			id, err := v.Verify(context.Background(), raw)
 
 			require.NoError(t, err)
-			assert.Equal(t, Identity{UserID: userID, SessionID: sid}, id)
+			assert.Equal(t, tc.expectedIdentity, id)
 		})
 	}
 }
@@ -186,54 +190,81 @@ func TestVerify_SignatureAndAlgorithm_AN03(t *testing.T) {
 	testCases := []struct {
 		name  string
 		token string
+
+		expectedIdentity Identity
+		expectedErr      error
 	}{
 		{
-			name:  "should reject the token when the token is signed with another key",
-			token: testutil.SignRS256(t, other, kid, validClaims()),
+			name:             "should reject the token when the token is signed with another key",
+			token:            testutil.SignRS256(t, other, kid, validClaims()),
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 		{
-			name:  "should reject the token when the header has no kid",
-			token: testutil.SignRS256(t, key, "", validClaims()),
+			name:             "should reject the token when the header has no kid",
+			token:            testutil.SignRS256(t, key, "", validClaims()),
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 		{
-			name:  "should reject the token when the kid is unknown",
-			token: testutil.SignRS256(t, key, "otro", validClaims()),
+			name:             "should reject the token when the kid is unknown",
+			token:            testutil.SignRS256(t, key, "otro", validClaims()),
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 		{
-			name:  "should reject the token when the payload was tampered",
-			token: tampered,
+			name:             "should reject the token when the payload was tampered",
+			token:            tampered,
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 		{
-			name:  "should reject the token when the algorithm is none",
-			token: none,
+			name:             "should reject the token when the algorithm is none",
+			token:            none,
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 		{
-			name:  "should reject the token when it is HS256 signed with the RSA public key",
-			token: confusion,
+			name:             "should reject the token when it is HS256 signed with the RSA public key",
+			token:            confusion,
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 		{
-			name:  "should reject the token when the algorithm is RS512",
-			token: signWith(t, jwt.SigningMethodRS512, key),
+			name:             "should reject the token when the algorithm is RS512",
+			token:            signWith(t, jwt.SigningMethodRS512, key),
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 		{
-			name:  "should reject the token when the algorithm is PS256",
-			token: signWith(t, jwt.SigningMethodPS256, key),
+			name:             "should reject the token when the algorithm is PS256",
+			token:            signWith(t, jwt.SigningMethodPS256, key),
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 		{
-			name:  "should reject the token when the algorithm is ES256",
-			token: signWith(t, jwt.SigningMethodES256, ecKey),
+			name:             "should reject the token when the algorithm is ES256",
+			token:            signWith(t, jwt.SigningMethodES256, ecKey),
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 		{
-			name:  "should reject the token when the text is not a jwt",
-			token: "abc",
+			name:             "should reject the token when the text is not a jwt",
+			token:            "abc",
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 		{
-			name:  "should reject the token when the token is empty",
-			token: "",
+			name:             "should reject the token when the token is empty",
+			token:            "",
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 		{
-			name:  "should reject the token when the token has only two segments",
-			token: parts[0] + "." + parts[1],
+			name:             "should reject the token when the token has only two segments",
+			token:            parts[0] + "." + parts[1],
+			expectedIdentity: Identity{},
+			expectedErr:      ErrInvalidToken,
 		},
 	}
 
@@ -242,8 +273,8 @@ func TestVerify_SignatureAndAlgorithm_AN03(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			id, err := v.Verify(context.Background(), tc.token)
 
-			assert.ErrorIs(t, err, ErrInvalidToken)
-			assert.Equal(t, Identity{}, id)
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedIdentity, id)
 		})
 	}
 }
@@ -265,6 +296,7 @@ func TestVerify_DevHS256Token_AN04(t *testing.T) {
 			signingSecret:    devKey,
 			claims:           jwt.MapClaims{"user_id": userID, "exp": exp, "role": "ADMIN", "complex_id": "x"},
 			expectedIdentity: Identity{UserID: userID, DevToken: true},
+			expectedErr:      nil,
 		},
 		{
 			name:             "should accept it as a dev token when only sub is set",
@@ -272,6 +304,7 @@ func TestVerify_DevHS256Token_AN04(t *testing.T) {
 			signingSecret:    devKey,
 			claims:           jwt.MapClaims{"sub": userID, "exp": exp},
 			expectedIdentity: Identity{UserID: userID, DevToken: true},
+			expectedErr:      nil,
 		},
 		{
 			name:             "should accept it as a dev token when both user_id and sub are set",
@@ -279,6 +312,7 @@ func TestVerify_DevHS256Token_AN04(t *testing.T) {
 			signingSecret:    devKey,
 			claims:           jwt.MapClaims{"user_id": userID, "sub": otherUser, "exp": exp},
 			expectedIdentity: Identity{UserID: userID, DevToken: true},
+			expectedErr:      nil,
 		},
 		{
 			name:             "should accept it as a dev token when it expired 2 seconds ago inside the leeway",
@@ -286,6 +320,7 @@ func TestVerify_DevHS256Token_AN04(t *testing.T) {
 			signingSecret:    devKey,
 			claims:           jwt.MapClaims{"user_id": userID, "exp": time.Now().Add(-2 * time.Second).Unix()},
 			expectedIdentity: Identity{UserID: userID, DevToken: true},
+			expectedErr:      nil,
 		},
 		{
 			name:             "should reject the token when the secret is another one",
@@ -293,6 +328,7 @@ func TestVerify_DevHS256Token_AN04(t *testing.T) {
 			signingSecret:    "otro-secreto",
 			claims:           jwt.MapClaims{"user_id": userID, "exp": exp},
 			expectedErr:      ErrInvalidToken,
+			expectedIdentity: Identity{},
 		},
 		{
 			name:             "should reject the token when the token expired a minute ago",
@@ -300,6 +336,7 @@ func TestVerify_DevHS256Token_AN04(t *testing.T) {
 			signingSecret:    devKey,
 			claims:           jwt.MapClaims{"user_id": userID, "exp": time.Now().Add(-time.Minute).Unix()},
 			expectedErr:      ErrInvalidToken,
+			expectedIdentity: Identity{},
 		},
 		{
 			name:             "should reject the token when exp is missing",
@@ -307,6 +344,7 @@ func TestVerify_DevHS256Token_AN04(t *testing.T) {
 			signingSecret:    devKey,
 			claims:           jwt.MapClaims{"user_id": userID},
 			expectedErr:      ErrInvalidToken,
+			expectedIdentity: Identity{},
 		},
 		{
 			name:             "should reject the token when user_id is not a uuid",
@@ -314,6 +352,7 @@ func TestVerify_DevHS256Token_AN04(t *testing.T) {
 			signingSecret:    devKey,
 			claims:           jwt.MapClaims{"user_id": "admin", "exp": exp},
 			expectedErr:      ErrInvalidToken,
+			expectedIdentity: Identity{},
 		},
 		{
 			name:             "should reject the token when there is no user",
@@ -321,6 +360,7 @@ func TestVerify_DevHS256Token_AN04(t *testing.T) {
 			signingSecret:    devKey,
 			claims:           jwt.MapClaims{"exp": exp},
 			expectedErr:      ErrInvalidToken,
+			expectedIdentity: Identity{},
 		},
 		{
 			name:             "should reject the token when DEV_HS256_SECRET is not configured",
@@ -328,6 +368,7 @@ func TestVerify_DevHS256Token_AN04(t *testing.T) {
 			signingSecret:    devKey,
 			claims:           jwt.MapClaims{"user_id": userID, "exp": exp},
 			expectedErr:      ErrInvalidToken,
+			expectedIdentity: Identity{},
 		},
 		{
 			name:             "should reject the token when DEV_HS256_SECRET is not configured and the signing secret is empty",
@@ -335,6 +376,7 @@ func TestVerify_DevHS256Token_AN04(t *testing.T) {
 			signingSecret:    "",
 			claims:           jwt.MapClaims{"user_id": userID, "exp": exp},
 			expectedErr:      ErrInvalidToken,
+			expectedIdentity: Identity{},
 		},
 	}
 
@@ -363,58 +405,79 @@ func TestWarm_DiscardedKeys_AN05(t *testing.T) {
 	testCases := []struct {
 		name string
 		key  map[string]string
+
+		expectedKeys  int
+		expectedKeyID string
 	}{
 		{
 			name: "should load only the valid key when kty is EC",
 			key: badKey(func(k map[string]string) {
 				k["kty"] = "EC"
 			}),
+			expectedKeys:  1,
+			expectedKeyID: kid,
 		},
 		{
 			name: "should load only the valid key when kid is empty",
 			key: badKey(func(k map[string]string) {
 				k["kid"] = ""
 			}),
+			expectedKeys:  1,
+			expectedKeyID: kid,
 		},
 		{
 			name: "should load only the valid key when use is enc",
 			key: badKey(func(k map[string]string) {
 				k["use"] = "enc"
 			}),
+			expectedKeys:  1,
+			expectedKeyID: kid,
 		},
 		{
 			name: "should load only the valid key when n is not base64",
 			key: badKey(func(k map[string]string) {
 				k["n"] = "***"
 			}),
+			expectedKeys:  1,
+			expectedKeyID: kid,
 		},
 		{
 			name: "should load only the valid key when e is not base64",
 			key: badKey(func(k map[string]string) {
 				k["e"] = "***"
 			}),
+			expectedKeys:  1,
+			expectedKeyID: kid,
 		},
 		{
-			name: "should load only the valid key when the key has 1024 bits",
-			key:  testutil.RSAJWK("bad", &small.PublicKey),
+			name:          "should load only the valid key when the key has 1024 bits",
+			key:           testutil.RSAJWK("bad", &small.PublicKey),
+			expectedKeys:  1,
+			expectedKeyID: kid,
 		},
 		{
 			name: "should load only the valid key when the exponent is 1",
 			key: badKey(func(k map[string]string) {
 				k["e"] = base64.RawURLEncoding.EncodeToString([]byte{1})
 			}),
+			expectedKeys:  1,
+			expectedKeyID: kid,
 		},
 		{
 			name: "should load only the valid key when the exponent is 2^31",
 			key: badKey(func(k map[string]string) {
 				k["e"] = base64.RawURLEncoding.EncodeToString(big.NewInt(1 << 31).Bytes())
 			}),
+			expectedKeys:  1,
+			expectedKeyID: kid,
 		},
 		{
 			name: "should load only the valid key when the exponent is 2^64",
 			key: badKey(func(k map[string]string) {
 				k["e"] = base64.RawURLEncoding.EncodeToString(new(big.Int).Lsh(big.NewInt(1), 64).Bytes())
 			}),
+			expectedKeys:  1,
+			expectedKeyID: kid,
 		},
 	}
 
@@ -425,8 +488,8 @@ func TestWarm_DiscardedKeys_AN05(t *testing.T) {
 			err := v.Warm(context.Background())
 
 			require.NoError(t, err)
-			assert.Len(t, v.jwks.keys, 1)
-			assert.NotNil(t, v.jwks.keys[kid])
+			assert.Len(t, v.jwks.keys, tc.expectedKeys)
+			assert.NotNil(t, v.jwks.keys[tc.expectedKeyID])
 		})
 	}
 }
@@ -477,26 +540,45 @@ func TestWarm_UnusableJWKS_AN06(t *testing.T) {
 	testCases := []struct {
 		name  string
 		setup func(f *stub.JWKSServer)
+
+		expectedWarmErr   bool
+		expectedReady     bool
+		expectedVerifyErr error
 	}{
 		{
-			name:  "should fail and stay not ready when the jwks answers 500",
-			setup: func(f *stub.JWKSServer) { f.Respond(500, "") },
+			name:              "should fail and stay not ready when the jwks answers 500",
+			setup:             func(f *stub.JWKSServer) { f.Respond(500, "") },
+			expectedWarmErr:   true,
+			expectedReady:     false,
+			expectedVerifyErr: ErrInvalidToken,
 		},
 		{
-			name:  "should fail and stay not ready when the jwks json is invalid",
-			setup: func(f *stub.JWKSServer) { f.Respond(200, `{"keys":`) },
+			name:              "should fail and stay not ready when the jwks json is invalid",
+			setup:             func(f *stub.JWKSServer) { f.Respond(200, `{"keys":`) },
+			expectedWarmErr:   true,
+			expectedReady:     false,
+			expectedVerifyErr: ErrInvalidToken,
 		},
 		{
-			name:  "should fail and stay not ready when the jwks has no keys",
-			setup: func(f *stub.JWKSServer) { f.Serve() },
+			name:              "should fail and stay not ready when the jwks has no keys",
+			setup:             func(f *stub.JWKSServer) { f.Serve() },
+			expectedWarmErr:   true,
+			expectedReady:     false,
+			expectedVerifyErr: ErrInvalidToken,
 		},
 		{
-			name:  "should fail and stay not ready when the jwks only has bad keys",
-			setup: func(f *stub.JWKSServer) { f.Serve(testutil.RSAJWK(kid, &small.PublicKey)) },
+			name:              "should fail and stay not ready when the jwks only has bad keys",
+			setup:             func(f *stub.JWKSServer) { f.Serve(testutil.RSAJWK(kid, &small.PublicKey)) },
+			expectedWarmErr:   true,
+			expectedReady:     false,
+			expectedVerifyErr: ErrInvalidToken,
 		},
 		{
-			name:  "should fail and stay not ready when the jwks server is down",
-			setup: func(f *stub.JWKSServer) { f.Close() },
+			name:              "should fail and stay not ready when the jwks server is down",
+			setup:             func(f *stub.JWKSServer) { f.Close() },
+			expectedWarmErr:   true,
+			expectedReady:     false,
+			expectedVerifyErr: ErrInvalidToken,
 		},
 	}
 
@@ -509,9 +591,9 @@ func TestWarm_UnusableJWKS_AN06(t *testing.T) {
 			warmErr := v.Warm(context.Background())
 			_, verifyErr := v.Verify(context.Background(), testutil.SignRS256(t, key, kid, validClaims()))
 
-			assert.Error(t, warmErr)
-			assert.False(t, v.Ready())
-			assert.ErrorIs(t, verifyErr, ErrInvalidToken)
+			assert.Equal(t, tc.expectedWarmErr, warmErr != nil)
+			assert.Equal(t, tc.expectedReady, v.Ready())
+			assert.ErrorIs(t, verifyErr, tc.expectedVerifyErr)
 		})
 	}
 }
@@ -520,10 +602,13 @@ func TestWarm_InvalidURL_AN06(t *testing.T) {
 	testCases := []struct {
 		name string
 		url  string
+
+		expectedErr bool
 	}{
 		{
-			name: "should fail when the jwks url is malformed",
-			url:  "http://[::1",
+			name:        "should fail when the jwks url is malformed",
+			url:         "http://[::1",
+			expectedErr: true,
 		},
 	}
 
@@ -533,7 +618,7 @@ func TestWarm_InvalidURL_AN06(t *testing.T) {
 
 			err := v.Warm(context.Background())
 
-			assert.Error(t, err)
+			assert.Equal(t, tc.expectedErr, err != nil)
 		})
 	}
 }
@@ -588,6 +673,7 @@ func TestVerify_KeyRotation_AN08(t *testing.T) {
 			name:          "should fetch once and accept the rotated key when the minimum interval has passed",
 			lastTryAgo:    jwksRefreshMinInterval,
 			expectedCalls: 2,
+			expectedErr:   nil,
 		},
 	}
 
@@ -623,6 +709,7 @@ func TestVerify_StaleCache_AN09(t *testing.T) {
 				makeStale(v)
 			},
 			expectedCalls: 2,
+			expectedErr:   nil,
 		},
 		{
 			name: "should keep using the cached keys when the cache is stale and auth is down",
@@ -631,6 +718,7 @@ func TestVerify_StaleCache_AN09(t *testing.T) {
 				f.Respond(503, "")
 			},
 			expectedCalls: 2,
+			expectedErr:   nil,
 		},
 		{
 			name: "should reject the token when the cache is stale and auth retired the key",
@@ -648,6 +736,7 @@ func TestVerify_StaleCache_AN09(t *testing.T) {
 				v.jwks.lastTry = time.Now()
 			},
 			expectedCalls: 1,
+			expectedErr:   nil,
 		},
 	}
 

@@ -17,14 +17,27 @@ func TestLogin_Success(t *testing.T) {
 	testCases := []struct {
 		name  string
 		email string
+
+		expectedEmail          string
+		expectedExpiresIn      int
+		expectedSessions       int
+		expectedLastLoginCalls int
 	}{
 		{
-			name:  "should create a session and return tokens when the credentials are valid",
-			email: okEmail,
+			name:                   "should create a session and return tokens when the credentials are valid",
+			email:                  okEmail,
+			expectedEmail:          okEmail,
+			expectedExpiresIn:      900,
+			expectedSessions:       1,
+			expectedLastLoginCalls: 1,
 		},
 		{
-			name:  "should log in when the email has capitals and spaces",
-			email: "  ANA@Example.Test  ",
+			name:                   "should log in when the email has capitals and spaces",
+			email:                  "  ANA@Example.Test  ",
+			expectedEmail:          okEmail,
+			expectedExpiresIn:      900,
+			expectedSessions:       1,
+			expectedLastLoginCalls: 1,
 		},
 	}
 
@@ -37,12 +50,12 @@ func TestLogin_Success(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, user.ID, res.User.ID)
-			assert.Equal(t, okEmail, res.User.Email)
+			assert.Equal(t, tc.expectedEmail, res.User.Email)
 			assert.NotEmpty(t, res.Tokens.AccessToken)
 			assert.NotEmpty(t, res.Tokens.RefreshToken)
-			assert.EqualValues(t, 900, res.Tokens.ExpiresIn)
-			assert.Equal(t, 1, e.repo.CreateSessionCalls)
-			assert.Equal(t, 1, e.repo.SetLastLoginCalls)
+			assert.EqualValues(t, tc.expectedExpiresIn, res.Tokens.ExpiresIn)
+			assert.Equal(t, tc.expectedSessions, e.repo.CreateSessionCalls)
+			assert.Equal(t, tc.expectedLastLoginCalls, e.repo.SetLastLoginCalls)
 		})
 	}
 }
@@ -62,34 +75,41 @@ func TestLogin_Failure(t *testing.T) {
 		expectedSessionCalls int
 	}{
 		{
-			name:           "should return ErrInvalidCredentials and burn a hash when the email does not exist",
-			email:          "nadie@example.test",
-			password:       okPassword,
-			status:         "ACTIVE",
-			expectedErr:    domain.ErrInvalidCredentials,
-			expectedBurned: 1,
+			name:                 "should return ErrInvalidCredentials and burn a hash when the email does not exist",
+			email:                "nadie@example.test",
+			password:             okPassword,
+			status:               "ACTIVE",
+			expectedErr:          domain.ErrInvalidCredentials,
+			expectedBurned:       1,
+			expectedSessionCalls: 0,
 		},
 		{
-			name:        "should return ErrInvalidCredentials without a session when the password is wrong",
-			email:       okEmail,
-			password:    "otra-contrasena",
-			status:      "ACTIVE",
-			expectedErr: domain.ErrInvalidCredentials,
+			name:                 "should return ErrInvalidCredentials without a session when the password is wrong",
+			email:                okEmail,
+			password:             "otra-contrasena",
+			status:               "ACTIVE",
+			expectedErr:          domain.ErrInvalidCredentials,
+			expectedBurned:       0,
+			expectedSessionCalls: 0,
 		},
 		{
-			name:        "should return ErrInvalidCredentials without a session when the account is suspended",
-			email:       okEmail,
-			password:    okPassword,
-			status:      "SUSPENDED",
-			expectedErr: domain.ErrInvalidCredentials,
+			name:                 "should return ErrInvalidCredentials without a session when the account is suspended",
+			email:                okEmail,
+			password:             okPassword,
+			status:               "SUSPENDED",
+			expectedErr:          domain.ErrInvalidCredentials,
+			expectedBurned:       0,
+			expectedSessionCalls: 0,
 		},
 		{
-			name:        "should propagate the error without tokens when the database fails",
-			email:       okEmail,
-			password:    okPassword,
-			status:      "ACTIVE",
-			findErr:     errDatabase,
-			expectedErr: errDatabase,
+			name:                 "should propagate the error without tokens when the database fails",
+			email:                okEmail,
+			password:             okPassword,
+			status:               "ACTIVE",
+			findErr:              errDatabase,
+			expectedErr:          errDatabase,
+			expectedBurned:       0,
+			expectedSessionCalls: 0,
 		},
 		{
 			name:                 "should return no token when saving the session fails",
@@ -99,6 +119,7 @@ func TestLogin_Failure(t *testing.T) {
 			sessionErr:           errSession,
 			expectedErr:          errSession,
 			expectedSessionCalls: 1,
+			expectedBurned:       0,
 		},
 	}
 
@@ -191,42 +212,57 @@ func TestRegister_Invalid(t *testing.T) {
 		email    string
 		password string
 		fullName string
+
+		expectedErr         error
+		expectedCreateCalls int
 	}{
 		{
-			name:     "should return ErrInvalidArgument when the email has no at sign",
-			email:    "sin-arroba",
-			password: "Una-Clave-Larga-1",
-			fullName: "Ana",
+			name:                "should return ErrInvalidArgument when the email has no at sign",
+			email:               "sin-arroba",
+			password:            "Una-Clave-Larga-1",
+			fullName:            "Ana",
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
 		},
 		{
-			name:     "should return ErrInvalidArgument when the email carries a name",
-			email:    "Ana <ana@example.test>",
-			password: "Una-Clave-Larga-1",
-			fullName: "Ana",
+			name:                "should return ErrInvalidArgument when the email carries a name",
+			email:               "Ana <ana@example.test>",
+			password:            "Una-Clave-Larga-1",
+			fullName:            "Ana",
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
 		},
 		{
-			name:     "should return ErrInvalidArgument when the name is only spaces",
-			email:    "ana@example.test",
-			password: "Una-Clave-Larga-1",
-			fullName: "   ",
+			name:                "should return ErrInvalidArgument when the name is only spaces",
+			email:               "ana@example.test",
+			password:            "Una-Clave-Larga-1",
+			fullName:            "   ",
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
 		},
 		{
-			name:     "should return ErrInvalidArgument when the name has 201 characters",
-			email:    "ana@example.test",
-			password: "Una-Clave-Larga-1",
-			fullName: strings.Repeat("a", 201),
+			name:                "should return ErrInvalidArgument when the name has 201 characters",
+			email:               "ana@example.test",
+			password:            "Una-Clave-Larga-1",
+			fullName:            strings.Repeat("a", 201),
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
 		},
 		{
-			name:     "should return ErrInvalidArgument when the password has 11 bytes",
-			email:    "ana@example.test",
-			password: strings.Repeat("a", 11),
-			fullName: "Ana",
+			name:                "should return ErrInvalidArgument when the password has 11 bytes",
+			email:               "ana@example.test",
+			password:            strings.Repeat("a", 11),
+			fullName:            "Ana",
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
 		},
 		{
-			name:     "should return ErrInvalidArgument when the password has 73 bytes",
-			email:    "ana@example.test",
-			password: strings.Repeat("a", 73),
-			fullName: "Ana",
+			name:                "should return ErrInvalidArgument when the password has 73 bytes",
+			email:               "ana@example.test",
+			password:            strings.Repeat("a", 73),
+			fullName:            "Ana",
+			expectedErr:         domain.ErrInvalidArgument,
+			expectedCreateCalls: 0,
 		},
 	}
 
@@ -236,8 +272,8 @@ func TestRegister_Invalid(t *testing.T) {
 
 			_, err := e.register.Execute(ctx, authregister.Requester{Email: tc.email, Password: tc.password, Name: tc.fullName})
 
-			assert.ErrorIs(t, err, domain.ErrInvalidArgument)
-			assert.Zero(t, e.repo.CreateUserCalls)
+			assert.ErrorIs(t, err, tc.expectedErr)
+			assert.Equal(t, tc.expectedCreateCalls, e.repo.CreateUserCalls)
 		})
 	}
 }

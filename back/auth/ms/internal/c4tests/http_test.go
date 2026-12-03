@@ -26,41 +26,49 @@ func TestHandler_ErrorMapping(t *testing.T) {
 			name:           "should return 401 when the token is invalid",
 			err:            domain.ErrInvalidToken,
 			expectedStatus: http.StatusUnauthorized,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 401 when the credentials are invalid",
 			err:            domain.ErrInvalidCredentials,
 			expectedStatus: http.StatusUnauthorized,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 403 when the action is forbidden",
 			err:            domain.ErrForbidden,
 			expectedStatus: http.StatusForbidden,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 403 when the account is disabled",
 			err:            domain.ErrAccountDisabled,
 			expectedStatus: http.StatusForbidden,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 404 when the resource is not found",
 			err:            domain.ErrNotFound,
 			expectedStatus: http.StatusNotFound,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 409 when there is a conflict",
 			err:            domain.ErrConflict,
 			expectedStatus: http.StatusConflict,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 409 when the email is taken",
 			err:            domain.ErrEmailTaken,
 			expectedStatus: http.StatusConflict,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 400 when the argument is invalid",
 			err:            domain.ErrInvalidArgument,
 			expectedStatus: http.StatusBadRequest,
+			expectedAbsent: nil,
 		},
 		{
 			name:           "should return 500 without leaking details when the error is unknown",
@@ -88,22 +96,33 @@ func TestHandler_RejectedBody(t *testing.T) {
 	testCases := []struct {
 		name string
 		body string
+
+		expectedStatus int
+		expectedCalls  int
 	}{
 		{
-			name: "should return 400 without calling the use case when the body exceeds 1MB",
-			body: `{"refresh_token":"` + strings.Repeat("a", (1<<20)+10) + `"}`,
+			name:           "should return 400 without calling the use case when the body exceeds 1MB",
+			body:           `{"refresh_token":"` + strings.Repeat("a", (1<<20)+10) + `"}`,
+			expectedStatus: http.StatusBadRequest,
+			expectedCalls:  0,
 		},
 		{
-			name: "should return 400 without calling the use case when there is an unknown field",
-			body: `{"refresh_token":"abc","extra":1}`,
+			name:           "should return 400 without calling the use case when there is an unknown field",
+			body:           `{"refresh_token":"abc","extra":1}`,
+			expectedStatus: http.StatusBadRequest,
+			expectedCalls:  0,
 		},
 		{
-			name: "should return 400 without calling the use case when there are two json values",
-			body: `{"refresh_token":"abc"}{"refresh_token":"abc"}`,
+			name:           "should return 400 without calling the use case when there are two json values",
+			body:           `{"refresh_token":"abc"}{"refresh_token":"abc"}`,
+			expectedStatus: http.StatusBadRequest,
+			expectedCalls:  0,
 		},
 		{
-			name: "should return 400 without calling the use case when the json is invalid",
-			body: `{"refresh_token":`,
+			name:           "should return 400 without calling the use case when the json is invalid",
+			body:           `{"refresh_token":`,
+			expectedStatus: http.StatusBadRequest,
+			expectedCalls:  0,
 		},
 	}
 
@@ -114,8 +133,8 @@ func TestHandler_RejectedBody(t *testing.T) {
 
 			w := post(h, "/api/v1/auth/refresh", tc.body)
 
-			assert.Equal(t, http.StatusBadRequest, w.Code)
-			assert.Zero(t, useCase.Calls)
+			assert.Equal(t, tc.expectedStatus, w.Code)
+			assert.Equal(t, tc.expectedCalls, useCase.Calls)
 		})
 	}
 }
@@ -155,10 +174,12 @@ func TestHandler_Login(t *testing.T) {
 		expectedAbsent   string
 	}{
 		{
-			name:           "should return 400 without creating a session when the device name exceeds 128 characters",
-			seedUser:       true,
-			body:           `{"email":"` + okEmail + `","password":"` + okPassword + `","device_name":"` + strings.Repeat("d", 129) + `"}`,
-			expectedStatus: http.StatusBadRequest,
+			name:             "should return 400 without creating a session when the device name exceeds 128 characters",
+			seedUser:         true,
+			body:             `{"email":"` + okEmail + `","password":"` + okPassword + `","device_name":"` + strings.Repeat("d", 129) + `"}`,
+			expectedStatus:   http.StatusBadRequest,
+			expectedContains: "",
+			expectedAbsent:   "",
 		},
 		{
 			name:             "should return a generic 401 without naming the email when the login fails",

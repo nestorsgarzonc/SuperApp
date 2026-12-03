@@ -35,32 +35,39 @@ func TestValidateJWTContext_MWS1(t *testing.T) {
 			expectedOK: true,
 		},
 		{
-			name:  "should reject the token when the issuer is wrong",
-			token: testutil.SignRS256(t, key, "k1", mutate(func(c map[string]any) { c["iss"] = "http://evil" })),
+			name:       "should reject the token when the issuer is wrong",
+			token:      testutil.SignRS256(t, key, "k1", mutate(func(c map[string]any) { c["iss"] = "http://evil" })),
+			expectedOK: false,
 		},
 		{
-			name:  "should reject the token when the audience is wrong",
-			token: testutil.SignRS256(t, key, "k1", mutate(func(c map[string]any) { c["aud"] = []string{"other"} })),
+			name:       "should reject the token when the audience is wrong",
+			token:      testutil.SignRS256(t, key, "k1", mutate(func(c map[string]any) { c["aud"] = []string{"other"} })),
+			expectedOK: false,
 		},
 		{
-			name:  "should reject the token when it is expired",
-			token: testutil.SignRS256(t, key, "k1", mutate(func(c map[string]any) { c["exp"] = time.Now().Add(-time.Minute).Unix() })),
+			name:       "should reject the token when it is expired",
+			token:      testutil.SignRS256(t, key, "k1", mutate(func(c map[string]any) { c["exp"] = time.Now().Add(-time.Minute).Unix() })),
+			expectedOK: false,
 		},
 		{
-			name:  "should reject the token when it has no exp",
-			token: testutil.SignRS256(t, key, "k1", mutate(func(c map[string]any) { delete(c, "exp") })),
+			name:       "should reject the token when it has no exp",
+			token:      testutil.SignRS256(t, key, "k1", mutate(func(c map[string]any) { delete(c, "exp") })),
+			expectedOK: false,
 		},
 		{
-			name:  "should reject the token when the subject is not a uuid",
-			token: testutil.SignRS256(t, key, "k1", mutate(func(c map[string]any) { c["sub"] = "admin" })),
+			name:       "should reject the token when the subject is not a uuid",
+			token:      testutil.SignRS256(t, key, "k1", mutate(func(c map[string]any) { c["sub"] = "admin" })),
+			expectedOK: false,
 		},
 		{
-			name:  "should reject the token when it is signed by another key",
-			token: testutil.SignRS256(t, other, "k1", goodClaims(user)),
+			name:       "should reject the token when it is signed by another key",
+			token:      testutil.SignRS256(t, other, "k1", goodClaims(user)),
+			expectedOK: false,
 		},
 		{
-			name:  "should reject the token when the kid is unknown",
-			token: testutil.SignRS256(t, key, "zzz", goodClaims(user)),
+			name:       "should reject the token when the kid is unknown",
+			token:      testutil.SignRS256(t, key, "zzz", goodClaims(user)),
+			expectedOK: false,
 		},
 	}
 
@@ -82,9 +89,12 @@ func TestValidateJWTContext_MWS1(t *testing.T) {
 func TestValidateJWTContext_MWS2(t *testing.T) {
 	testCases := []struct {
 		name string
+
+		expectedErr bool
 	}{
 		{
-			name: "should reject an RS256 token when RS256 is not configured",
+			name:        "should reject an RS256 token when RS256 is not configured",
+			expectedErr: true,
 		},
 	}
 
@@ -94,7 +104,7 @@ func TestValidateJWTContext_MWS2(t *testing.T) {
 
 			_, err := ValidateJWTContext(context.Background(), testutil.SignRS256(t, key, "k1", goodClaims(uuid.NewString())))
 
-			assert.Error(t, err)
+			assert.Equal(t, tc.expectedErr, err != nil)
 		})
 	}
 }
@@ -127,16 +137,19 @@ func TestAuthMiddleware_MWS3(t *testing.T) {
 			name:           "should return 403 when the user is not a member of the complex",
 			complex:        stranger.String(),
 			expectedStatus: 403,
+			expectedRole:   "",
 		},
 		{
 			name:           "should return 400 when the complex id is malformed",
 			complex:        "x",
 			expectedStatus: 400,
+			expectedRole:   "",
 		},
 		{
 			name:           "should return 200 without a role when there is no complex",
 			complex:        "",
 			expectedStatus: 200,
+			expectedRole:   "",
 		},
 	}
 

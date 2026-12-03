@@ -125,16 +125,20 @@ func TestNotify_NTE4(t *testing.T) {
 		name  string
 		base  string
 		event Event
+
+		expectedRequests int
 	}{
 		{
-			name:  "should not call the transport when the base url is empty",
-			base:  "",
-			event: Event{UserIDs: []uuid.UUID{uuid.New()}},
+			name:             "should not call the transport when the base url is empty",
+			base:             "",
+			event:            Event{UserIDs: []uuid.UUID{uuid.New()}},
+			expectedRequests: 0,
 		},
 		{
-			name:  "should not call the transport when the event has no recipients",
-			base:  baseURL,
-			event: Event{},
+			name:             "should not call the transport when the event has no recipients",
+			base:             baseURL,
+			event:            Event{},
+			expectedRequests: 0,
 		},
 	}
 
@@ -146,7 +150,7 @@ func TestNotify_NTE4(t *testing.T) {
 			c.Notify(context.Background(), tc.event)
 			_ = c.Close()
 
-			assert.Empty(t, tr.Requests())
+			assert.Len(t, tr.Requests(), tc.expectedRequests)
 		})
 	}
 }
@@ -158,6 +162,10 @@ func TestNotify_NT01(t *testing.T) {
 	testCases := []struct {
 		name  string
 		event Event
+
+		expectedMethod string
+		expectedURL    string
+		expectedSource string
 	}{
 		{
 			name: "should POST a complete event with the secret and a UUIDv7 event_id when the event is valid",
@@ -165,6 +173,9 @@ func TestNotify_NT01(t *testing.T) {
 				ComplexID: &complexID, UserIDs: []uuid.UUID{user}, Category: CategoryAccess,
 				Title: "Titulo", Body: "Cuerpo", Data: map[string]any{"grant_id": "g-1"},
 			},
+			expectedMethod: http.MethodPost,
+			expectedURL:    baseURL + "/internal/notifications",
+			expectedSource: "control-de-accesos",
 		},
 	}
 
@@ -179,15 +190,15 @@ func TestNotify_NT01(t *testing.T) {
 			reqs := tr.Requests()
 			require.Len(t, reqs, 1)
 			r := reqs[0]
-			assert.Equal(t, http.MethodPost, r.Method)
-			assert.Equal(t, baseURL+"/internal/notifications", r.URL)
+			assert.Equal(t, tc.expectedMethod, r.Method)
+			assert.Equal(t, tc.expectedURL, r.URL)
 			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
 			assert.Equal(t, "s3cret", r.Header.Get("X-Internal-Secret"))
 			got := decodeEvent(t, r)
 			id, err := uuid.Parse(got.EventID)
 			require.NoError(t, err)
 			assert.EqualValues(t, 7, id.Version())
-			assert.Equal(t, "control-de-accesos", got.Source)
+			assert.Equal(t, tc.expectedSource, got.Source)
 			assert.Equal(t, CategoryAccess, got.Category)
 			assert.Equal(t, "Titulo", got.Title)
 			assert.Equal(t, "Cuerpo", got.Body)
@@ -203,10 +214,13 @@ func TestNotify_NT02(t *testing.T) {
 	testCases := []struct {
 		name   string
 		secret string
+
+		expectedSecretHeader []string
 	}{
 		{
-			name:   "should not send the secret header when the secret is empty",
-			secret: "",
+			name:                 "should not send the secret header when the secret is empty",
+			secret:               "",
+			expectedSecretHeader: nil,
 		},
 	}
 
@@ -220,7 +234,7 @@ func TestNotify_NT02(t *testing.T) {
 
 			reqs := tr.Requests()
 			require.Len(t, reqs, 1)
-			assert.NotContains(t, reqs[0].Header, "X-Internal-Secret")
+			assert.Equal(t, tc.expectedSecretHeader, reqs[0].Header.Values("X-Internal-Secret"))
 		})
 	}
 }
@@ -229,18 +243,23 @@ func TestNotify_NT03(t *testing.T) {
 	testCases := []struct {
 		name string
 		base string
+
+		expectedURL string
 	}{
 		{
-			name: "should build the url when the base has no trailing slash",
-			base: baseURL,
+			name:        "should build the url when the base has no trailing slash",
+			base:        baseURL,
+			expectedURL: baseURL + "/internal/notifications",
 		},
 		{
-			name: "should build the url when the base has one trailing slash",
-			base: baseURL + "/",
+			name:        "should build the url when the base has one trailing slash",
+			base:        baseURL + "/",
+			expectedURL: baseURL + "/internal/notifications",
 		},
 		{
-			name: "should build the url when the base has several trailing slashes",
-			base: baseURL + "///",
+			name:        "should build the url when the base has several trailing slashes",
+			base:        baseURL + "///",
+			expectedURL: baseURL + "/internal/notifications",
 		},
 	}
 
@@ -254,7 +273,7 @@ func TestNotify_NT03(t *testing.T) {
 
 			reqs := tr.Requests()
 			require.Len(t, reqs, 1)
-			assert.Equal(t, baseURL+"/internal/notifications", reqs[0].URL)
+			assert.Equal(t, tc.expectedURL, reqs[0].URL)
 		})
 	}
 }
@@ -264,21 +283,30 @@ func TestNotify_NT04(t *testing.T) {
 		name  string
 		base  string
 		event Event
+
+		expectedRequests int
+		expectedWarnings int
 	}{
 		{
-			name:  "should not call the transport nor warn when there is no url",
-			base:  "",
-			event: event(),
+			name:             "should not call the transport nor warn when there is no url",
+			base:             "",
+			event:            event(),
+			expectedRequests: 0,
+			expectedWarnings: 0,
 		},
 		{
-			name:  "should not call the transport nor warn when UserIDs is nil",
-			base:  baseURL,
-			event: Event{Category: CategoryAccess},
+			name:             "should not call the transport nor warn when UserIDs is nil",
+			base:             baseURL,
+			event:            Event{Category: CategoryAccess},
+			expectedRequests: 0,
+			expectedWarnings: 0,
 		},
 		{
-			name:  "should not call the transport nor warn when UserIDs is empty",
-			base:  baseURL,
-			event: Event{UserIDs: []uuid.UUID{}, Category: CategoryAccess},
+			name:             "should not call the transport nor warn when UserIDs is empty",
+			base:             baseURL,
+			event:            Event{UserIDs: []uuid.UUID{}, Category: CategoryAccess},
+			expectedRequests: 0,
+			expectedWarnings: 0,
 		},
 	}
 
@@ -290,8 +318,8 @@ func TestNotify_NT04(t *testing.T) {
 			c.Notify(context.Background(), tc.event)
 			_ = c.Close()
 
-			assert.Empty(t, tr.Requests())
-			assert.Empty(t, logs.All(), "un no-op no debe registrar avisos")
+			assert.Len(t, tr.Requests(), tc.expectedRequests)
+			assert.Len(t, logs.All(), tc.expectedWarnings, "un no-op no debe registrar avisos")
 		})
 	}
 }
@@ -419,11 +447,13 @@ func TestNotify_NT08(t *testing.T) {
 			name:             "should succeed without warning when the status is 200",
 			replies:          []stub.Reply{{Status: 200}},
 			expectedAttempts: 1,
+			expectedWarning:  false,
 		},
 		{
 			name:             "should succeed without warning when the status is 299",
 			replies:          []stub.Reply{{Status: 299}},
 			expectedAttempts: 1,
+			expectedWarning:  false,
 		},
 		{
 			name:             "should reject with a warning and one attempt when the status is 300",
@@ -441,6 +471,7 @@ func TestNotify_NT08(t *testing.T) {
 			name:             "should retry and succeed without warning when the status is 500 and then 200",
 			replies:          []stub.Reply{{Status: 500}, {Status: 200}},
 			expectedAttempts: 2,
+			expectedWarning:  false,
 		},
 	}
 
@@ -532,10 +563,13 @@ func TestNotify_NT10b(t *testing.T) {
 	testCases := []struct {
 		name          string
 		notifications int
+
+		expectedUniqueIDs int
 	}{
 		{
-			name:          "should generate a different event_id for each event when none is provided",
-			notifications: 2,
+			name:              "should generate a different event_id for each event when none is provided",
+			notifications:     2,
+			expectedUniqueIDs: 2,
 		},
 	}
 
@@ -551,7 +585,11 @@ func TestNotify_NT10b(t *testing.T) {
 
 			reqs := tr.Requests()
 			require.Len(t, reqs, tc.notifications)
-			assert.NotEqual(t, decodeEvent(t, reqs[0]).EventID, decodeEvent(t, reqs[1]).EventID)
+			ids := map[string]bool{}
+			for _, req := range reqs {
+				ids[decodeEvent(t, req).EventID] = true
+			}
+			assert.Len(t, ids, tc.expectedUniqueIDs)
 		})
 	}
 }
@@ -571,8 +609,9 @@ func TestClose_NT11(t *testing.T) {
 			expectedAttempts: 2,
 		},
 		{
-			name:    "should return nil twice when Close is called with nothing in flight",
-			replies: []stub.Reply{{Status: 200}},
+			name:             "should return nil twice when Close is called with nothing in flight",
+			replies:          []stub.Reply{{Status: 200}},
+			expectedAttempts: 0,
 		},
 	}
 

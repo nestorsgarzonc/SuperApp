@@ -15,38 +15,57 @@ func TestWrite_AE01(t *testing.T) {
 	testCases := []struct {
 		name  string
 		error Error
+
+		expectedStatus int
+		expectedBody   string
 	}{
 		{
-			name:  "should write the unauthenticated error envelope when Write receives Unauthenticated",
-			error: Unauthenticated,
+			name:           "should write the unauthenticated error envelope when Write receives Unauthenticated",
+			error:          Unauthenticated,
+			expectedStatus: 401,
+			expectedBody:   `{"success":false,"error":{"code":"AUTH_001","message":"Authentication required"}}`,
 		},
 		{
-			name:  "should write the not member error envelope when Write receives NotMember",
-			error: NotMember,
+			name:           "should write the not member error envelope when Write receives NotMember",
+			error:          NotMember,
+			expectedStatus: 403,
+			expectedBody:   `{"success":false,"error":{"code":"PERM_003","message":"You do not have access to this complex"}}`,
 		},
 		{
-			name:  "should write the not found error envelope when Write receives NotFound",
-			error: NotFound,
+			name:           "should write the not found error envelope when Write receives NotFound",
+			error:          NotFound,
+			expectedStatus: 404,
+			expectedBody:   `{"success":false,"error":{"code":"RES_001","message":"Route not found"}}`,
 		},
 		{
-			name:  "should write the payload too large error envelope when Write receives PayloadTooLarge",
-			error: PayloadTooLarge,
+			name:           "should write the payload too large error envelope when Write receives PayloadTooLarge",
+			error:          PayloadTooLarge,
+			expectedStatus: 413,
+			expectedBody:   `{"success":false,"error":{"code":"SYS_003","message":"Request body too large"}}`,
 		},
 		{
-			name:  "should write the bad complex id error envelope when Write receives BadComplexID",
-			error: BadComplexID,
+			name:           "should write the bad complex id error envelope when Write receives BadComplexID",
+			error:          BadComplexID,
+			expectedStatus: 422,
+			expectedBody:   `{"success":false,"error":{"code":"VAL_004","message":"X-Complex-ID must be a UUID"}}`,
 		},
 		{
-			name:  "should write the rate limited error envelope when Write receives RateLimited",
-			error: RateLimited,
+			name:           "should write the rate limited error envelope when Write receives RateLimited",
+			error:          RateLimited,
+			expectedStatus: 429,
+			expectedBody:   `{"success":false,"error":{"code":"SYS_004","message":"Too many requests"}}`,
 		},
 		{
-			name:  "should write the unavailable error envelope when Write receives Unavailable",
-			error: Unavailable,
+			name:           "should write the unavailable error envelope when Write receives Unavailable",
+			error:          Unavailable,
+			expectedStatus: 503,
+			expectedBody:   `{"success":false,"error":{"code":"SYS_005","message":"Service temporarily unavailable"}}`,
 		},
 		{
-			name:  "should write the upstream timeout error envelope when Write receives UpstreamTimeout",
-			error: UpstreamTimeout,
+			name:           "should write the upstream timeout error envelope when Write receives UpstreamTimeout",
+			error:          UpstreamTimeout,
+			expectedStatus: 504,
+			expectedBody:   `{"success":false,"error":{"code":"SYS_005","message":"Service did not answer in time"}}`,
 		},
 	}
 
@@ -56,17 +75,10 @@ func TestWrite_AE01(t *testing.T) {
 
 			Write(rec, tc.error)
 
-			assert.Equal(t, tc.error.Status, rec.Code)
+			assert.Equal(t, tc.expectedStatus, rec.Code)
 			assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 			assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
-			var body map[string]any
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-			assert.Len(t, body, 2, "body must only have success and error")
-			assert.Equal(t, false, body["success"])
-			inner, _ := body["error"].(map[string]any)
-			assert.Len(t, inner, 2, "error must only have code and message")
-			assert.Equal(t, tc.error.Code, inner["code"])
-			assert.Equal(t, tc.error.Message, inner["message"])
+			assert.JSONEq(t, tc.expectedBody, rec.Body.String())
 		})
 	}
 }
