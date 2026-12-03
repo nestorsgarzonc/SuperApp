@@ -16,9 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Caso ME-01 · GET /me devuelve las membresías de quien llama.
-// Entrada: Usuario autenticado con membresías simuladas
-// Debe hacer / esperado: 200 con sus membresías
 func TestMeMemberships_ME01(t *testing.T) {
 	user, cx := uuid.New(), uuid.New()
 	unitName := "A-101"
@@ -66,13 +63,6 @@ func TestMeMemberships_ME01(t *testing.T) {
 	}
 }
 
-// Caso ME-02 · GET /me exige autenticación.
-// Entrada: Petición sin identidad
-// Debe hacer / esperado: 401
-//
-// Caso ME-03 · En desarrollo, sin identidad sigue siendo no autorizado.
-// Entrada: ENV development y sin identidad
-// Debe hacer / esperado: 401
 func TestMeMemberships_ME02_ME03(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -103,9 +93,6 @@ func TestMeMemberships_ME02_ME03(t *testing.T) {
 	}
 }
 
-// Caso ME-04 · El rol interno se reconoce solo con el secreto interno correcto.
-// Entrada: Peticiones con y sin secreto interno
-// Debe hacer / esperado: Rol interno solo con el secreto correcto
 func TestInternalRole_ME04(t *testing.T) {
 	user, cx := uuid.New(), uuid.New()
 	path := "/internal/users/" + user.String() + "/complexes/" + cx.String() + "/role"
@@ -179,9 +166,6 @@ func TestInternalRole_ME04(t *testing.T) {
 	}
 }
 
-// Caso ME-05 · Las rutas internas no existen si no hay secreto configurado.
-// Entrada: Servidor sin secreto interno
-// Debe hacer / esperado: 404 en las rutas internas
 func TestInternalRoutes_ME05(t *testing.T) {
 	testCases := []struct {
 		name           string

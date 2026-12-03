@@ -17,11 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Caso MW-S1 · Validación RS256 (semiintegración)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: JWKS real
-// Debe hacer / esperado: —
-// Usa un servidor JWKS real (httptest.Server), claves RSA 2048 y los globales verifier/roleResolver: no es unitario estricto.
 func TestValidateJWTContext_MWS1(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	other, _ := rsa.GenerateKey(rand.Reader, 2048)
@@ -84,11 +79,6 @@ func TestValidateJWTContext_MWS1(t *testing.T) {
 	}
 }
 
-// Caso MW-S2 · RS256 deshabilitado (semiint.)
-// Técnica: Adivinación de errores.
-// Entrada: —
-// Debe hacer / esperado: rechazo
-// Depende del global verifier (nil por defecto); usa clave RSA 2048 real.
 func TestValidateJWTContext_MWS2(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -109,11 +99,6 @@ func TestValidateJWTContext_MWS2(t *testing.T) {
 	}
 }
 
-// Caso MW-S3 · Complejo y rol RS256 (semiint.)
-// Técnica: Tabla de decisión.
-// Entrada: —
-// Debe hacer / esperado: —
-// Usa servidor JWKS real y asigna el global roleResolver.
 func TestAuthMiddleware_MWS3(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	setupRS256(t, key, "k1")

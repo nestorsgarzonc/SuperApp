@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
 	"controldeaccesos/internal/notifier"
 	authmw "controldeaccesos/internal/platform/middleware"
@@ -263,12 +264,12 @@ func (r *memRepo) GetComplexAccessGrantsForUser(_ context.Context, complexID, us
 // ── noCallsRepo: MOCK ESTRICTO del Repository ────────────────────────────────
 //
 // La expectativa verificada ES "no se toca el repositorio": cualquier metodo
-// hace t.Fatalf. Supuesto: solo se usa en el hilo del test (rutas sincronas).
+// falla la prueba. Supuesto: solo se usa en el hilo del test (rutas sincronas).
 type noCallsRepo struct{ t *testing.T }
 
 func (r noCallsRepo) fail(m string) {
 	r.t.Helper()
-	r.t.Fatalf("el repositorio NO debia llamarse, pero se llamo a %s", m)
+	require.FailNowf(r.t, "el repositorio NO debia llamarse", "se llamo a %s", m)
 }
 func (r noCallsRepo) CreateAccessGrant(context.Context, uuid.UUID, CreateAccessGrantRequest, uuid.UUID) (*AccessGrant, error) {
 	r.fail("CreateAccessGrant")

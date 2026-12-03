@@ -24,9 +24,6 @@ import (
 
 // ── casos existentes, migrados a stub.Transport ──────────────────────────────
 
-// Caso NT-E1..E4 · 4 existentes migrados de httptest.Server a stub.Transport
-// Técnica: Partición en clases de equivalencia, Transición de estados.
-// Debe hacer / esperado: misma lógica y mismos oráculos
 func TestNotify_NTE1(t *testing.T) {
 	user := uuid.New()
 	testCases := []struct {
@@ -63,10 +60,6 @@ func TestNotify_NTE1(t *testing.T) {
 	}
 }
 
-// Caso NT-E1..E4 · 4 existentes migrados de httptest.Server a stub.Transport
-// Técnica: Partición en clases de equivalencia, Transición de estados.
-// Debe hacer / esperado: misma lógica y mismos oráculos
-// Espera real: un backoff de 500 ms (R3 no aprobado: no se puede inyectar el sleep).
 func TestNotify_NTE2(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
@@ -99,9 +92,6 @@ func TestNotify_NTE2(t *testing.T) {
 	}
 }
 
-// Caso NT-E1..E4 · 4 existentes migrados de httptest.Server a stub.Transport
-// Técnica: Partición en clases de equivalencia, Transición de estados.
-// Debe hacer / esperado: misma lógica y mismos oráculos
 func TestNotify_NTE3(t *testing.T) {
 	testCases := []struct {
 		name             string
@@ -130,9 +120,6 @@ func TestNotify_NTE3(t *testing.T) {
 	}
 }
 
-// Caso NT-E1..E4 · 4 existentes migrados de httptest.Server a stub.Transport
-// Técnica: Partición en clases de equivalencia, Transición de estados.
-// Debe hacer / esperado: misma lógica y mismos oráculos
 func TestNotify_NTE4(t *testing.T) {
 	testCases := []struct {
 		name  string
@@ -166,11 +153,6 @@ func TestNotify_NTE4(t *testing.T) {
 
 // ── casos nuevos ─────────────────────────────────────────────────────────────
 
-// Caso NT-01 · envío básico
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: POST a {base}/internal/notifications, Content-Type, secreto, source,
-// event_id UUIDv7 (versión 7), resto del evento intacto
-// source fijo, event_id UUIDv7, y el resto del evento intacto.
 func TestNotify_NT01(t *testing.T) {
 	complexID, user := uuid.New(), uuid.New()
 	testCases := []struct {
@@ -217,9 +199,6 @@ func TestNotify_NT01(t *testing.T) {
 	}
 }
 
-// Caso NT-02 · sin secreto
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: cabecera ausente
 func TestNotify_NT02(t *testing.T) {
 	testCases := []struct {
 		name   string
@@ -246,24 +225,21 @@ func TestNotify_NT02(t *testing.T) {
 	}
 }
 
-// Caso NT-03a-c · base con 0/1/3 "/" finales
-// Técnica: Valores límite.
-// Debe hacer / esperado: URL sin "//"
 func TestNotify_NT03(t *testing.T) {
 	testCases := []struct {
 		name string
 		base string
 	}{
 		{
-			name: "NT-03a should build the url when the base has no trailing slash",
+			name: "should build the url when the base has no trailing slash",
 			base: baseURL,
 		},
 		{
-			name: "NT-03b should build the url when the base has one trailing slash",
+			name: "should build the url when the base has one trailing slash",
 			base: baseURL + "/",
 		},
 		{
-			name: "NT-03c should build the url when the base has several trailing slashes",
+			name: "should build the url when the base has several trailing slashes",
 			base: baseURL + "///",
 		},
 	}
@@ -283,9 +259,6 @@ func TestNotify_NT03(t *testing.T) {
 	}
 }
 
-// Caso NT-04a-c · sin URL / UserIDs nil / vacío
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: 0 llamadas, 0 avisos
 func TestNotify_NT04(t *testing.T) {
 	testCases := []struct {
 		name  string
@@ -293,17 +266,17 @@ func TestNotify_NT04(t *testing.T) {
 		event Event
 	}{
 		{
-			name:  "NT-04a should not call the transport nor warn when there is no url",
+			name:  "should not call the transport nor warn when there is no url",
 			base:  "",
 			event: event(),
 		},
 		{
-			name:  "NT-04b should not call the transport nor warn when UserIDs is nil",
+			name:  "should not call the transport nor warn when UserIDs is nil",
 			base:  baseURL,
 			event: Event{Category: CategoryAccess},
 		},
 		{
-			name:  "NT-04c should not call the transport nor warn when UserIDs is empty",
+			name:  "should not call the transport nor warn when UserIDs is empty",
 			base:  baseURL,
 			event: Event{UserIDs: []uuid.UUID{}, Category: CategoryAccess},
 		},
@@ -323,13 +296,6 @@ func TestNotify_NT04(t *testing.T) {
 	}
 }
 
-// Caso NT-05 · 5xx persistente
-// Técnica: Transición de estados.
-// Debe hacer / esperado: 3 intentos, mismo event_id, huecos ≥500 ms y ≥1 s, total ≥1,5 s, aviso
-// attempts=3
-// backoff lineal (500 ms, luego 1000 ms); al agotarse se registra 1 aviso con attempts=3.
-// Sin R3 no se puede inyectar el sleep: se espera el backoff real (~1,5 s) y se verifica el espaciado
-// con COTAS INFERIORES entre peticiones (no hay cotas superiores: serian inestables).
 func TestNotify_NT05(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
@@ -378,10 +344,6 @@ func TestNotify_NT05(t *testing.T) {
 	}
 }
 
-// Caso NT-06 · error de red
-// Técnica: Adivinación de errores.
-// Debe hacer / esperado: 3 intentos, aviso con la causa
-// Espera real de ~1,5 s (ver NT-05).
 func TestNotify_NT06(t *testing.T) {
 	t.Parallel()
 	netErr := errors.New("connection refused")
@@ -416,9 +378,6 @@ func TestNotify_NT06(t *testing.T) {
 	}
 }
 
-// Caso NT-07 · 4xx
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: 1 intento, aviso attempts=1
 func TestNotify_NT07(t *testing.T) {
 	testCases := []struct {
 		name             string
@@ -448,11 +407,6 @@ func TestNotify_NT07(t *testing.T) {
 	}
 }
 
-// Caso NT-08a-e · 200, 299, 300, 499, 500→200
-// Técnica: Valores límite.
-// Debe hacer / esperado: éxito sin aviso (200/299), rechazo con aviso y 1 intento (300/499), 2
-// intentos (500)
-// 300 y 499 = rechazo (1 intento, con aviso); 500 = se reintenta (2.º intento 200 → éxito).
 func TestNotify_NT08(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
@@ -462,29 +416,29 @@ func TestNotify_NT08(t *testing.T) {
 		expectedWarning  bool
 	}{
 		{
-			name:             "NT-08a should succeed without warning when the status is 200",
+			name:             "should succeed without warning when the status is 200",
 			replies:          []stub.Reply{{Status: 200}},
 			expectedAttempts: 1,
 		},
 		{
-			name:             "NT-08b should succeed without warning when the status is 299",
+			name:             "should succeed without warning when the status is 299",
 			replies:          []stub.Reply{{Status: 299}},
 			expectedAttempts: 1,
 		},
 		{
-			name:             "NT-08c should reject with a warning and one attempt when the status is 300",
+			name:             "should reject with a warning and one attempt when the status is 300",
 			replies:          []stub.Reply{{Status: 300}},
 			expectedAttempts: 1,
 			expectedWarning:  true,
 		},
 		{
-			name:             "NT-08d should reject with a warning and one attempt when the status is 499",
+			name:             "should reject with a warning and one attempt when the status is 499",
 			replies:          []stub.Reply{{Status: 499}},
 			expectedAttempts: 1,
 			expectedWarning:  true,
 		},
 		{
-			name:             "NT-08e should retry and succeed without warning when the status is 500 and then 200",
+			name:             "should retry and succeed without warning when the status is 500 and then 200",
 			replies:          []stub.Reply{{Status: 500}, {Status: 200}},
 			expectedAttempts: 2,
 		},
@@ -505,10 +459,6 @@ func TestNotify_NT08(t *testing.T) {
 	}
 }
 
-// Caso NT-09 · éxito en 2.º intento
-// Técnica: Transición de estados.
-// Debe hacer / esperado: 2 llamadas, hueco ≥500 ms, sin aviso
-// (backoff real, ver NT-05) y ningún aviso de fallo.
 func TestNotify_NT09(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
@@ -542,8 +492,6 @@ func TestNotify_NT09(t *testing.T) {
 	}
 }
 
-// Caso NT-10 · técnica: PE · condición: un EventID provisto se conserva (idempotencia del llamador);
-// Source siempre lo fija el cliente, aunque el llamador envíe otro.
 func TestNotify_NT10(t *testing.T) {
 	testCases := []struct {
 		name            string
@@ -580,7 +528,6 @@ func TestNotify_NT10(t *testing.T) {
 	}
 }
 
-// Caso NT-10b · técnica: PE (propiedad) · condición: sin EventID, dos eventos reciben ids distintos.
 func TestNotify_NT10b(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -609,10 +556,6 @@ func TestNotify_NT10b(t *testing.T) {
 	}
 }
 
-// Caso NT-11a/b · Close espera la entrega con reintento; Close sin trabajo
-// Técnica: Transición de estados.
-// Debe hacer / esperado: tras Close hay 2 peticiones; nil, idempotente
-// (5xx, luego 202: Close debe esperar el backoff); y sin nada en vuelo retorna de inmediato con nil.
 func TestClose_NT11(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
@@ -622,13 +565,13 @@ func TestClose_NT11(t *testing.T) {
 		expectedAttempts int
 	}{
 		{
-			name:             "NT-11a should wait for the retry to finish when Close is called with a delivery in flight",
+			name:             "should wait for the retry to finish when Close is called with a delivery in flight",
 			replies:          []stub.Reply{{Status: 500}, {Status: 202}},
 			notify:           true,
 			expectedAttempts: 2,
 		},
 		{
-			name:    "NT-11b should return nil twice when Close is called with nothing in flight",
+			name:    "should return nil twice when Close is called with nothing in flight",
 			replies: []stub.Reply{{Status: 200}},
 		},
 	}
@@ -650,10 +593,6 @@ func TestClose_NT11(t *testing.T) {
 	}
 }
 
-// Caso NT-12 · URL no construible
-// Técnica: Adivinación de errores.
-// Debe hacer / esperado: 0 llamadas al transporte, 1 intento, aviso
-// 1 intento fallido sin transporte, sin reintento y con aviso (rama de http.NewRequest).
 func TestNotify_NT12(t *testing.T) {
 	testCases := []struct {
 		name             string
@@ -683,10 +622,6 @@ func TestNotify_NT12(t *testing.T) {
 	}
 }
 
-// Caso NT-13 · Data no serializable
-// Técnica: Adivinación de errores.
-// Debe hacer / esperado: 0 llamadas, aviso "failed to encode event"
-// event", sin llamar al transporte y sin bloquear al llamador.
 func TestNotify_NT13(t *testing.T) {
 	testCases := []struct {
 		name        string
@@ -719,9 +654,6 @@ func TestNotify_NT13(t *testing.T) {
 	}
 }
 
-// Caso NT-14 · configuración por defecto
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: timeout 3 s, URL normalizada
 func TestNew_NT14(t *testing.T) {
 	testCases := []struct {
 		name            string
@@ -756,11 +688,6 @@ func TestNew_NT14(t *testing.T) {
 	}
 }
 
-// Caso NT-S1 · contrato HTTP real
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: método, ruta, cabeceras y cuerpo vistos por un servidor loopback; sin
-// reintento en 202
-// método, ruta, cabeceras y cuerpo llegan tal como los lee un servidor real, y un 202 no se reintenta.
 func TestNotify_NTS1(t *testing.T) {
 	testCases := []struct {
 		name          string

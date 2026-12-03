@@ -17,10 +17,6 @@ import (
 
 // ── C5: el lote es todo-o-nada ───────────────────────────────────────────────
 
-// Caso GS-E1 · lote todo-o-nada si el QR falla a mitad
-// Técnica: Transición de estados, Adivinación de errores.
-// Entrada: —
-// Debe hacer / esperado: ErrUnavailable; 0 escrituras
 func TestCreateQRBatch_GSE1(t *testing.T) {
 	testCases := []struct {
 		name                  string
@@ -51,10 +47,6 @@ func TestCreateQRBatch_GSE1(t *testing.T) {
 	}
 }
 
-// Caso GS-E2 · lote en una transacción, códigos únicos
-// Técnica: Partición en clases de equivalencia.
-// Entrada: 25
-// Debe hacer / esperado: 1 tx, 25 pases
 func TestCreateQRBatch_GSE2(t *testing.T) {
 	testCases := []struct {
 		name                  string
@@ -95,10 +87,6 @@ func TestCreateQRBatch_GSE2(t *testing.T) {
 
 // ── C1: nadie lista los pases de unidades ajenas ─────────────────────────────
 
-// Caso GS-E3 · listado acotado a unidades del usuario
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: consulta por usuario, no por complejo
 func TestGetQRCodes_GSE3(t *testing.T) {
 	testCases := []struct {
 		name            string

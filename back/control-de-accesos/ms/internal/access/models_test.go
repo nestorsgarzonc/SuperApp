@@ -15,10 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Caso MV-00 · requests base válidos (precondición)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: los 4
-// Debe hacer / esperado: sin errores
 func TestValidate_MV00(t *testing.T) {
 	testCases := []struct {
 		name     string
@@ -51,10 +47,6 @@ func TestValidate_MV00(t *testing.T) {
 	}
 }
 
-// Caso MV-01 · Quantity
-// Técnica: Valores límite.
-// Entrada: −1, 0, 1, 100, 101
-// Debe hacer / esperado: error / error / ok / ok / error ("between 1 and 100")
 func TestValidate_MV01(t *testing.T) {
 	testCases := []struct {
 		name        string
@@ -62,25 +54,25 @@ func TestValidate_MV01(t *testing.T) {
 		expectedErr bool
 	}{
 		{
-			name:        "MV-01a should fail when the quantity is -1",
+			name:        "should fail when the quantity is -1",
 			quantity:    -1,
 			expectedErr: true,
 		},
 		{
-			name:        "MV-01b should fail when the quantity is 0",
+			name:        "should fail when the quantity is 0",
 			quantity:    0,
 			expectedErr: true,
 		},
 		{
-			name:     "MV-01c should pass when the quantity is 1",
+			name:     "should pass when the quantity is 1",
 			quantity: 1,
 		},
 		{
-			name:     "MV-01d should pass when the quantity is 100",
+			name:     "should pass when the quantity is 100",
 			quantity: 100,
 		},
 		{
-			name:        "MV-01e should fail when the quantity is 101",
+			name:        "should fail when the quantity is 101",
 			quantity:    101,
 			expectedErr: true,
 		},
@@ -98,10 +90,6 @@ func TestValidate_MV01(t *testing.T) {
 	}
 }
 
-// Caso MV-02 · visitor_name
-// Técnica: Valores límite.
-// Entrada: 200/201 bytes en AccessGrant, PreAuth, QRCode; vacío
-// Debe hacer / esperado: ok / "at most 200"; vacío ⇒ "required"
 func TestValidate_MV02(t *testing.T) {
 	setName := map[string]func(name string) map[string][]string{
 		"AccessGrant": func(n string) map[string][]string { r := okAG(); r.VisitorName = n; return r.validate() },
@@ -116,50 +104,50 @@ func TestValidate_MV02(t *testing.T) {
 		expectedMsg string
 	}{
 		{
-			name:    "MV-02a should pass when the AccessGrant name has 200 bytes",
+			name:    "should pass when the AccessGrant name has 200 bytes",
 			request: "AccessGrant",
 			length:  200,
 		},
 		{
-			name:        "MV-02a should fail when the AccessGrant name has 201 bytes",
+			name:        "should fail when the AccessGrant name has 201 bytes",
 			request:     "AccessGrant",
 			length:      201,
 			expectedErr: true,
 			expectedMsg: "at most 200",
 		},
 		{
-			name:    "MV-02b should pass when the PreAuth name has 200 bytes",
+			name:    "should pass when the PreAuth name has 200 bytes",
 			request: "PreAuth",
 			length:  200,
 		},
 		{
-			name:        "MV-02b should fail when the PreAuth name has 201 bytes",
+			name:        "should fail when the PreAuth name has 201 bytes",
 			request:     "PreAuth",
 			length:      201,
 			expectedErr: true,
 			expectedMsg: "at most 200",
 		},
 		{
-			name:    "MV-02c should pass when the QRCode name has 200 bytes",
+			name:    "should pass when the QRCode name has 200 bytes",
 			request: "QRCode",
 			length:  200,
 		},
 		{
-			name:        "MV-02c should fail when the QRCode name has 201 bytes",
+			name:        "should fail when the QRCode name has 201 bytes",
 			request:     "QRCode",
 			length:      201,
 			expectedErr: true,
 			expectedMsg: "at most 200",
 		},
 		{
-			name:        "MV-02d should fail with required when the AccessGrant name is empty",
+			name:        "should fail with required when the AccessGrant name is empty",
 			request:     "AccessGrant",
 			length:      0,
 			expectedErr: true,
 			expectedMsg: "required",
 		},
 		{
-			name:        "MV-02d should fail with required when the PreAuth name is empty",
+			name:        "should fail with required when the PreAuth name is empty",
 			request:     "PreAuth",
 			length:      0,
 			expectedErr: true,
@@ -176,10 +164,6 @@ func TestValidate_MV02(t *testing.T) {
 	}
 }
 
-// Caso MV-04 · cédula y detalles
-// Técnica: Valores límite.
-// Entrada: 50/51; 1000/1001
-// Debe hacer / esperado: ok / error
 func TestValidate_MV04(t *testing.T) {
 	validate := map[string]func(v string) map[string][]string{
 		"AccessGrant id": func(v string) map[string][]string { r := okAG(); r.VisitorIDNumber = &v; return r.validate() },
@@ -201,14 +185,14 @@ func TestValidate_MV04(t *testing.T) {
 		expectedMsg string
 	}{
 		{
-			name:   "MV-04a should pass when the AccessGrant id number has 50 chars",
+			name:   "should pass when the AccessGrant id number has 50 chars",
 			target: "AccessGrant id",
 			field:  "visitor_id_number",
 			fill:   "9",
 			length: 50,
 		},
 		{
-			name:        "MV-04a should fail when the AccessGrant id number has 51 chars",
+			name:        "should fail when the AccessGrant id number has 51 chars",
 			target:      "AccessGrant id",
 			field:       "visitor_id_number",
 			fill:        "9",
@@ -217,14 +201,14 @@ func TestValidate_MV04(t *testing.T) {
 			expectedMsg: "at most 50",
 		},
 		{
-			name:   "MV-04b should pass when the PreAuth id number has 50 chars",
+			name:   "should pass when the PreAuth id number has 50 chars",
 			target: "PreAuth id",
 			field:  "visitor_id_number",
 			fill:   "9",
 			length: 50,
 		},
 		{
-			name:        "MV-04b should fail when the PreAuth id number has 51 chars",
+			name:        "should fail when the PreAuth id number has 51 chars",
 			target:      "PreAuth id",
 			field:       "visitor_id_number",
 			fill:        "9",
@@ -233,14 +217,14 @@ func TestValidate_MV04(t *testing.T) {
 			expectedMsg: "at most 50",
 		},
 		{
-			name:   "MV-04c should pass when the AccessGrant details have 1000 chars",
+			name:   "should pass when the AccessGrant details have 1000 chars",
 			target: "AccessGrant details",
 			field:  "details",
 			fill:   "d",
 			length: 1000,
 		},
 		{
-			name:        "MV-04c should fail when the AccessGrant details have 1001 chars",
+			name:        "should fail when the AccessGrant details have 1001 chars",
 			target:      "AccessGrant details",
 			field:       "details",
 			fill:        "d",
@@ -249,14 +233,14 @@ func TestValidate_MV04(t *testing.T) {
 			expectedMsg: "at most 1000",
 		},
 		{
-			name:   "MV-04d should pass when the PreAuth details have 1000 chars",
+			name:   "should pass when the PreAuth details have 1000 chars",
 			target: "PreAuth details",
 			field:  "details",
 			fill:   "d",
 			length: 1000,
 		},
 		{
-			name:        "MV-04d should fail when the PreAuth details have 1001 chars",
+			name:        "should fail when the PreAuth details have 1001 chars",
 			target:      "PreAuth details",
 			field:       "details",
 			fill:        "d",
@@ -275,10 +259,6 @@ func TestValidate_MV04(t *testing.T) {
 	}
 }
 
-// Caso MV-05 (parcial) · PRE_AUTH sin cédula
-// Técnica: Partición en clases de equivalencia.
-// Entrada: nil, "" (AccessGrant); "" (PreAuth); QR sin cédula; cédula válida
-// Debe hacer / esperado: error "required for PRE_AUTH"/"required"; QR ok
 func TestValidate_MV05(t *testing.T) {
 	testCases := []struct {
 		name        string
@@ -287,7 +267,7 @@ func TestValidate_MV05(t *testing.T) {
 		expectedMsg string
 	}{
 		{
-			name: "MV-05a should fail when an AccessGrant PRE_AUTH has no id number (nil)",
+			name: "should fail when an AccessGrant PRE_AUTH has no id number (nil)",
 			validate: func() map[string][]string {
 				r := okAG()
 				r.Method = MethodPreAuth
@@ -296,7 +276,7 @@ func TestValidate_MV05(t *testing.T) {
 			expectedErr: true, expectedMsg: "required for PRE_AUTH",
 		},
 		{
-			name: "MV-05b should fail when an AccessGrant PRE_AUTH has an empty id number",
+			name: "should fail when an AccessGrant PRE_AUTH has an empty id number",
 			validate: func() map[string][]string {
 				r := okAG()
 				r.Method, r.VisitorIDNumber = MethodPreAuth, testutil.Ptr("")
@@ -305,11 +285,11 @@ func TestValidate_MV05(t *testing.T) {
 			expectedErr: true, expectedMsg: "required for PRE_AUTH",
 		},
 		{
-			name:     "MV-05c should not require the id number when an AccessGrant is a QR",
+			name:     "should not require the id number when an AccessGrant is a QR",
 			validate: func() map[string][]string { return okAG().validate() },
 		},
 		{
-			name: "MV-05d should pass when an AccessGrant PRE_AUTH has a valid id number",
+			name: "should pass when an AccessGrant PRE_AUTH has a valid id number",
 			validate: func() map[string][]string {
 				r := okAG()
 				r.Method, r.VisitorIDNumber = MethodPreAuth, testutil.Ptr("1010")
@@ -317,7 +297,7 @@ func TestValidate_MV05(t *testing.T) {
 			},
 		},
 		{
-			name: "MV-05e should fail when a PreAuth has an empty id number",
+			name: "should fail when a PreAuth has an empty id number",
 			validate: func() map[string][]string {
 				r := okPA()
 				r.VisitorIDNumber = ""
@@ -339,10 +319,6 @@ func TestValidate_MV05(t *testing.T) {
 	}
 }
 
-// Caso MV-06 · visitor_type
-// Técnica: Partición en clases de equivalencia.
-// Entrada: 5 válidos; "visitor", "", "OTHER"
-// Debe hacer / esperado: ok / error
 func TestValidate_MV06(t *testing.T) {
 	testCases := []struct {
 		name        string
@@ -350,37 +326,37 @@ func TestValidate_MV06(t *testing.T) {
 		expectedErr bool
 	}{
 		{
-			name:        "MV-06a should pass when the visitor type is DELIVERY",
+			name:        "should pass when the visitor type is DELIVERY",
 			visitorType: VisitorTypeDelivery,
 		},
 		{
-			name:        "MV-06a should pass when the visitor type is VISITOR",
+			name:        "should pass when the visitor type is VISITOR",
 			visitorType: VisitorTypeVisitor,
 		},
 		{
-			name:        "MV-06a should pass when the visitor type is SERVICE",
+			name:        "should pass when the visitor type is SERVICE",
 			visitorType: VisitorTypeService,
 		},
 		{
-			name:        "MV-06a should pass when the visitor type is CONTRACTOR",
+			name:        "should pass when the visitor type is CONTRACTOR",
 			visitorType: VisitorTypeContractor,
 		},
 		{
-			name:        "MV-06a should pass when the visitor type is GUEST",
+			name:        "should pass when the visitor type is GUEST",
 			visitorType: VisitorTypeGuest,
 		},
 		{
-			name:        "MV-06b should fail when the visitor type is lowercase",
+			name:        "should fail when the visitor type is lowercase",
 			visitorType: "visitor",
 			expectedErr: true,
 		},
 		{
-			name:        "MV-06b should fail when the visitor type is empty",
+			name:        "should fail when the visitor type is empty",
 			visitorType: "",
 			expectedErr: true,
 		},
 		{
-			name:        "MV-06b should fail when the visitor type is unknown",
+			name:        "should fail when the visitor type is unknown",
 			visitorType: "OTHER",
 			expectedErr: true,
 		},
@@ -399,12 +375,6 @@ func TestValidate_MV06(t *testing.T) {
 	}
 }
 
-// Caso MV-07 · ventana de fechas en los 4 requests (a–h)
-// Técnica: Partición en clases de equivalencia, Valores límite.
-// Entrada: until−1 min; from==until; from>until; from<until; until cero; from puntero a cero; from
-// nil; from cero obligatorio en Batch/PreAuth
-// Debe hacer / esperado: "must not be in the past"; "must be after valid_from"; ok; exactamente
-// [required]; ok; ok; "required"
 func TestValidate_MV07(t *testing.T) {
 	now := time.Now()
 	past := now.Add(-time.Minute)
@@ -453,7 +423,7 @@ func TestValidate_MV07(t *testing.T) {
 	}
 	windowCases := []window{
 		{
-			name:        "MV-07a should fail with 'must not be in the past' when valid_until is in the past",
+			name:        "should fail with 'must not be in the past' when valid_until is in the past",
 			from:        &pastFrom,
 			until:       past,
 			field:       "valid_until",
@@ -461,7 +431,7 @@ func TestValidate_MV07(t *testing.T) {
 			expectedMsg: "must not be in the past",
 		},
 		{
-			name:        "MV-07b should fail with 'must be after valid_from' when from equals until",
+			name:        "should fail with 'must be after valid_from' when from equals until",
 			from:        &same,
 			until:       same,
 			field:       "valid_until",
@@ -469,7 +439,7 @@ func TestValidate_MV07(t *testing.T) {
 			expectedMsg: "must be after valid_from",
 		},
 		{
-			name:        "MV-07c should fail with 'must be after valid_from' when from is after until",
+			name:        "should fail with 'must be after valid_from' when from is after until",
 			from:        &laterFrom,
 			until:       soonerUntil,
 			field:       "valid_until",
@@ -477,20 +447,20 @@ func TestValidate_MV07(t *testing.T) {
 			expectedMsg: "must be after valid_from",
 		},
 		{
-			name:  "MV-07d should pass when from is before until",
+			name:  "should pass when from is before until",
 			from:  &okFrom,
 			until: okUntil,
 			field: "valid_until",
 		},
 		{
-			name:    "MV-07f should ignore valid_from when it points to a zero time",
+			name:    "should ignore valid_from when it points to a zero time",
 			from:    &zero,
 			until:   now.Add(time.Hour),
 			field:   "valid_until",
 			onlyFor: []string{"AccessGrant"},
 		},
 		{
-			name:    "MV-07g should treat valid_from as optional when it is nil",
+			name:    "should treat valid_from as optional when it is nil",
 			from:    nil,
 			until:   now.Add(time.Hour),
 			field:   "valid_until",
@@ -544,10 +514,6 @@ func TestValidate_MV07(t *testing.T) {
 	}
 }
 
-// Caso MV-08 · method
-// Técnica: Partición en clases de equivalencia.
-// Entrada: QR, PRE_AUTH, "", "qr"
-// Debe hacer / esperado: ok / ok / error / error
 func TestValidate_MV08(t *testing.T) {
 	testCases := []struct {
 		name        string
@@ -589,10 +555,6 @@ func TestValidate_MV08(t *testing.T) {
 	}
 }
 
-// Caso MV-10 · unit_id nil
-// Técnica: Partición en clases de equivalencia.
-// Entrada: 4 requests
-// Debe hacer / esperado: error "required" en unit_id
 func TestValidate_MV10(t *testing.T) {
 	testCases := []struct {
 		name     string

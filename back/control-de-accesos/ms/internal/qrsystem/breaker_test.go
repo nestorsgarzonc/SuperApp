@@ -12,9 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Caso CB-E01..E15 · los 15 existentes
-// Técnica: Transición de estados, Partición en clases de equivalencia, Adivinación de errores.
-// Debe hacer / esperado: sin cambio de lógica (CB-E12 refactorizado, ver abajo)
 func TestBreaker_CBE01(t *testing.T) {
 	testCases := []struct {
 		name                string
@@ -44,7 +41,6 @@ func TestBreaker_CBE01(t *testing.T) {
 	}
 }
 
-// Caso CB-E02 · existente · técnica: PE/TE · condición: los fallos deben ser consecutivos
 func TestBreaker_CBE02(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -71,7 +67,6 @@ func TestBreaker_CBE02(t *testing.T) {
 	}
 }
 
-// Caso CB-E03 · existente · técnica: TE · condición: OPEN → CIRCUIT_OPEN sin invocar fn
 func TestBreaker_CBE03(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -105,8 +100,6 @@ func TestBreaker_CBE03(t *testing.T) {
 	}
 }
 
-// Caso CB-E04 · existente · técnica: TE/EG · condición: TIMEOUT cuenta como fallo
-// TEMPORIZADOR REAL ACOTADO: context.WithTimeout de 50 ms; estabilidad verificada con -race -count=20.
 func TestBreaker_CBE04(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -140,7 +133,6 @@ func TestBreaker_CBE04(t *testing.T) {
 	}
 }
 
-// Caso CB-E05 · existente · técnica: TE · condición: OPEN→HALF_OPEN→CLOSED
 func TestBreaker_CBE05(t *testing.T) {
 	testCases := []struct {
 		name                string
@@ -169,7 +161,6 @@ func TestBreaker_CBE05(t *testing.T) {
 	}
 }
 
-// Caso CB-E06 · existente · técnica: TE · condición: HALF_OPEN→OPEN con nuevo cool-down
 func TestBreaker_CBE06(t *testing.T) {
 	testCases := []struct {
 		name             string
@@ -198,7 +189,6 @@ func TestBreaker_CBE06(t *testing.T) {
 	}
 }
 
-// Caso CB-E07 · existente · técnica: TE/EG · condición: segunda llamada durante el probe es rechazada
 func TestBreaker_CBE07(t *testing.T) {
 	testCases := []struct {
 		name               string
@@ -238,7 +228,6 @@ func TestBreaker_CBE07(t *testing.T) {
 	}
 }
 
-// Caso CB-E08 · existente · técnica: EG · condición: cancelación del cliente no cuenta
 func TestBreaker_CBE08(t *testing.T) {
 	testCases := []struct {
 		name             string
@@ -268,8 +257,6 @@ func TestBreaker_CBE08(t *testing.T) {
 	}
 }
 
-// Caso CB-E09 · existente · técnica: EG · condición: 200 llamadas rechazadas sin tocar la dependencia
-// Usa una cota de tiempo real (40 ms) como oráculo de no-espera.
 func TestBreaker_CBE09(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -305,8 +292,6 @@ func TestBreaker_CBE09(t *testing.T) {
 	}
 }
 
-// Caso CB-E10 · existente · técnica: TE · condición: Simulator DOWN → timeout → circuito abre → fallback PRE_AUTH
-// TEMPORIZADOR REAL ACOTADO: CallTimeout de 30 ms; estabilidad verificada con -race -count=20.
 func TestSystem_CBE10(t *testing.T) {
 	testCases := []struct {
 		name             string
@@ -346,7 +331,6 @@ func TestSystem_CBE10(t *testing.T) {
 	}
 }
 
-// Caso CB-E11 · existente · técnica: TE · condición: Status reporta HALF_OPEN al vencer el cool-down
 func TestBreaker_CBE11(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -375,8 +359,6 @@ func TestBreaker_CBE11(t *testing.T) {
 	}
 }
 
-// Caso CB-E12 · existente · técnica: TE · condición: Availability OPEN→HALF_OPEN→CLOSED
-// REFACTORIZADO: sin time.Sleep; el cool-down avanza con el reloj falso (sys.breaker.now). Conserva un único CallTimeout real de 20 ms para colgar al Simulator DOWN.
 func TestSystem_CBE12(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -413,7 +395,6 @@ func TestSystem_CBE12(t *testing.T) {
 
 // ── bulkhead y callbacks ─────────────────────────────────────────────────────
 
-// Caso CB-E13 · existente · técnica: PE/VL · condición: OVERLOADED no cuenta como fallo
 func TestBreaker_CBE13(t *testing.T) {
 	testCases := []struct {
 		name             string
@@ -466,8 +447,6 @@ func TestBreaker_CBE13(t *testing.T) {
 	}
 }
 
-// Caso CB-E14 · existente · técnica: EG · condición: callback reentrante no se bloquea
-// TEMPORIZADOR REAL ACOTADO: CallTimeout de 50 ms y cota de 2 s; estabilidad verificada con -race -count=20.
 func TestBreaker_CBE14(t *testing.T) {
 	testCases := []struct {
 		name    string
@@ -499,10 +478,6 @@ func TestBreaker_CBE14(t *testing.T) {
 	}
 }
 
-// Caso CB-E01..E15 · los 15 existentes
-// Técnica: Transición de estados, Partición en clases de equivalencia, Adivinación de errores.
-// Debe hacer / esperado: sin cambio de lógica (CB-E12 refactorizado, ver abajo)
-// TEMPORIZADOR REAL ACOTADO: CallTimeout de 20 ms; estabilidad verificada con -race -count=20.
 func TestBreaker_CBE15(t *testing.T) {
 	testCases := []struct {
 		name             string

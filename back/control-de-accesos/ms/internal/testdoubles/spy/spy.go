@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"controldeaccesos/internal/audit"
+
+	"github.com/stretchr/testify/require"
 )
 
 // LogRecord es un registro capturado por Log.
@@ -83,8 +85,6 @@ func (a *Auditor) All() []audit.Entry {
 func (a *Auditor) Only(t *testing.T) audit.Entry {
 	t.Helper()
 	es := a.All()
-	if len(es) != 1 {
-		t.Fatalf("se esperaba 1 entrada de auditoria, hubo %d: %+v", len(es), es)
-	}
+	require.Len(t, es, 1, "se esperaba 1 entrada de auditoria")
 	return es[0]
 }

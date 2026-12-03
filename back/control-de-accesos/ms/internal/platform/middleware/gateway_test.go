@@ -10,10 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Caso MW-E1 · Identidad del gateway (tabla)
-// Técnica: Tabla de decisión.
-// Entrada: ver gateway_test.go
-// Debe hacer / esperado: —
 func TestAuthMiddleware_MWE1(t *testing.T) {
 	user, cx := uuid.NewString(), uuid.NewString()
 	testCases := []struct {
@@ -91,10 +87,6 @@ func TestAuthMiddleware_MWE1(t *testing.T) {
 	}
 }
 
-// Caso MW-E2 · GATEWAY_SECRET vacío no autentica
-// Técnica: Adivinación de errores.
-// Entrada: —
-// Debe hacer / esperado: 401
 func TestAuthMiddleware_MWE2(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -127,10 +119,6 @@ func TestAuthMiddleware_MWE2(t *testing.T) {
 	}
 }
 
-// Caso MW-E3 · JWT sigue funcionando junto al gateway
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: 200
 func TestAuthMiddleware_MWE3(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -165,10 +153,6 @@ func TestAuthMiddleware_MWE3(t *testing.T) {
 	}
 }
 
-// Caso MW-E4 · OptionalAuth respeta gateway
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: 200 / 401
 func TestOptionalAuthMiddleware_MWE4(t *testing.T) {
 	user := uuid.NewString()
 	testCases := []struct {

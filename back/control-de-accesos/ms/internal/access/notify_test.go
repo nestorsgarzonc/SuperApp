@@ -14,10 +14,6 @@ import (
 	"controldeaccesos/internal/notifier"
 )
 
-// Caso GS-E4 · notify excluye al actor
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: solo el vecino
 func TestNotify_GSE4(t *testing.T) {
 	complexID, unitID := uuid.New(), uuid.New()
 	actor, neighbour := uuid.New(), uuid.New()
@@ -52,10 +48,6 @@ func TestNotify_GSE4(t *testing.T) {
 	}
 }
 
-// Caso GS-E5 · notify de validación
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: categoría VISITOR, 2 destinatarios
 func TestNotify_GSE5(t *testing.T) {
 	complexID := uuid.New()
 	a, b := uuid.New(), uuid.New()
@@ -87,10 +79,6 @@ func TestNotify_GSE5(t *testing.T) {
 	}
 }
 
-// Caso GS-E6 · notify sin destinatarios
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: no se envía
 func TestNotify_GSE6(t *testing.T) {
 	complexID := uuid.New()
 	actor := uuid.New()

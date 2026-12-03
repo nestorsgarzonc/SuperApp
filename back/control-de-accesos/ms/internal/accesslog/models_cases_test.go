@@ -8,11 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Caso AL-02a-f · 3 movimientos × 2 resultados
-// Técnica: Tabla de decisión.
-// Debe hacer / esperado: solo ENTRY+AUTH, EXIT+AUTH, ATTEMPT+DENIED válidos; inválidos dan
-// exactamente 1 error en result
-// solo ENTRY+AUTHORIZED, EXIT+AUTHORIZED y ATTEMPT+DENIED son válidas.
 func TestCreateRequestValidate_AL02(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	testCases := []struct {
@@ -22,34 +17,34 @@ func TestCreateRequestValidate_AL02(t *testing.T) {
 		valid    bool
 	}{
 		{
-			name:     "AL-02a should be valid when an entry is authorized",
+			name:     "should be valid when an entry is authorized",
 			movement: MovementEntry,
 			result:   ResultAuthorized,
 			valid:    true,
 		},
 		{
-			name:     "AL-02b should fail on result when an entry is denied",
+			name:     "should fail on result when an entry is denied",
 			movement: MovementEntry,
 			result:   ResultDenied,
 		},
 		{
-			name:     "AL-02c should be valid when an exit is authorized",
+			name:     "should be valid when an exit is authorized",
 			movement: MovementExit,
 			result:   ResultAuthorized,
 			valid:    true,
 		},
 		{
-			name:     "AL-02d should fail on result when an exit is denied",
+			name:     "should fail on result when an exit is denied",
 			movement: MovementExit,
 			result:   ResultDenied,
 		},
 		{
-			name:     "AL-02e should fail on result when an attempt is authorized",
+			name:     "should fail on result when an attempt is authorized",
 			movement: MovementAttempt,
 			result:   ResultAuthorized,
 		},
 		{
-			name:     "AL-02f should be valid when an attempt is denied",
+			name:     "should be valid when an attempt is denied",
 			movement: MovementAttempt,
 			result:   ResultDenied,
 			valid:    true,
@@ -73,11 +68,6 @@ func TestCreateRequestValidate_AL02(t *testing.T) {
 	}
 }
 
-// Caso AL-03a/b · 200 bytes ok / 201 error × 4 campos
-// Técnica: Valores límite.
-// Debe hacer / esperado: error solo en el campo
-// los cuatro campos de texto; 200 es válido y 201 es inválido.
-// (La variante multibyte de F10 es solo una sonda desechable.)
 func TestCreateRequestValidate_AL03(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	setters := map[string]func(r *CreateRequest, v string){
@@ -93,46 +83,46 @@ func TestCreateRequestValidate_AL03(t *testing.T) {
 		valid bool
 	}{
 		{
-			name:  "AL-03a should be valid when visitor_name has 200 bytes",
+			name:  "should be valid when visitor_name has 200 bytes",
 			field: "visitor_name",
 			bytes: 200,
 			valid: true,
 		},
 		{
-			name:  "AL-03b should fail only on visitor_name when it has 201 bytes",
+			name:  "should fail only on visitor_name when it has 201 bytes",
 			field: "visitor_name",
 			bytes: 201,
 		},
 		{
-			name:  "AL-03a should be valid when unit_label has 200 bytes",
+			name:  "should be valid when unit_label has 200 bytes",
 			field: "unit_label",
 			bytes: 200,
 			valid: true,
 		},
 		{
-			name:  "AL-03b should fail only on unit_label when it has 201 bytes",
+			name:  "should fail only on unit_label when it has 201 bytes",
 			field: "unit_label",
 			bytes: 201,
 		},
 		{
-			name:  "AL-03a should be valid when visitor_type has 200 bytes",
+			name:  "should be valid when visitor_type has 200 bytes",
 			field: "visitor_type",
 			bytes: 200,
 			valid: true,
 		},
 		{
-			name:  "AL-03b should fail only on visitor_type when it has 201 bytes",
+			name:  "should fail only on visitor_type when it has 201 bytes",
 			field: "visitor_type",
 			bytes: 201,
 		},
 		{
-			name:  "AL-03a should be valid when vehicle has 200 bytes",
+			name:  "should be valid when vehicle has 200 bytes",
 			field: "vehicle",
 			bytes: 200,
 			valid: true,
 		},
 		{
-			name:  "AL-03b should fail only on vehicle when it has 201 bytes",
+			name:  "should fail only on vehicle when it has 201 bytes",
 			field: "vehicle",
 			bytes: 201,
 		},
@@ -155,9 +145,6 @@ func TestCreateRequestValidate_AL03(t *testing.T) {
 	}
 }
 
-// Caso AL-03c · opcionales con UTF-8 inválido
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: error en visitor_type y vehicle
 func TestCreateRequestValidate_AL03c(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	bad := "ab\xff"
@@ -186,10 +173,6 @@ func TestCreateRequestValidate_AL03c(t *testing.T) {
 	}
 }
 
-// Caso AL-04a-f · {"",ENTRY,EXIT}×{ENTRY,EXIT} + statusFrom
-// Técnica: Transición de estados.
-// Debe hacer / esperado: 409 "inside"/"outside"; estado coherente
-// de checkTransition unida con statusFrom (el estado derivado explica el conflicto).
 func TestCheckTransition_AL04(t *testing.T) {
 	testCases := []struct {
 		name            string
@@ -200,19 +183,19 @@ func TestCheckTransition_AL04(t *testing.T) {
 		expectedMsgPart string
 	}{
 		{
-			name:           "AL-04a should allow an entry when there is no last movement",
+			name:           "should allow an entry when there is no last movement",
 			last:           "",
 			want:           MovementEntry,
 			expectedStatus: StatusUnknown,
 		},
 		{
-			name:           "AL-04b should allow an exit when there is no last movement",
+			name:           "should allow an exit when there is no last movement",
 			last:           "",
 			want:           MovementExit,
 			expectedStatus: StatusUnknown,
 		},
 		{
-			name:            "AL-04c should return ErrAlreadyInside when entering after an entry",
+			name:            "should return ErrAlreadyInside when entering after an entry",
 			last:            MovementEntry,
 			want:            MovementEntry,
 			expectedErr:     ErrAlreadyInside,
@@ -220,19 +203,19 @@ func TestCheckTransition_AL04(t *testing.T) {
 			expectedMsgPart: "inside",
 		},
 		{
-			name:           "AL-04d should allow an exit when the last movement was an entry",
+			name:           "should allow an exit when the last movement was an entry",
 			last:           MovementEntry,
 			want:           MovementExit,
 			expectedStatus: StatusInside,
 		},
 		{
-			name:           "AL-04e should allow an entry when the last movement was an exit",
+			name:           "should allow an entry when the last movement was an exit",
 			last:           MovementExit,
 			want:           MovementEntry,
 			expectedStatus: StatusOutside,
 		},
 		{
-			name:            "AL-04f should return ErrAlreadyOutside when exiting after an exit",
+			name:            "should return ErrAlreadyOutside when exiting after an exit",
 			last:            MovementExit,
 			want:            MovementExit,
 			expectedErr:     ErrAlreadyOutside,

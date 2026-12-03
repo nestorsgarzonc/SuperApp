@@ -12,10 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Caso MW-E5 · RequireStaff tabla
-// Técnica: Tabla de decisión.
-// Entrada: —
-// Debe hacer / esperado: —
 func TestRequireStaffMiddleware_MWE5(t *testing.T) {
 	user, complex1, complex2 := uuid.New(), uuid.New(), uuid.New()
 	checker := fake.Staff{Members: map[string]bool{
@@ -94,10 +90,6 @@ func TestRequireStaffMiddleware_MWE5(t *testing.T) {
 	}
 }
 
-// Caso MW-E6 · RequireStaff sin complejo
-// Técnica: Adivinación de errores.
-// Entrada: —
-// Debe hacer / esperado: 400
 func TestRequireStaffMiddleware_MWE6(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -127,10 +119,6 @@ func TestRequireStaffMiddleware_MWE6(t *testing.T) {
 	}
 }
 
-// Caso MW-E7 · Sobre de error
-// Técnica: Partición en clases de equivalencia.
-// Entrada: —
-// Debe hacer / esperado: PERM_001 etc.
 func TestRespondWithError_MWE7(t *testing.T) {
 	testCases := []struct {
 		name                string

@@ -26,12 +26,6 @@ import (
 	"controldeaccesos/internal/testutil"
 )
 
-// Caso AH-01 · mapeo de errores en Validate (a–g)
-// Técnica: Tabla de decisión.
-// Entrada: ComplexIDRequired; QRCodeRequired; VisitorIDRequired; Unsupported envuelto; otro; JSON
-// malformado; request al servicio
-// Debe hacer / esperado: 422 con X-Complex-ID / body; 500 sin filtrar la causa; 400 sin llamar al
-// servicio; request decodificado llega al servicio
 func TestValidateAccessGrant_AH01(t *testing.T) {
 	testCases := []struct {
 		name            string
@@ -45,7 +39,7 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 		expectedService int
 	}{
 		{
-			name:            "AH-01a should return 422 on X-Complex-ID when the complex id is required",
+			name:            "should return 422 on X-Complex-ID when the complex id is required",
 			body:            `{"method":"QR"}`,
 			serviceErr:      ErrComplexIDRequired,
 			expectedStatus:  422,
@@ -55,7 +49,7 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:            "AH-01b should return 422 on body when the QR code is required",
+			name:            "should return 422 on body when the QR code is required",
 			body:            `{"method":"QR"}`,
 			serviceErr:      ErrQRCodeRequired,
 			expectedStatus:  422,
@@ -65,7 +59,7 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:            "AH-01c should return 422 on body when the visitor id is required",
+			name:            "should return 422 on body when the visitor id is required",
 			body:            `{"method":"QR"}`,
 			serviceErr:      ErrVisitorIDRequired,
 			expectedStatus:  422,
@@ -75,7 +69,7 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:            "AH-01d should return 422 on body when the unsupported method error is wrapped",
+			name:            "should return 422 on body when the unsupported method error is wrapped",
 			body:            `{"method":"QR"}`,
 			serviceErr:      fmt.Errorf("%w: FACE", ErrUnsupportedMethod),
 			expectedStatus:  422,
@@ -85,7 +79,7 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:            "AH-01e should return a generic 500 without the cause when the error is unknown",
+			name:            "should return a generic 500 without the cause when the error is unknown",
 			body:            `{}`,
 			serviceErr:      errors.New("pq: connection refused to 10.0.0.5"),
 			expectedStatus:  500,
@@ -94,7 +88,7 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:           "AH-01f should return 400 and not call the service when the json is malformed",
+			name:           "should return 400 and not call the service when the json is malformed",
 			body:           `{"method":`,
 			expectedStatus: 400,
 			expectedCode:   apperr.ErrCodeBadRequest,
@@ -124,7 +118,6 @@ func TestValidateAccessGrant_AH01(t *testing.T) {
 	}
 }
 
-// Caso AH-01g · el request decodificado llega al servicio
 func TestValidateAccessGrant_AH01g(t *testing.T) {
 	testCases := []struct {
 		name              string
@@ -159,10 +152,6 @@ func TestValidateAccessGrant_AH01g(t *testing.T) {
 	}
 }
 
-// Caso AH-02 · 503 por QR caído (a–g)
-// Técnica: Valores límite.
-// Entrada: RetryAfter 1,5 s/1 s/1 ms/0/sin UnavailableError/envuelto 3 s; ruta de escritura
-// Debe hacer / esperado: Retry-After 2/1/1/10/10/3; code QR_001; fallback: PRE_AUTH; causa
 func TestValidateAccessGrant_AH02(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -171,37 +160,37 @@ func TestValidateAccessGrant_AH02(t *testing.T) {
 		expectedCause string
 	}{
 		{
-			name:          "AH-02a should send Retry-After 2 when 1.5s are left",
+			name:          "should send Retry-After 2 when 1.5s are left",
 			err:           &qrsystem.UnavailableError{Cause: qrsystem.CauseCircuitOpen, RetryAfter: 1500 * time.Millisecond},
 			expectedRetry: "2",
 			expectedCause: qrsystem.CauseCircuitOpen,
 		},
 		{
-			name:          "AH-02b should send Retry-After 1 when 1s is left",
+			name:          "should send Retry-After 1 when 1s is left",
 			err:           &qrsystem.UnavailableError{Cause: qrsystem.CauseTimeout, RetryAfter: time.Second},
 			expectedRetry: "1",
 			expectedCause: qrsystem.CauseTimeout,
 		},
 		{
-			name:          "AH-02c should send Retry-After 1 when 1ms is left",
+			name:          "should send Retry-After 1 when 1ms is left",
 			err:           &qrsystem.UnavailableError{Cause: qrsystem.CauseOverloaded, RetryAfter: time.Millisecond},
 			expectedRetry: "1",
 			expectedCause: qrsystem.CauseOverloaded,
 		},
 		{
-			name:          "AH-02d should default Retry-After to 10 when RetryAfter is zero",
+			name:          "should default Retry-After to 10 when RetryAfter is zero",
 			err:           &qrsystem.UnavailableError{Cause: qrsystem.CauseError},
 			expectedRetry: "10",
 			expectedCause: qrsystem.CauseError,
 		},
 		{
-			name:          "AH-02e should default to 10 and cause ERROR when the error is a bare ErrUnavailable",
+			name:          "should default to 10 and cause ERROR when the error is a bare ErrUnavailable",
 			err:           qrsystem.ErrUnavailable,
 			expectedRetry: "10",
 			expectedCause: qrsystem.CauseError,
 		},
 		{
-			name:          "AH-02f should unwrap the UnavailableError when it is wrapped with %w",
+			name:          "should unwrap the UnavailableError when it is wrapped with %w",
 			err:           fmt.Errorf("issue: %w", &qrsystem.UnavailableError{Cause: qrsystem.CauseTimeout, RetryAfter: 3 * time.Second}),
 			expectedRetry: "3",
 			expectedCause: qrsystem.CauseTimeout,
@@ -229,7 +218,7 @@ func TestValidateAccessGrant_AH02(t *testing.T) {
 		down error
 	}{
 		{
-			name: "AH-02g should return 503 QR_001 on the write routes when the QR system is down",
+			name: "should return 503 QR_001 on the write routes when the QR system is down",
 			down: &qrsystem.UnavailableError{Cause: qrsystem.CauseCircuitOpen, RetryAfter: time.Second},
 		},
 	}
@@ -247,10 +236,6 @@ func TestValidateAccessGrant_AH02(t *testing.T) {
 	}
 }
 
-// Caso AH-04 · respondGrantWriteError
-// Técnica: Tabla de decisión.
-// Entrada: Denied, Denied envuelto, UnitNotFound, Mismatch, error con "pq:"
-// Debe hacer / esperado: 403; 403; 404; 422 (unit_id); 500 sin "pq:" ni nombres de constraint
 func TestRespondGrantWriteError(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -260,31 +245,31 @@ func TestRespondGrantWriteError(t *testing.T) {
 		expectedAbsent []string
 	}{
 		{
-			name:           "AH-04a should return 403 when the access is denied",
+			name:           "should return 403 when the access is denied",
 			err:            ErrUnitAccessDenied,
 			expectedStatus: 403,
 			expectedCode:   apperr.ErrCodePermissionDenied,
 		},
 		{
-			name:           "AH-04b should return 403 when the denial is wrapped",
+			name:           "should return 403 when the denial is wrapped",
 			err:            fmt.Errorf("x: %w", ErrUnitAccessDenied),
 			expectedStatus: 403,
 			expectedCode:   apperr.ErrCodePermissionDenied,
 		},
 		{
-			name:           "AH-04c should return 404 when the unit does not exist",
+			name:           "should return 404 when the unit does not exist",
 			err:            ErrUnitNotFound,
 			expectedStatus: 404,
 			expectedCode:   apperr.ErrCodeResourceNotFound,
 		},
 		{
-			name:           "AH-04d should return 422 on unit_id when the unit belongs to another complex",
+			name:           "should return 422 on unit_id when the unit belongs to another complex",
 			err:            ErrUnitComplexMismatch,
 			expectedStatus: 422,
 			expectedCode:   apperr.ErrCodeValidationFailed,
 		},
 		{
-			name:           "AH-04e should return 500 without leaking the cause when the error is unknown",
+			name:           "should return 500 without leaking the cause when the error is unknown",
 			err:            errors.New("pq: duplicate key value violates constraint access_grants_pkey"),
 			expectedStatus: 500,
 			expectedCode:   apperr.ErrCodeInternalError,
@@ -309,11 +294,6 @@ func TestRespondGrantWriteError(t *testing.T) {
 	}
 }
 
-// Caso AH-05 · GetAccessGrant
-// Técnica: Partición en clases de equivalencia.
-// Entrada: id no UUID; Denied; NotFound; otro; feliz; sin complejo/usuario
-// Debe hacer / esperado: 400 sin servicio; 404 con cuerpo idéntico para Denied y NotFound; 500;
-// 200 con args correctos; 422 / 401
 func TestGetAccessGrant_AH05(t *testing.T) {
 	user, cx, id := uuid.New(), uuid.New(), uuid.New()
 	idParams := map[string]string{"id": id.String()}
@@ -327,14 +307,14 @@ func TestGetAccessGrant_AH05(t *testing.T) {
 		expectedService int
 	}{
 		{
-			name:           "AH-05a should return 400 without calling the service when the id is not a uuid",
+			name:           "should return 400 without calling the service when the id is not a uuid",
 			ctx:            ctxWith(user, cx),
 			params:         map[string]string{"id": "abc"},
 			expectedStatus: 400,
 			expectedCode:   apperr.ErrCodeBadRequest,
 		},
 		{
-			name:            "AH-05b1 should return 404 when the access is denied (anti-enumeration)",
+			name:            "should return 404 when the access is denied (anti-enumeration)",
 			ctx:             ctxWith(user, cx),
 			params:          idParams,
 			serviceErr:      ErrUnitAccessDenied,
@@ -342,7 +322,7 @@ func TestGetAccessGrant_AH05(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:            "AH-05b2 should return 404 when the grant does not exist",
+			name:            "should return 404 when the grant does not exist",
 			ctx:             ctxWith(user, cx),
 			params:          idParams,
 			serviceErr:      ErrAccessGrantNotFound,
@@ -350,7 +330,7 @@ func TestGetAccessGrant_AH05(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:            "AH-05b3 should return 500 when the service fails",
+			name:            "should return 500 when the service fails",
 			ctx:             ctxWith(user, cx),
 			params:          idParams,
 			serviceErr:      errors.New("db down"),
@@ -358,14 +338,14 @@ func TestGetAccessGrant_AH05(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:           "AH-05e1 should return 422 without calling the service when the complex is missing",
+			name:           "should return 422 without calling the service when the complex is missing",
 			ctx:            ctxWith(user, uuid.Nil),
 			params:         idParams,
 			expectedStatus: 422,
 			expectedCode:   apperr.ErrCodeValidationFailed,
 		},
 		{
-			name:           "AH-05e2 should return 401 without calling the service when the user is missing",
+			name:           "should return 401 without calling the service when the user is missing",
 			ctx:            ctxWith(uuid.Nil, cx),
 			params:         idParams,
 			expectedStatus: 401,
@@ -424,10 +404,6 @@ func TestGetAccessGrant_AH05(t *testing.T) {
 	})
 }
 
-// Caso AH-06 · CancelAccessGrant (a, b, d, e)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: igual
-// Debe hacer / esperado: 400; 404/404/500; 200 con mensaje; 422/401
 func TestCancelAccessGrant_AH06(t *testing.T) {
 	user, cx, id := uuid.New(), uuid.New(), uuid.New()
 	idParams := map[string]string{"id": id.String()}
@@ -442,14 +418,14 @@ func TestCancelAccessGrant_AH06(t *testing.T) {
 		expectedBody    string
 	}{
 		{
-			name:           "AH-06a should return 400 without calling the service when the id is not a uuid",
+			name:           "should return 400 without calling the service when the id is not a uuid",
 			ctx:            ctxWith(user, cx),
 			params:         map[string]string{"id": "x"},
 			expectedStatus: 400,
 			expectedCode:   apperr.ErrCodeBadRequest,
 		},
 		{
-			name:            "AH-06b1 should return 404 when the access is denied",
+			name:            "should return 404 when the access is denied",
 			ctx:             ctxWith(user, cx),
 			params:          idParams,
 			serviceErr:      ErrUnitAccessDenied,
@@ -457,7 +433,7 @@ func TestCancelAccessGrant_AH06(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:            "AH-06b2 should return 404 when the grant does not exist",
+			name:            "should return 404 when the grant does not exist",
 			ctx:             ctxWith(user, cx),
 			params:          idParams,
 			serviceErr:      ErrAccessGrantNotFound,
@@ -465,7 +441,7 @@ func TestCancelAccessGrant_AH06(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:            "AH-06b3 should return 500 when the service fails",
+			name:            "should return 500 when the service fails",
 			ctx:             ctxWith(user, cx),
 			params:          idParams,
 			serviceErr:      errors.New("db down"),
@@ -473,7 +449,7 @@ func TestCancelAccessGrant_AH06(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:            "AH-06d should return 200 with a message when the grant is cancelled",
+			name:            "should return 200 with a message when the grant is cancelled",
 			ctx:             ctxWith(user, cx),
 			params:          idParams,
 			expectedStatus:  200,
@@ -481,14 +457,14 @@ func TestCancelAccessGrant_AH06(t *testing.T) {
 			expectedBody:    "Access grant cancelled successfully",
 		},
 		{
-			name:           "AH-06e1 should return 422 without calling the service when the complex is missing",
+			name:           "should return 422 without calling the service when the complex is missing",
 			ctx:            ctxWith(user, uuid.Nil),
 			params:         idParams,
 			expectedStatus: 422,
 			expectedCode:   apperr.ErrCodeValidationFailed,
 		},
 		{
-			name:           "AH-06e2 should return 401 without calling the service when the user is missing",
+			name:           "should return 401 without calling the service when the user is missing",
 			ctx:            ctxWith(uuid.Nil, cx),
 			params:         idParams,
 			expectedStatus: 401,
@@ -519,12 +495,6 @@ func TestCancelAccessGrant_AH06(t *testing.T) {
 	}
 }
 
-// Caso AH-07 · precondiciones de las 4 escrituras (a–h)
-// Técnica: Tabla de decisión.
-// Entrada: sin complejo; sin usuario; JSON malformado; request inválido; cuerpo >1 MiB; lecturas;
-// errores del servicio
-// Debe hacer / esperado: 422; 401; 400; 422 con campos y servicio 0 llamadas; 413; traducción de
-// errores
 func TestWriteHandlers_AH07(t *testing.T) {
 	user, cx := uuid.New(), uuid.New()
 	writes := map[string]func(h *Handler) http.HandlerFunc{
@@ -545,28 +515,28 @@ func TestWriteHandlers_AH07(t *testing.T) {
 	}
 	preconditions := []preconditionCase{
 		{
-			name:           "AH-07a should return 422 when the complex is missing",
+			name:           "should return 422 when the complex is missing",
 			ctx:            ctxWith(user, uuid.Nil),
 			body:           validQRBody(),
 			expectedStatus: 422,
 			expectedCode:   apperr.ErrCodeValidationFailed,
 		},
 		{
-			name:           "AH-07b should return 401 when the user is missing",
+			name:           "should return 401 when the user is missing",
 			ctx:            ctxWith(uuid.Nil, cx),
 			body:           validQRBody(),
 			expectedStatus: 401,
 			expectedCode:   apperr.ErrCodeAuthFailed,
 		},
 		{
-			name:           "AH-07c should return 400 when the json is malformed",
+			name:           "should return 400 when the json is malformed",
 			ctx:            ctxWith(user, cx),
 			body:           `{"unit_id":`,
 			expectedStatus: 400,
 			expectedCode:   apperr.ErrCodeBadRequest,
 		},
 		{
-			name:           "AH-07d should return 422 with the invalid fields when the request is invalid",
+			name:           "should return 422 with the invalid fields when the request is invalid",
 			ctx:            ctxWith(user, cx),
 			body:           invalid,
 			expectedStatus: 422,
@@ -574,7 +544,7 @@ func TestWriteHandlers_AH07(t *testing.T) {
 			expectDetails:  true,
 		},
 		{
-			name:           "AH-07e should return 413 when the body exceeds the limit",
+			name:           "should return 413 when the body exceeds the limit",
 			ctx:            ctxWith(user, cx),
 			body:           big,
 			expectedStatus: 413,
@@ -611,13 +581,13 @@ func TestWriteHandlers_AH07(t *testing.T) {
 		expectedCode   apperr.ErrorCode
 	}{
 		{
-			name:           "AH-07f should return 422 when a read has no complex",
+			name:           "should return 422 when a read has no complex",
 			ctx:            ctxWith(user, uuid.Nil),
 			expectedStatus: 422,
 			expectedCode:   apperr.ErrCodeValidationFailed,
 		},
 		{
-			name:           "AH-07f should return 401 when a read has no user",
+			name:           "should return 401 when a read has no user",
 			ctx:            ctxWith(uuid.Nil, cx),
 			expectedStatus: 401,
 			expectedCode:   apperr.ErrCodeAuthFailed,
@@ -650,7 +620,7 @@ func TestWriteHandlers_AH07(t *testing.T) {
 		expectedCode   apperr.ErrorCode
 	}{
 		{
-			name:    "AH-07h should return 404 when CreatePreAuth fails with ErrUnitNotFound",
+			name:    "should return 404 when CreatePreAuth fails with ErrUnitNotFound",
 			handler: func(h *Handler) http.HandlerFunc { return h.CreatePreAuth },
 			body:    fmt.Sprintf(`{"unit_id":%q,"visitor_name":"L","visitor_id_number":"1","visitor_type":"GUEST","valid_from":%q,"valid_until":%q}`, uuid.New(), now, until),
 			configure: func(s *stubService) {
@@ -661,7 +631,7 @@ func TestWriteHandlers_AH07(t *testing.T) {
 			expectedStatus: 404, expectedCode: apperr.ErrCodeResourceNotFound,
 		},
 		{
-			name:    "AH-07h should return 422 when CreateAccessGrant fails with ErrUnitComplexMismatch",
+			name:    "should return 422 when CreateAccessGrant fails with ErrUnitComplexMismatch",
 			handler: func(h *Handler) http.HandlerFunc { return h.CreateAccessGrant },
 			body:    fmt.Sprintf(`{"unit_id":%q,"method":"QR","visitor_type":"GUEST","visitor_name":"L","valid_until":%q}`, uuid.New(), until),
 			configure: func(s *stubService) {
@@ -672,7 +642,7 @@ func TestWriteHandlers_AH07(t *testing.T) {
 			expectedStatus: 422, expectedCode: apperr.ErrCodeValidationFailed,
 		},
 		{
-			name:    "AH-07g should return 403 when CreateQRBatch fails with ErrUnitAccessDenied",
+			name:    "should return 403 when CreateQRBatch fails with ErrUnitAccessDenied",
 			handler: func(h *Handler) http.HandlerFunc { return h.CreateQRBatch },
 			body:    fmt.Sprintf(`{"unit_id":%q,"quantity":3,"valid_from":%q,"valid_until":%q}`, uuid.New(), now, until),
 			configure: func(s *stubService) {
@@ -695,10 +665,6 @@ func TestWriteHandlers_AH07(t *testing.T) {
 	}
 }
 
-// Caso AH-08 · GetUnitAccessGrants (chi.RouteContext)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: unitId inválido; con/sin status; error
-// Debe hacer / esperado: 400; puntero/nil; 500
 func TestGetUnitAccessGrants_AH08(t *testing.T) {
 	unit := uuid.New()
 	testCases := []struct {
@@ -712,21 +678,21 @@ func TestGetUnitAccessGrants_AH08(t *testing.T) {
 		expectedService int
 	}{
 		{
-			name:           "AH-08a should return 400 without calling the service when unitId is invalid",
+			name:           "should return 400 without calling the service when unitId is invalid",
 			unitParam:      "no-uuid",
 			target:         "/x",
 			expectedStatus: 400,
 			expectedCode:   apperr.ErrCodeBadRequest,
 		},
 		{
-			name:            "AH-08b should pass a nil status to the service when no status is given",
+			name:            "should pass a nil status to the service when no status is given",
 			unitParam:       unit.String(),
 			target:          "/x",
 			expectedStatus:  200,
 			expectedService: 1,
 		},
 		{
-			name:            "AH-08b should pass a status pointer to the service when status is given",
+			name:            "should pass a status pointer to the service when status is given",
 			unitParam:       unit.String(),
 			target:          "/x?status=ACTIVE",
 			expectedStatus:  200,
@@ -734,7 +700,7 @@ func TestGetUnitAccessGrants_AH08(t *testing.T) {
 			expectedService: 1,
 		},
 		{
-			name:            "AH-08c should return 500 when the service fails",
+			name:            "should return 500 when the service fails",
 			unitParam:       unit.String(),
 			target:          "/x",
 			serviceErr:      errors.New("db"),
@@ -768,11 +734,6 @@ func TestGetUnitAccessGrants_AH08(t *testing.T) {
 	}
 }
 
-// Caso AH-09 · casos felices (a–i)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: las 4 creaciones, validate, listados, summary, qr-system
-// Debe hacer / esperado: 201 / 200 con el cuerpo del stub; validate de negocio denegado = 200;
-// listados con error = 500
 func TestHandler_AH09(t *testing.T) {
 	user, cx := uuid.New(), uuid.New()
 	ctx := ctxWith(user, cx)
@@ -793,7 +754,7 @@ func TestHandler_AH09(t *testing.T) {
 		expectedBody   []string
 	}{
 		{
-			name:    "AH-09a should return 201 with the grant when CreateQRCode works",
+			name:    "should return 201 with the grant when CreateQRCode works",
 			handler: func(h *Handler) http.HandlerFunc { return h.CreateQRCode }, method: "POST", body: validQRBody(),
 			configure: func(t *testing.T, s *stubService) {
 				s.createQRCode = func(_ context.Context, c, u uuid.UUID, r CreateQRCodeRequest) (*AccessGrantResponse, error) {
@@ -806,7 +767,7 @@ func TestHandler_AH09(t *testing.T) {
 			expectedStatus: 201, expectedBody: []string{id.String(), `"success":true`},
 		},
 		{
-			name:    "AH-09b should return 201 with the grants when CreateQRBatch works",
+			name:    "should return 201 with the grants when CreateQRBatch works",
 			handler: func(h *Handler) http.HandlerFunc { return h.CreateQRBatch }, method: "POST",
 			body: fmt.Sprintf(`{"unit_id":%q,"quantity":5,"valid_from":%q,"valid_until":%q}`, uuid.New(), now, until),
 			configure: func(t *testing.T, s *stubService) {
@@ -818,7 +779,7 @@ func TestHandler_AH09(t *testing.T) {
 			expectedStatus: 201, expectedBody: []string{id.String(), `"success":true`},
 		},
 		{
-			name:    "AH-09c should return 201 with the grant when CreatePreAuth works",
+			name:    "should return 201 with the grant when CreatePreAuth works",
 			handler: func(h *Handler) http.HandlerFunc { return h.CreatePreAuth }, method: "POST",
 			body: fmt.Sprintf(`{"unit_id":%q,"visitor_name":"Luis","visitor_id_number":"1","visitor_type":"GUEST","valid_from":%q,"valid_until":%q}`, uuid.New(), now, until),
 			configure: func(t *testing.T, s *stubService) {
@@ -829,7 +790,7 @@ func TestHandler_AH09(t *testing.T) {
 			expectedStatus: 201, expectedBody: []string{id.String(), `"success":true`},
 		},
 		{
-			name:    "AH-09d should return 201 with the grant when CreateAccessGrant works",
+			name:    "should return 201 with the grant when CreateAccessGrant works",
 			handler: func(h *Handler) http.HandlerFunc { return h.CreateAccessGrant }, method: "POST",
 			body: fmt.Sprintf(`{"unit_id":%q,"method":"QR","visitor_type":"GUEST","visitor_name":"Luis","valid_until":%q}`, uuid.New(), until),
 			configure: func(t *testing.T, s *stubService) {
@@ -840,7 +801,7 @@ func TestHandler_AH09(t *testing.T) {
 			expectedStatus: 201, expectedBody: []string{id.String(), `"success":true`},
 		},
 		{
-			name:    "AH-09e should return 200 with the service body when the access is valid",
+			name:    "should return 200 with the service body when the access is valid",
 			handler: func(h *Handler) http.HandlerFunc { return h.ValidateAccessGrant }, method: "POST", body: `{"method":"QR","qr_code":"abc"}`,
 			configure: func(t *testing.T, s *stubService) {
 				s.validateAccess = func(context.Context, ValidateAccessRequest) (*ValidateAccessResponse, error) {
@@ -850,7 +811,7 @@ func TestHandler_AH09(t *testing.T) {
 			expectedStatus: 200, expectedBody: []string{id.String(), `"valid":true`, "Access granted"},
 		},
 		{
-			name:    "AH-09f should still return 200 when the business validation denies the access",
+			name:    "should still return 200 when the business validation denies the access",
 			handler: func(h *Handler) http.HandlerFunc { return h.ValidateAccessGrant }, method: "POST", body: `{"method":"QR","qr_code":"abc"}`,
 			configure: func(t *testing.T, s *stubService) {
 				s.validateAccess = func(context.Context, ValidateAccessRequest) (*ValidateAccessResponse, error) {
@@ -860,19 +821,19 @@ func TestHandler_AH09(t *testing.T) {
 			expectedStatus: 200, expectedBody: []string{ReasonExpired},
 		},
 		{
-			name:    "AH-09g should return 200 when GetQRCodes lists the grants",
+			name:    "should return 200 when GetQRCodes lists the grants",
 			handler: func(h *Handler) http.HandlerFunc { return h.GetQRCodes }, method: "GET",
 			configure:      func(t *testing.T, s *stubService) { s.getQRCodes = list },
 			expectedStatus: 200, expectedBody: []string{id.String(), `"success":true`},
 		},
 		{
-			name:    "AH-09g should return 200 when GetPreAuthorizations lists the grants",
+			name:    "should return 200 when GetPreAuthorizations lists the grants",
 			handler: func(h *Handler) http.HandlerFunc { return h.GetPreAuthorizations }, method: "GET",
 			configure:      func(t *testing.T, s *stubService) { s.getPreAuths = list },
 			expectedStatus: 200, expectedBody: []string{id.String(), `"success":true`},
 		},
 		{
-			name:    "AH-09g should return 200 with the totals when GetGrantSummary works",
+			name:    "should return 200 with the totals when GetGrantSummary works",
 			handler: func(h *Handler) http.HandlerFunc { return h.GetGrantSummary }, method: "GET",
 			configure: func(t *testing.T, s *stubService) {
 				s.grantSummary = func(_ context.Context, c uuid.UUID) (*GrantSummary, error) {
@@ -883,19 +844,19 @@ func TestHandler_AH09(t *testing.T) {
 			expectedStatus: 200, expectedBody: []string{`"total":3`},
 		},
 		{
-			name:    "AH-09h should return 500 when GetQRCodes fails",
+			name:    "should return 500 when GetQRCodes fails",
 			handler: func(h *Handler) http.HandlerFunc { return h.GetQRCodes }, method: "GET",
 			configure:      func(t *testing.T, s *stubService) { s.getQRCodes = failing },
 			expectedStatus: 500, expectedCode: apperr.ErrCodeInternalError,
 		},
 		{
-			name:    "AH-09h should return 500 when GetPreAuthorizations fails",
+			name:    "should return 500 when GetPreAuthorizations fails",
 			handler: func(h *Handler) http.HandlerFunc { return h.GetPreAuthorizations }, method: "GET",
 			configure:      func(t *testing.T, s *stubService) { s.getPreAuths = failing },
 			expectedStatus: 500, expectedCode: apperr.ErrCodeInternalError,
 		},
 		{
-			name:    "AH-09h should return 500 when GetGrantSummary fails",
+			name:    "should return 500 when GetGrantSummary fails",
 			handler: func(h *Handler) http.HandlerFunc { return h.GetGrantSummary }, method: "GET",
 			configure: func(t *testing.T, s *stubService) {
 				s.grantSummary = func(context.Context, uuid.UUID) (*GrantSummary, error) { return nil, errors.New("db") }
@@ -903,7 +864,7 @@ func TestHandler_AH09(t *testing.T) {
 			expectedStatus: 500, expectedCode: apperr.ErrCodeInternalError,
 		},
 		{
-			name:    "AH-09i should return 200 with the state when QRSystemStatus is requested",
+			name:    "should return 200 with the state when QRSystemStatus is requested",
 			handler: func(h *Handler) http.HandlerFunc { return h.QRSystemStatus }, method: "GET",
 			configure: func(t *testing.T, s *stubService) {
 				s.qrStatus = func() qrsystem.Public {

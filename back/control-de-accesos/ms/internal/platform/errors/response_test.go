@@ -9,9 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Caso ER-01 · Un cuerpo mayor al límite se rechaza.
-// Entrada: Cuerpo que excede el límite
-// Debe hacer / esperado: 413
 func TestDecodeJSONLenient_ER01(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -35,9 +32,6 @@ func TestDecodeJSONLenient_ER01(t *testing.T) {
 	}
 }
 
-// Caso ER-02 · Un cuerpo normal pasa y uno mal formado se rechaza con 400.
-// Entrada: Cuerpo válido y JSON mal formado
-// Debe hacer / esperado: Válido: pasa; mal formado: 400
 func TestDecodeJSONLenient_ER02(t *testing.T) {
 	testCases := []struct {
 		name           string

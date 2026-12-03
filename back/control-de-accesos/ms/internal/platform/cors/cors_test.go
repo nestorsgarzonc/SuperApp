@@ -8,9 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Caso CO-01 · El preflight de CORS se responde antes de llegar al router.
-// Entrada: Petición OPTIONS con origen
-// Debe hacer / esperado: Respuesta de preflight sin llamar al siguiente manejador
 func TestMiddleware_CO01(t *testing.T) {
 	testCases := []struct {
 		name                string
@@ -41,9 +38,6 @@ func TestMiddleware_CO01(t *testing.T) {
 	}
 }
 
-// Caso CO-02 · CORS permite cualquier origen pero sin credenciales.
-// Entrada: Petición con origen
-// Debe hacer / esperado: Cabecera de origen permitido y sin credenciales
 func TestMiddleware_CO02(t *testing.T) {
 	testCases := []struct {
 		name                string
@@ -72,9 +66,6 @@ func TestMiddleware_CO02(t *testing.T) {
 	}
 }
 
-// Caso CO-03 · Sin cabecera Origin la respuesta no se modifica.
-// Entrada: Petición sin Origin
-// Debe hacer / esperado: Sin cabeceras CORS agregadas
 func TestMiddleware_CO03(t *testing.T) {
 	testCases := []struct {
 		name                string

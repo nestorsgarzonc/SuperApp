@@ -14,19 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Caso CB-16a-d · Reset desde OPEN / CLOSED con fallos / con probe en vuelo / vía
-// System.ResetBreaker
-// Técnica: Transición de estados.
-// Debe hacer / esperado: CLOSED, failures=0, transición OPEN>CLOSED (logs), sin transición
-// CLOSED>CLOSED, probe liberado, aviso en logger
-// de onChange registra OPEN>CLOSED; Reset en CLOSED no emite transición; ResetBreaker de System delega.
 func TestBreakerReset_CB16(t *testing.T) {
 	testCases := []struct {
 		name string
 		run  func(t *testing.T)
 	}{
 		{
-			name: "CB-16a should close, clear failures and emit OPEN>CLOSED when it is reset from OPEN",
+			name: "should close, clear failures and emit OPEN>CLOSED when it is reset from OPEN",
 			run: func(t *testing.T) {
 				b, _, tr := newTestBreaker(1, time.Minute)
 				_ = b.Do(context.Background(), fail)
@@ -42,7 +36,7 @@ func TestBreakerReset_CB16(t *testing.T) {
 			},
 		},
 		{
-			name: "CB-16b should clear failures without emitting a transition when it is reset from CLOSED with accumulated failures",
+			name: "should clear failures without emitting a transition when it is reset from CLOSED with accumulated failures",
 			run: func(t *testing.T) {
 				b, _, tr := newTestBreaker(3, time.Minute)
 				_ = b.Do(context.Background(), fail)
@@ -57,7 +51,7 @@ func TestBreakerReset_CB16(t *testing.T) {
 			},
 		},
 		{
-			name: "CB-16c should release the in-flight probe when the operator resets during the probe",
+			name: "should release the in-flight probe when the operator resets during the probe",
 			run: func(t *testing.T) {
 				b, clk, _ := newTestBreaker(1, time.Second)
 				_ = b.Do(context.Background(), fail)
@@ -79,7 +73,7 @@ func TestBreakerReset_CB16(t *testing.T) {
 			},
 		},
 		{
-			name: "CB-16d should log both transitions when System.ResetBreaker resets an open circuit",
+			name: "should log both transitions when System.ResetBreaker resets an open circuit",
 			run: func(t *testing.T) {
 				logs := &logSpy{}
 				sys := New(stubClient{issueErr: errBoom}, Config{Failures: 1, OpenFor: time.Minute, CallTimeout: time.Second}, slog.New(logs))
@@ -100,10 +94,6 @@ func TestBreakerReset_CB16(t *testing.T) {
 	}
 }
 
-// Caso CB-17a-d · ceros, negativos, límites 1, valores propios
-// Técnica: Partición en clases de equivalencia, Valores límite.
-// Debe hacer / esperado: 3/10 s/800 ms/32 o se conservan
-// y conserva los valores >=1 (límites 0, 1 y -1).
 func TestConfigWithDefaults_CB17(t *testing.T) {
 	def := Config{Failures: 3, OpenFor: 10 * time.Second, CallTimeout: 800 * time.Millisecond, MaxConcurrent: 32}
 	testCases := []struct {
@@ -112,22 +102,22 @@ func TestConfigWithDefaults_CB17(t *testing.T) {
 		expected Config
 	}{
 		{
-			name:     "CB-17a should apply the defaults when every value is zero",
+			name:     "should apply the defaults when every value is zero",
 			input:    Config{},
 			expected: def,
 		},
 		{
-			name:     "CB-17b should apply the defaults when every value is negative",
+			name:     "should apply the defaults when every value is negative",
 			input:    Config{Failures: -1, OpenFor: -time.Second, CallTimeout: -time.Second, MaxConcurrent: -5},
 			expected: def,
 		},
 		{
-			name:     "CB-17c should keep the values when they are at the lowest valid bound",
+			name:     "should keep the values when they are at the lowest valid bound",
 			input:    Config{Failures: 1, OpenFor: time.Nanosecond, CallTimeout: time.Nanosecond, MaxConcurrent: 1},
 			expected: Config{Failures: 1, OpenFor: time.Nanosecond, CallTimeout: time.Nanosecond, MaxConcurrent: 1},
 		},
 		{
-			name:     "CB-17d should keep the values when they are custom",
+			name:     "should keep the values when they are custom",
 			input:    Config{Failures: 7, OpenFor: time.Minute, CallTimeout: 2 * time.Second, MaxConcurrent: 4},
 			expected: Config{Failures: 7, OpenFor: time.Minute, CallTimeout: 2 * time.Second, MaxConcurrent: 4},
 		},
@@ -142,10 +132,6 @@ func TestConfigWithDefaults_CB17(t *testing.T) {
 	}
 }
 
-// Caso CB-18 · Error(), Is, State.String (incl. desconocido)
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: "qr system unavailable (TIMEOUT)"; Is(ErrUnavailable) true, Is(otro)
-// false
 func TestUnavailableError_CB18(t *testing.T) {
 	e := &UnavailableError{Cause: CauseTimeout}
 
@@ -212,10 +198,6 @@ func TestUnavailableError_CB18(t *testing.T) {
 	})
 }
 
-// Caso CB-19a-h · quedan 2 s/1,5 s/1 s+1 ns/1 s/1 ms/1 ns; CLOSED; HALF_OPEN
-// Técnica: Valores límite.
-// Debe hacer / esperado: 2/2/2/1/1/1 en Availability y Detail; 0 si no OPEN
-// en Detail (system.go:128 y :143): 2 s→2, 1,5 s→2, 1 s+1 ns→2, 1 s→1, 1 ms→1; 0 si no está OPEN.
 func TestSystemAvailability_CB19(t *testing.T) {
 	const openFor = 10 * time.Second
 	testCases := []struct {
@@ -231,7 +213,7 @@ func TestSystemAvailability_CB19(t *testing.T) {
 		expectedFallback  string
 	}{
 		{
-			name:             "CB-19a should round up to 2 seconds when 2s are left",
+			name:             "should round up to 2 seconds when 2s are left",
 			client:           stubClient{issueErr: errBoom},
 			cfg:              Config{Failures: 1, OpenFor: openFor},
 			failFirst:        true,
@@ -241,7 +223,7 @@ func TestSystemAvailability_CB19(t *testing.T) {
 			expectedFallback: "PRE_AUTH",
 		},
 		{
-			name:             "CB-19b should round up to 2 seconds when 1.5s are left",
+			name:             "should round up to 2 seconds when 1.5s are left",
 			client:           stubClient{issueErr: errBoom},
 			cfg:              Config{Failures: 1, OpenFor: openFor},
 			failFirst:        true,
@@ -251,7 +233,7 @@ func TestSystemAvailability_CB19(t *testing.T) {
 			expectedFallback: "PRE_AUTH",
 		},
 		{
-			name:             "CB-19c should round up to 2 seconds when 1s plus 1ns are left",
+			name:             "should round up to 2 seconds when 1s plus 1ns are left",
 			client:           stubClient{issueErr: errBoom},
 			cfg:              Config{Failures: 1, OpenFor: openFor},
 			failFirst:        true,
@@ -261,7 +243,7 @@ func TestSystemAvailability_CB19(t *testing.T) {
 			expectedFallback: "PRE_AUTH",
 		},
 		{
-			name:             "CB-19d should report 1 second when exactly 1s is left",
+			name:             "should report 1 second when exactly 1s is left",
 			client:           stubClient{issueErr: errBoom},
 			cfg:              Config{Failures: 1, OpenFor: openFor},
 			failFirst:        true,
@@ -271,7 +253,7 @@ func TestSystemAvailability_CB19(t *testing.T) {
 			expectedFallback: "PRE_AUTH",
 		},
 		{
-			name:             "CB-19e should report 1 second when 1ms is left",
+			name:             "should report 1 second when 1ms is left",
 			client:           stubClient{issueErr: errBoom},
 			cfg:              Config{Failures: 1, OpenFor: openFor},
 			failFirst:        true,
@@ -281,7 +263,7 @@ func TestSystemAvailability_CB19(t *testing.T) {
 			expectedFallback: "PRE_AUTH",
 		},
 		{
-			name:             "CB-19f should report 1 second when 1ns is left",
+			name:             "should report 1 second when 1ns is left",
 			client:           stubClient{issueErr: errBoom},
 			cfg:              Config{Failures: 1, OpenFor: openFor},
 			failFirst:        true,
@@ -291,14 +273,14 @@ func TestSystemAvailability_CB19(t *testing.T) {
 			expectedFallback: "PRE_AUTH",
 		},
 		{
-			name:              "CB-19g should report no wait when the circuit is CLOSED",
+			name:              "should report no wait when the circuit is CLOSED",
 			client:            stubClient{},
 			cfg:               Config{Failures: 1},
 			expectedAvailable: true,
 			expectedState:     "CLOSED",
 		},
 		{
-			name:              "CB-19h should report HALF_OPEN available without wait when the cool-down is over",
+			name:              "should report HALF_OPEN available without wait when the cool-down is over",
 			client:            stubClient{issueErr: errBoom},
 			cfg:               Config{Failures: 1, OpenFor: openFor},
 			failFirst:         true,
@@ -329,10 +311,6 @@ func TestSystemAvailability_CB19(t *testing.T) {
 	}
 }
 
-// Caso CB-20a-d · Simulator UP/DOWN, Local, fallos acumulados
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: Simulated, Mode, Simulator()
-// Simulator() solo devuelve el simulador cuando el cliente lo es; Failures se refleja.
 func TestSystemDetail_CB20(t *testing.T) {
 	down := &Simulator{}
 	down.SetMode(ModeDown)
@@ -346,25 +324,25 @@ func TestSystemDetail_CB20(t *testing.T) {
 		expectedSimulator bool
 	}{
 		{
-			name:              "CB-20a should report a simulated UP mode and expose the simulator when the client is a Simulator",
+			name:              "should report a simulated UP mode and expose the simulator when the client is a Simulator",
 			client:            &Simulator{},
 			expectedSimulated: true,
 			expectedMode:      ModeUp,
 			expectedSimulator: true,
 		},
 		{
-			name:              "CB-20b should report a simulated DOWN mode when the Simulator is down",
+			name:              "should report a simulated DOWN mode when the Simulator is down",
 			client:            down,
 			expectedSimulated: true,
 			expectedMode:      ModeDown,
 			expectedSimulator: true,
 		},
 		{
-			name:   "CB-20c should report neither simulation nor simulator when the client is Local",
+			name:   "should report neither simulation nor simulator when the client is Local",
 			client: Local{},
 		},
 		{
-			name:             "CB-20d should reflect the accumulated failures when scans fail",
+			name:             "should reflect the accumulated failures when scans fail",
 			client:           stubClient{scanErr: errBoom},
 			scans:            2,
 			expectedFailures: 2,
@@ -391,10 +369,6 @@ func TestSystemDetail_CB20(t *testing.T) {
 	}
 }
 
-// Caso CB-21 · probe cancelado en HALF_OPEN
-// Técnica: Transición de estados, Adivinación de errores.
-// Debe hacer / esperado: no cuenta fallo; el siguiente llamado es probe y cierra
-// `probing`: el siguiente llamado vuelve a ser probe (se ejecuta), no se rechaza como CIRCUIT_OPEN.
 func TestBreaker_CB21(t *testing.T) {
 	testCases := []struct {
 		name                string
@@ -430,12 +404,6 @@ func TestBreaker_CB21(t *testing.T) {
 	}
 }
 
-// Caso CB-22a/b · inflight del probe (desde OPEN y desde HALF_OPEN)
-// Técnica: Adivinación de errores.
-// Debe hacer / esperado: MaxConcurrent=1: inflight=0 tras probe; 1 llamada bloqueada → la 2.ª
-// OVERLOADED
-// exitoso el contador inflight vuelve a 0: una llamada bloqueada ocupa el único cupo y la 2.ª es OVERLOADED.
-// Si el probe no incrementara inflight, release() lo dejaría en -1 y la 2.ª pasaría.
 func TestBreaker_CB22(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -443,11 +411,11 @@ func TestBreaker_CB22(t *testing.T) {
 		checkInflight bool
 	}{
 		{
-			name:          "CB-22a should leave inflight at 0 and then reject the 2nd call as OVERLOADED when the probe starts from OPEN",
+			name:          "should leave inflight at 0 and then reject the 2nd call as OVERLOADED when the probe starts from OPEN",
 			checkInflight: true,
 		},
 		{
-			name:        "CB-22b should reject the 2nd call as OVERLOADED when the probe starts from HALF_OPEN after a cancellation",
+			name:        "should reject the 2nd call as OVERLOADED when the probe starts from HALF_OPEN after a cancellation",
 			cancelFirst: true,
 		},
 	}
@@ -492,10 +460,6 @@ func TestBreaker_CB22(t *testing.T) {
 	}
 }
 
-// Caso CB-23 · Local.Issue
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: ^[0-9a-f]{64}$, dos llamadas distintas, Scan nil
-// producen códigos distintos (el aleatorio se verifica por propiedad, no por valor); Local.Scan es nil.
 func TestLocalIssue_CB23(t *testing.T) {
 	testCases := []struct {
 		name  string
@@ -525,10 +489,6 @@ func TestLocalIssue_CB23(t *testing.T) {
 	}
 }
 
-// Caso CB-24 · Simulator UP/DOWN/modo desconocido
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: sin bloqueo; DOWN se libera con ctx cancelado (Canceled)
-// Mode refleja SetMode y un modo desconocido equivale a UP; DOWN se libera al cancelar el contexto del llamador.
 func TestSimulator_CB24(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -595,10 +555,6 @@ func TestSimulator_CB24(t *testing.T) {
 	}
 }
 
-// Caso CB-25 · System.Issue/Scan delegan y traducen errores
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: código emitido; error → UnavailableError{ERROR, RetryAfter=OpenFor}
-// el código emitido y los errores se traducen en *UnavailableError{ERROR}.
 func TestSystem_CB25(t *testing.T) {
 	testCases := []struct {
 		name               string

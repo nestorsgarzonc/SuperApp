@@ -23,11 +23,6 @@ import (
 	"controldeaccesos/internal/testutil"
 )
 
-// Caso VA-01 · ctx sin complejo
-// Técnica: Tabla de decisión.
-// Entrada: ctx solo usuario
-// Debe hacer / esperado: ErrComplexIDRequired; auditoría DENIED con ComplexID nil; repo sin
-// llamadas (mock estricto)
 func TestVA01_ContextoSinComplejoEsComplexIDRequired(t *testing.T) {
 	testCases := []struct {
 		name        string
@@ -58,10 +53,6 @@ func TestVA01_ContextoSinComplejoEsComplexIDRequired(t *testing.T) {
 	}
 }
 
-// Caso VA-02 · método no soportado
-// Técnica: Tabla de decisión, Partición en clases de equivalencia.
-// Entrada: "", "qr", "FACE"
-// Debe hacer / esperado: ErrUnsupportedMethod; DENIED; repo sin llamadas
 func TestVA02_MetodoNoSoportado(t *testing.T) {
 	testCases := []struct {
 		name   string
@@ -98,10 +89,6 @@ func TestVA02_MetodoNoSoportado(t *testing.T) {
 	}
 }
 
-// Caso VA-03 · QR sin código
-// Técnica: Tabla de decisión, Valores límite.
-// Entrada: nil, ""
-// Debe hacer / esperado: ErrQRCodeRequired; lector y repo sin llamadas
 func TestVA03_QRSinCodigo(t *testing.T) {
 	empty := ""
 	testCases := []struct {
@@ -109,11 +96,11 @@ func TestVA03_QRSinCodigo(t *testing.T) {
 		request ValidateAccessRequest
 	}{
 		{
-			name:    "VA-03a should return ErrQRCodeRequired when the QR code is nil",
+			name:    "should return ErrQRCodeRequired when the QR code is nil",
 			request: ValidateAccessRequest{Method: MethodQR},
 		},
 		{
-			name:    "VA-03b should return ErrQRCodeRequired when the QR code is empty",
+			name:    "should return ErrQRCodeRequired when the QR code is empty",
 			request: ValidateAccessRequest{Method: MethodQR, QRCode: &empty},
 		},
 	}
@@ -134,10 +121,6 @@ func TestVA03_QRSinCodigo(t *testing.T) {
 	}
 }
 
-// Caso VA-04 · lector QR caído
-// Técnica: Tabla de decisión.
-// Entrada: scanErr UnavailableError
-// Debe hacer / esperado: ErrUnavailable; repo sin llamadas; razón "qr system unavailable"
 func TestVA04_LectorQRCaido(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -168,10 +151,6 @@ func TestVA04_LectorQRCaido(t *testing.T) {
 	}
 }
 
-// Caso VA-05 · QR inexistente
-// Técnica: Tabla de decisión.
-// Entrada: repo vacío
-// Debe hacer / esperado: Valid=false, NOT_FOUND, sin pase
 func TestVA05_QRInexistenteEsNotFound(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -200,11 +179,6 @@ func TestVA05_QRInexistenteEsNotFound(t *testing.T) {
 	}
 }
 
-// Caso VA-06 · QR de otro conjunto
-// Técnica: Tabla de decisión, Adivinación de errores.
-// Entrada: pase de complejo B, ctx A
-// Debe hacer / esperado: respuesta DeepEqual a la de código inexistente; no se consume; auditoría
-// con razón real
 func TestVA06_QRDeOtroConjuntoEsNotFound(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -239,10 +213,6 @@ func TestVA06_QRDeOtroConjuntoEsNotFound(t *testing.T) {
 	}
 }
 
-// Caso VA-07 · fallo de BD (a: QR, b: PRE_AUTH)
-// Técnica: Tabla de decisión, Adivinación de errores.
-// Entrada: errOn
-// Debe hacer / esperado: error propagado, sin resp
 func TestVA07_FalloDeBDSePropaga(t *testing.T) {
 	boom := errors.New("db down")
 	testCases := []struct {
@@ -251,12 +221,12 @@ func TestVA07_FalloDeBDSePropaga(t *testing.T) {
 		request ValidateAccessRequest
 	}{
 		{
-			name:    "VA-07a should propagate the error without a response when the QR lookup fails",
+			name:    "should propagate the error without a response when the QR lookup fails",
 			failing: "GetAccessGrantByQRHash",
 			request: qrReq("x"),
 		},
 		{
-			name:    "VA-07b should propagate the error without a response when the PRE_AUTH lookup fails",
+			name:    "should propagate the error without a response when the PRE_AUTH lookup fails",
 			failing: "GetActiveAccessGrantsByVisitorID",
 			request: preReq("123"),
 		},
@@ -275,11 +245,6 @@ func TestVA07_FalloDeBDSePropaga(t *testing.T) {
 	}
 }
 
-// Caso VA-08 · camino feliz (a QR, b PRE_AUTH, c sin lector cableado)
-// Técnica: Tabla de decisión, Transición de estados.
-// Entrada: pase ACTIVE vigente
-// Debe hacer / esperado: Valid=true + unidad; TryMark 1 vez con usedBy=actor; estado USED;
-// auditoría ALLOWED; evento grant_validated categoría VISITOR
 func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 	member := uuid.New()
 	testCases := []struct {
@@ -287,11 +252,11 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 		withQR bool
 	}{
 		{
-			name:   "VA-08a should consume the grant, audit ALLOWED and notify the unit when a QR is valid",
+			name:   "should consume the grant, audit ALLOWED and notify the unit when a QR is valid",
 			withQR: true,
 		},
 		{
-			name:   "VA-08c should consume the grant, audit ALLOWED and notify the unit when no QR reader is wired",
+			name:   "should consume the grant, audit ALLOWED and notify the unit when no QR reader is wired",
 			withQR: false,
 		},
 	}
@@ -341,7 +306,7 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 		id   string
 	}{
 		{
-			name: "VA-08b should consume the PRE_AUTH grant when the visitor id matches an active grant",
+			name: "should consume the PRE_AUTH grant when the visitor id matches an active grant",
 			id:   "1010",
 		},
 	}
@@ -364,10 +329,6 @@ func TestVA08_CaminoFelizConsumeElPase(t *testing.T) {
 	}
 }
 
-// Caso VA-09 · USED en/antes/después de ventana
-// Técnica: Transición de estados, Tabla de decisión.
-// Entrada: 3 ventanas
-// Debe hacer / esperado: ALREADY_USED ×3; TryMark 0
 func TestVA09_PaseUsadoEsAlreadyUsed(t *testing.T) {
 	now := time.Now()
 	hour := time.Hour
@@ -377,17 +338,17 @@ func TestVA09_PaseUsadoEsAlreadyUsed(t *testing.T) {
 		until time.Time
 	}{
 		{
-			name:  "VA-09a should return ALREADY_USED when the used grant is inside its window",
+			name:  "should return ALREADY_USED when the used grant is inside its window",
 			from:  now.Add(-hour),
 			until: now.Add(hour),
 		},
 		{
-			name:  "VA-09b should return ALREADY_USED when the used grant is before its window",
+			name:  "should return ALREADY_USED when the used grant is before its window",
 			from:  now.Add(hour),
 			until: now.Add(2 * hour),
 		},
 		{
-			name:  "VA-09c should return ALREADY_USED when the used grant window already ended",
+			name:  "should return ALREADY_USED when the used grant window already ended",
 			from:  now.Add(-2 * hour),
 			until: now.Add(-hour),
 		},
@@ -413,10 +374,6 @@ func TestVA09_PaseUsadoEsAlreadyUsed(t *testing.T) {
 	}
 }
 
-// Caso VA-10 · CANCELLED
-// Técnica: Transición de estados.
-// Entrada: —
-// Debe hacer / esperado: CANCELLED; sin cambios
 func TestVA10_PaseCanceladoEsCancelled(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -444,11 +401,6 @@ func TestVA10_PaseCanceladoEsCancelled(t *testing.T) {
 	}
 }
 
-// Caso VA-13a · antes de valid_from (partición)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: from=now+1 h
-// Debe hacer / esperado: NOT_YET_VALID con fechas; no consume
-// Los límites exactos from-1ns / from / from+1ns requieren reloj inyectable (R1): no implementados.
 func TestVA13_AntesDeValidFromEsNotYetValid(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -486,11 +438,6 @@ func TestVA13_AntesDeValidFromEsNotYetValid(t *testing.T) {
 	}
 }
 
-// Caso VA-14b · después de valid_until (partición)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: until=now−1 h
-// Debe hacer / esperado: EXPIRED con fechas; estado sigue ACTIVE
-// El calculo EXPIRED no se persiste. Límites exactos: no implementados (R1).
 func TestVA14_DespuesDeValidUntilEsExpiredYNoSeEscribe(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -526,10 +473,6 @@ func TestVA14_DespuesDeValidUntilEsExpiredYNoSeEscribe(t *testing.T) {
 	}
 }
 
-// Caso VA-15 · sin ventana
-// Técnica: Partición en clases de equivalencia.
-// Entrada: from/until nil
-// Debe hacer / esperado: válido
 func TestVA15_SinVentanaEsValido(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -555,11 +498,6 @@ func TestVA15_SinVentanaEsValido(t *testing.T) {
 	}
 }
 
-// Caso VA-16 · doble escaneo simultáneo
-// Técnica: Transición de estados, Adivinación de errores.
-// Entrada: 2 goroutines + barrera, memRepo atómico
-// Debe hacer / esperado: exactamente 1 Valid y 1 ALREADY_USED; estado USED
-// Dos goroutines liberadas por una barrera; memRepo.TryMarkGrantUsed es atómico. Correr con -race -count=50.
 func TestVA16_DobleEscaneoSimultaneoSoloUnoGana(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -615,10 +553,6 @@ func TestVA16_DobleEscaneoSimultaneoSoloUnoGana(t *testing.T) {
 	}
 }
 
-// Caso VA-16b · pérdida determinista
-// Técnica: Tabla de decisión.
-// Entrada: TryMark→false
-// Debe hacer / esperado: ALREADY_USED sin datos; auditoría "already used"
 func TestVA16b_TryMarkPierdeEsAlreadyUsed(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -650,10 +584,6 @@ func TestVA16b_TryMarkPierdeEsAlreadyUsed(t *testing.T) {
 	}
 }
 
-// Caso VA-17 · error al consumir
-// Técnica: Tabla de decisión.
-// Entrada: TryMark→error
-// Debe hacer / esperado: error envuelto "failed to mark grant as used"; sin ALLOWED
 func TestVA17_ErrorAlConsumirNoPermiteElAcceso(t *testing.T) {
 	boom := errors.New("tx aborted")
 	testCases := []struct {
@@ -686,10 +616,6 @@ func TestVA17_ErrorAlConsumirNoPermiteElAcceso(t *testing.T) {
 	}
 }
 
-// Caso VA-18 · multiuso
-// Técnica: Tabla de decisión.
-// Entrada: single_use=false ×2
-// Debe hacer / esperado: ambas Valid; TryMark 0; sigue ACTIVE
 func TestVA18_MultiusoNoSeConsume(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -721,10 +647,6 @@ func TestVA18_MultiusoNoSeConsume(t *testing.T) {
 	}
 }
 
-// Caso VA-19 · PRE_AUTH sin cédula
-// Técnica: Tabla de decisión, Valores límite.
-// Entrada: nil, ""
-// Debe hacer / esperado: ErrVisitorIDRequired; repo sin llamadas
 func TestVA19_PreAuthSinCedula(t *testing.T) {
 	empty := ""
 	testCases := []struct {
@@ -732,11 +654,11 @@ func TestVA19_PreAuthSinCedula(t *testing.T) {
 		request ValidateAccessRequest
 	}{
 		{
-			name:    "VA-19a should return ErrVisitorIDRequired when the visitor id is nil",
+			name:    "should return ErrVisitorIDRequired when the visitor id is nil",
 			request: ValidateAccessRequest{Method: MethodPreAuth},
 		},
 		{
-			name:    "VA-19b should return ErrVisitorIDRequired when the visitor id is empty",
+			name:    "should return ErrVisitorIDRequired when the visitor id is empty",
 			request: ValidateAccessRequest{Method: MethodPreAuth, VisitorIDNumber: &empty},
 		},
 	}
@@ -755,10 +677,6 @@ func TestVA19_PreAuthSinCedula(t *testing.T) {
 	}
 }
 
-// Caso VA-20 · cédula sin pase
-// Técnica: Tabla de decisión.
-// Entrada: pases de otra cédula/otro complejo
-// Debe hacer / esperado: NO_AUTHORIZATION
 func TestVA20_CedulaSinPaseEsNoAuthorization(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -791,10 +709,6 @@ func TestVA20_CedulaSinPaseEsNoAuthorization(t *testing.T) {
 	}
 }
 
-// Caso VA-21 · varios pases, uno vigente (no el más nuevo)
-// Técnica: Partición en clases de equivalencia.
-// Entrada: [futuro nuevo, vigente]
-// Debe hacer / esperado: elige el vigente y lo consume
 func TestVA21_VariosPasesEligeElVigente(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -823,10 +737,6 @@ func TestVA21_VariosPasesEligeElVigente(t *testing.T) {
 	}
 }
 
-// Caso VA-22 · varios, ninguno vigente
-// Técnica: Partición en clases de equivalencia.
-// Entrada: [vencido nuevo, futuro]
-// Debe hacer / esperado: reporta el más nuevo (EXPIRED con su fecha)
 func TestVA22_NingunoVigenteReportaElMasNuevo(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -854,10 +764,6 @@ func TestVA22_NingunoVigenteReportaElMasNuevo(t *testing.T) {
 	}
 }
 
-// Caso VA-25 · falla nombre de unidad
-// Técnica: Adivinación de errores.
-// Entrada: GetUnitName→error
-// Debe hacer / esperado: Valid=true, UnitName nil
 func TestVA25_FallaElNombreDeLaUnidadNoBloqueaElAcceso(t *testing.T) {
 	testCases := []struct {
 		name    string
@@ -887,10 +793,6 @@ func TestVA25_FallaElNombreDeLaUnidadNoBloqueaElAcceso(t *testing.T) {
 	}
 }
 
-// Caso VA-26 · falla el auditor
-// Técnica: Adivinación de errores.
-// Entrada: auditor→error
-// Debe hacer / esperado: respuesta idéntica a la del caso sin fallo
 func TestVA26_FalloDelAuditorNoAfectaLaRespuesta(t *testing.T) {
 	testCases := []struct {
 		name           string

@@ -8,9 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Caso AL-E1..E5 · validaciones existentes
-// Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
-// Debe hacer / esperado: sin cambio
 func TestCreateRequestValidate_ALE1(t *testing.T) {
 	now := time.Now()
 	future := now.Add(time.Hour)
@@ -106,9 +103,6 @@ func TestCreateRequestValidate_ALE1(t *testing.T) {
 	}
 }
 
-// Caso AL-E1..E5 · validaciones existentes
-// Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
-// Debe hacer / esperado: sin cambio
 func TestListFilterValidate_ALE2(t *testing.T) {
 	a := time.Now()
 	b := a.Add(time.Hour)

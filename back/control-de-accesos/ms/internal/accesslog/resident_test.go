@@ -7,9 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Caso AL-E1..E5 · validaciones existentes
-// Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
-// Debe hacer / esperado: sin cambio
 func TestCheckTransition_ALE3(t *testing.T) {
 	testCases := []struct {
 		name        string
@@ -60,9 +57,6 @@ func TestCheckTransition_ALE3(t *testing.T) {
 	}
 }
 
-// Caso AL-E1..E5 · validaciones existentes
-// Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
-// Debe hacer / esperado: sin cambio
 func TestStatusFrom_ALE4(t *testing.T) {
 	testCases := []struct {
 		name     string
@@ -95,9 +89,6 @@ func TestStatusFrom_ALE4(t *testing.T) {
 	}
 }
 
-// Caso AL-E1..E5 · validaciones existentes
-// Técnica: Partición en clases de equivalencia, Tabla de decisión, Transición de estados.
-// Debe hacer / esperado: sin cambio
 func TestResidentMovementRequestValidate_ALE5(t *testing.T) {
 	testCases := []struct {
 		name          string

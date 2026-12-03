@@ -23,11 +23,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Caso AL-05a · created=true ENTRY
-// Técnica: Transición de estados.
-// Debe hacer / esperado: 201; auditoría access_log.entry ALLOWED con actor, complejo, recurso, IP
-// y correlación
-// auditoría access_log.entry ALLOWED (con IP y correlación del middleware de metadatos).
 func TestCreate_AL05a(t *testing.T) {
 	testCases := []struct {
 		name                string
@@ -80,7 +75,6 @@ func TestCreate_AL05a(t *testing.T) {
 	}
 }
 
-// Caso AL-05b · técnica: PE · condición: ATTEMPT DENIED → 201 y auditoría DENIED con acción access_log.attempt.
 func TestCreate_AL05b(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -113,10 +107,6 @@ func TestCreate_AL05b(t *testing.T) {
 	}
 }
 
-// Caso AL-05c · client_id repetido
-// Técnica: Transición de estados.
-// Debe hacer / esperado: 200, cuerpo original, 0 auditorías
-// original y CERO auditorías (la interacción nula ES el comportamiento: idempotencia).
 func TestCreate_AL05c(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -147,9 +137,6 @@ func TestCreate_AL05c(t *testing.T) {
 	}
 }
 
-// Caso AL-05d1/2 · occurred_at nil / provisto
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: repo recibe h.now() / el provisto
 func TestCreate_AL05d(t *testing.T) {
 	when := t0.Add(-2 * time.Hour)
 	testCases := []struct {
@@ -158,11 +145,11 @@ func TestCreate_AL05d(t *testing.T) {
 		expectedOccurred time.Time
 	}{
 		{
-			name:             "AL-05d1 should use the injected clock when occurred_at is nil",
+			name:             "should use the injected clock when occurred_at is nil",
 			expectedOccurred: t0,
 		},
 		{
-			name:             "AL-05d2 should keep the provided value when occurred_at is given",
+			name:             "should keep the provided value when occurred_at is given",
 			occurredAt:       &when,
 			expectedOccurred: when,
 		},
@@ -184,11 +171,6 @@ func TestCreate_AL05d(t *testing.T) {
 	}
 }
 
-// Caso AL-05e1-5 · sin complejo 422, sin usuario 401, usuario no-UUID 401, JSON malo 400, inválido
-// 422
-// Técnica: Tabla de decisión.
-// Debe hacer / esperado: repo y auditor sin llamadas
-// JSON malformado → 400, request inválido → 422); en todas el repo NO se llama.
 func TestCreate_AL05e(t *testing.T) {
 	f := newFixture()
 	onlyUser := context.WithValue(context.Background(), middleware.UserIDKey, f.userID.String())
@@ -204,31 +186,31 @@ func TestCreate_AL05e(t *testing.T) {
 		expectedStatus int
 	}{
 		{
-			name:           "AL-05e1 should return 422 when the complex is missing",
+			name:           "should return 422 when the complex is missing",
 			ctx:            onlyUser,
 			body:           valid,
 			expectedStatus: http.StatusUnprocessableEntity,
 		},
 		{
-			name:           "AL-05e2 should return 401 when the user is missing",
+			name:           "should return 401 when the user is missing",
 			ctx:            onlyComplex,
 			body:           valid,
 			expectedStatus: http.StatusUnauthorized,
 		},
 		{
-			name:           "AL-05e3 should return 401 when the user is not a uuid",
+			name:           "should return 401 when the user is not a uuid",
 			ctx:            badUUID,
 			body:           valid,
 			expectedStatus: http.StatusUnauthorized,
 		},
 		{
-			name:           "AL-05e4 should return 400 when the json is malformed",
+			name:           "should return 400 when the json is malformed",
 			ctx:            f.ctx(),
 			body:           "{no-json",
 			expectedStatus: http.StatusBadRequest,
 		},
 		{
-			name:           "AL-05e5 should return 422 when the request is invalid",
+			name:           "should return 422 when the request is invalid",
 			ctx:            f.ctx(),
 			body:           invalid,
 			expectedStatus: http.StatusUnprocessableEntity,
@@ -246,8 +228,6 @@ func TestCreate_AL05e(t *testing.T) {
 	}
 }
 
-// Caso AL-05f · técnica: PE · condición: sin auditor (nil) el alta funciona igual (auditoría opcional).
-// Caso AL-05g · técnica: EG · condición: si la auditoría falla, la petición NO falla (best-effort) y se registra el error.
 func TestCreate_AL05fg(t *testing.T) {
 	testCases := []struct {
 		name             string
@@ -257,12 +237,12 @@ func TestCreate_AL05fg(t *testing.T) {
 		expectedLogMsg   string
 	}{
 		{
-			name:           "AL-05f should return 201 when there is no auditor",
+			name:           "should return 201 when there is no auditor",
 			setup:          func(f *fixture, _ *logSpy) { f.h.auditor = nil },
 			expectedStatus: http.StatusCreated,
 		},
 		{
-			name: "AL-05g should return 201 and log the failure when the audit write fails",
+			name: "should return 201 and log the failure when the audit write fails",
 			setup: func(f *fixture, logs *logSpy) {
 				f.aud.Err = errors.New("db caida")
 				f.h.logger = slog.New(logs)
@@ -291,9 +271,6 @@ func TestCreate_AL05fg(t *testing.T) {
 	}
 }
 
-// Caso AL-06 · repo falla
-// Técnica: Adivinación de errores.
-// Debe hacer / esperado: 500 "An unexpected error occurred" sin filtrar causa; sin auditoría
 func TestCreate_AL06(t *testing.T) {
 	testCases := []struct {
 		name            string
@@ -328,9 +305,6 @@ func TestCreate_AL06(t *testing.T) {
 	}
 }
 
-// Caso AL-07a1-7 · limit por defecto/0/1/500/501/abc/−1
-// Técnica: Valores límite.
-// Debe hacer / esperado: 100 al repo; inválidos 422 sin llamar al repo
 func TestList_AL07a(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -339,37 +313,37 @@ func TestList_AL07a(t *testing.T) {
 		expectedLimit int
 	}{
 		{
-			name:          "AL-07a1 should use limit 100 when no limit is given",
+			name:          "should use limit 100 when no limit is given",
 			query:         "",
 			valid:         true,
 			expectedLimit: 100,
 		},
 		{
-			name:  "AL-07a2 should return 422 when limit is 0",
+			name:  "should return 422 when limit is 0",
 			query: "limit=0",
 		},
 		{
-			name:          "AL-07a3 should accept limit 1 when it is the lower bound",
+			name:          "should accept limit 1 when it is the lower bound",
 			query:         "limit=1",
 			valid:         true,
 			expectedLimit: 1,
 		},
 		{
-			name:          "AL-07a4 should accept limit 500 when it is the upper bound",
+			name:          "should accept limit 500 when it is the upper bound",
 			query:         "limit=500",
 			valid:         true,
 			expectedLimit: 500,
 		},
 		{
-			name:  "AL-07a5 should return 422 when limit is 501",
+			name:  "should return 422 when limit is 501",
 			query: "limit=501",
 		},
 		{
-			name:  "AL-07a6 should return 422 when limit is not a number",
+			name:  "should return 422 when limit is not a number",
 			query: "limit=abc",
 		},
 		{
-			name:  "AL-07a7 should return 422 when limit is negative",
+			name:  "should return 422 when limit is negative",
 			query: "limit=-1",
 		},
 	}
@@ -393,10 +367,6 @@ func TestList_AL07a(t *testing.T) {
 	}
 }
 
-// Caso AL-07b1-8 · filtros válidos llegan al repo; from/to mal formados, from≥to, enumerados
-// inválidos
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: 422 por campo / filtro capturado
 func TestList_AL07b(t *testing.T) {
 	from := t0.Add(-time.Hour)
 	to := t0
@@ -408,41 +378,41 @@ func TestList_AL07b(t *testing.T) {
 		expectedField string // "" = filtros válidos
 	}{
 		{
-			name:  "AL-07b1 should pass the filters to the repository when they are valid",
+			name:  "should pass the filters to the repository when they are valid",
 			query: "from=" + enc(from) + "&to=" + enc(to) + "&movement=EXIT&result=AUTHORIZED&subject=VISITOR",
 		},
 		{
-			name:          "AL-07b2 should return 422 on from when it is not RFC3339",
+			name:          "should return 422 on from when it is not RFC3339",
 			query:         "from=ayer",
 			expectedField: "from",
 		},
 		{
-			name:          "AL-07b3 should return 422 on to when it is not RFC3339",
+			name:          "should return 422 on to when it is not RFC3339",
 			query:         "to=2026-13-45",
 			expectedField: "to",
 		},
 		{
-			name:          "AL-07b4 should return 422 on to when from equals to",
+			name:          "should return 422 on to when from equals to",
 			query:         "from=" + enc(t0) + "&to=" + enc(t0),
 			expectedField: "to",
 		},
 		{
-			name:          "AL-07b5 should return 422 on to when from is after to",
+			name:          "should return 422 on to when from is after to",
 			query:         "from=" + enc(t0) + "&to=" + enc(from),
 			expectedField: "to",
 		},
 		{
-			name:          "AL-07b6 should return 422 on movement when it is invalid",
+			name:          "should return 422 on movement when it is invalid",
 			query:         "movement=IN",
 			expectedField: "movement",
 		},
 		{
-			name:          "AL-07b7 should return 422 on result when it is invalid",
+			name:          "should return 422 on result when it is invalid",
 			query:         "result=OK",
 			expectedField: "result",
 		},
 		{
-			name:          "AL-07b8 should return 422 on subject when it is invalid",
+			name:          "should return 422 on subject when it is invalid",
 			query:         "subject=ROBOT",
 			expectedField: "subject",
 		},
@@ -478,9 +448,6 @@ func TestList_AL07b(t *testing.T) {
 	}
 }
 
-// Caso AL-07c · List sin complejo / repo falla
-// Técnica: Tabla de decisión, Adivinación de errores.
-// Debe hacer / esperado: 422 / 500
 func TestList_AL07c(t *testing.T) {
 	testCases := []struct {
 		name              string
@@ -516,9 +483,6 @@ func TestList_AL07c(t *testing.T) {
 	}
 }
 
-// Caso AL-10 · trim
-// Técnica: Partición en clases de equivalencia.
-// Debe hacer / esperado: " Ana "→"Ana", "\tA-101 "→"A-101"
 func TestCreate_AL10(t *testing.T) {
 	testCases := []struct {
 		name                string
