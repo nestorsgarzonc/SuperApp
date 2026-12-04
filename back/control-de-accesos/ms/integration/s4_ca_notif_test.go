@@ -158,6 +158,26 @@ func TestS4(t *testing.T) {
 		}
 	})
 
+	// ─── S4-10 Interfaz, caso negativo: lo que no cambia un pase no avisa ──
+	t.Run("S4-10_interfaz:_un_QR_inexistente_en_portería_no_envía_ningún_aviso", func(t *testing.T) {
+		var before, after int
+		if err := env.notifDB.QueryRow(`SELECT count(*) FROM processed_events`).Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		r := call(t, http.MethodPost, env.ca.URL+"/api/v1/access-grants/validate",
+			map[string]any{"complex_id": losPinos, "method": "QR", "qr_code": "SA-NO-EXISTE-" + uuid.NewString()[:8]}, asGateway(luisID, "GUARD"))
+		if r.Status != http.StatusOK || field(r.Body, "data", "valid") != false {
+			t.Fatalf("validar un QR inexistente: %d %s", r.Status, r.Raw)
+		}
+		time.Sleep(1500 * time.Millisecond) // el aviso, si saliera, va en segundo plano
+		if err := env.notifDB.QueryRow(`SELECT count(*) FROM processed_events`).Scan(&after); err != nil {
+			t.Fatal(err)
+		}
+		if after != before {
+			t.Fatalf("notificaciones recibió %d eventos; un rechazo en portería no debe avisar", after-before)
+		}
+	})
+
 	// ─── S4-04 Valores límite del lado del proveedor ───────────────────────
 	t.Run("S4-04a_límite:_title_de_200_se_conserva_y_de_201_se_recorta_a_200", func(t *testing.T) {
 		for _, tc := range []struct {

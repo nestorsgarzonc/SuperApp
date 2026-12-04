@@ -27,3 +27,4 @@ Postgres 18 en una red propia y puertos libres. Variables opcionales:
 | S4-07 | Falla: parte que no responde | Latencia de 4 s: 3 intentos por timeout con el mismo `event_id`, un solo aviso |
 | S4-08 | Falla: 5xx | Notificaciones sin BD responde 500; el reintento entrega el aviso una vez |
 | S4-09 | Error | `X-Internal-Secret` incorrecto: 401, un solo intento, el pase se crea |
+| S4-10 | Interfaz (caso negativo) | Un QR inexistente en portería no envía ningún aviso |
