@@ -82,7 +82,7 @@ func TestS4(t *testing.T) {
 
 	t.Run("S4-05 secreto interno incorrecto: 503 (falla cerrada), nunca 403", func(t *testing.T) {
 		o := s4Options()
-		o.internalSecret = "wrong-internal-secret"
+		o.internalSecret = randomSecret(16) // distinto al de control-de-accesos
 		g := newGateway(t, o)
 		access, _ := login(t, g.URL)
 		env.tapCA.Reset()
@@ -161,7 +161,7 @@ func TestS4(t *testing.T) {
 
 	t.Run("S4-11 X-Gateway-Secret incorrecto: CA responde 401 y el gateway lo devuelve tal cual", func(t *testing.T) {
 		o := s4Options()
-		o.caSecret = "wrong-ca-secret"
+		o.caSecret = randomSecret(16) // distinto al GATEWAY_SECRET de control-de-accesos
 		g := newGateway(t, o)
 		access, _ := login(t, g.URL)
 		env.tapCA.Reset()

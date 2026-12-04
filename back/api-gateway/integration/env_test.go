@@ -24,6 +24,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -66,13 +67,31 @@ const (
 	anaEmail   = "ana.garcia@demo.test"
 	demoPass   = "Demo-Pass-2026!"
 
-	issuer          = "http://auth:8081"
-	audience        = "superapp-api"
-	tenantSecret    = "it-tenant-hmac-secret-0123456789abcdef" // 38 bytes (mínimo 32)
-	internalSecret  = "it-internal-secret"
-	caGatewaySecret = "it-ca-gateway-secret"
-	revokedPrefix   = "auth:revoked:sid:" // contrato de docs/api-gateway.md (no se toma del código)
+	issuer        = "http://auth:8081"
+	audience      = "superapp-api"
+	revokedPrefix = "auth:revoked:sid:" // contrato de docs/api-gateway.md (no se toma del código)
 )
+
+// Credenciales y secretos de la corrida: se generan al azar en cada ejecución,
+// solo existen dentro de los contenedores efímeros y nunca quedan en el código.
+var (
+	tenantSecret    = randomSecret(24) // 48 caracteres (auth exige 32 o más)
+	internalSecret  = randomSecret(16)
+	caGatewaySecret = randomSecret(16)
+	devJWTSecret    = randomSecret(16)
+	pgPassword      = randomSecret(12)
+	authDBPassword  = randomSecret(12)
+	caDBPassword    = randomSecret(12)
+	notifDBPassword = randomSecret(12)
+)
+
+func randomSecret(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
 
 type environment struct {
 	postgres testcontainers.Container
@@ -139,8 +158,8 @@ func setup(ctx context.Context) (func(), error) {
 	pg, err := start(ctx, testcontainers.ContainerRequest{
 		Image: "postgres:18-alpine",
 		Env: map[string]string{
-			"POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": "pg-it",
-			"AUTH_DB_PASSWORD": "auth-it", "CONTROL_ACCESOS_DB_PASSWORD": "ca-it", "NOTIFICACIONES_DB_PASSWORD": "notif-it",
+			"POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": pgPassword,
+			"AUTH_DB_PASSWORD": authDBPassword, "CONTROL_ACCESOS_DB_PASSWORD": caDBPassword, "NOTIFICACIONES_DB_PASSWORD": notifDBPassword,
 		},
 		Files:          []testcontainers.ContainerFile{{HostFilePath: initDB, ContainerFilePath: "/docker-entrypoint-initdb.d/00-init-databases.sh", FileMode: 0o755}},
 		ExposedPorts:   []string{"5432/tcp"},
@@ -179,7 +198,7 @@ func setup(ctx context.Context) (func(), error) {
 	stops = append(stops, func() { _ = env.redis.Close() })
 
 	// ─── auth: esquema y usuarios demo, luego el servicio ──────────────
-	authDB := "postgres://auth_db:auth-it@postgres:5432/auth_db?sslmode=disable"
+	authDB := (&url.URL{Scheme: "postgres", User: url.UserPassword("auth_db", authDBPassword), Host: "postgres:5432", Path: "/auth_db", RawQuery: "sslmode=disable"}).String()
 	if err := runOnce(ctx, testcontainers.ContainerRequest{
 		Image:    image("IT_AUTH_INIT_IMAGE", "superapp-it/auth-init:local"),
 		Env:      map[string]string{"AUTH_DATABASE_URL": authDB, "KEYS_DIR": "/tmp", "WITH_DEV_SEEDS": "1"},
@@ -216,11 +235,11 @@ func setup(ctx context.Context) (func(), error) {
 	// ─── control-de-accesos: migraciones y seeds, luego el servicio ────
 	caDB := map[string]string{
 		"DB_HOST": "postgres", "DB_PORT": "5432", "DB_USER": "control_de_accesos",
-		"DB_PASSWORD": "ca-it", "DB_NAME": "control_de_accesos", "DB_SSLMODE": "disable",
+		"DB_PASSWORD": caDBPassword, "DB_NAME": "control_de_accesos", "DB_SSLMODE": "disable",
 	}
 	migrateEnv := map[string]string{"WITH_SEEDS": "1"}
 	caEnv := map[string]string{
-		"ENV": "development", "PORT": "8080", "JWT_SECRET": "it-dev-jwt-secret",
+		"ENV": "development", "PORT": "8080", "JWT_SECRET": devJWTSecret,
 		"GATEWAY_SECRET": caGatewaySecret, "INTERNAL_SECRET": internalSecret,
 	}
 	for k, v := range caDB {
