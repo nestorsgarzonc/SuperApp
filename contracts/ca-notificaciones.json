@@ -1,0 +1,59 @@
+{
+  "connector": "K4",
+  "consumer": "control-de-accesos (internal/notifier)",
+  "provider": "notificaciones (POST /internal/notifications)",
+  "sources": ["docs/events.md", "back/notificaciones/API.md#interno", "docs/internal-apis.md"],
+  "request": {
+    "method": "POST",
+    "path": "/internal/notifications",
+    "headers": { "Content-Type": "application/json", "X-Internal-Secret": "<INTERNAL_SECRET>" },
+    "body": {
+      "required": { "event_id": "string", "complex_id": "uuid|null", "user_ids": "uuid[]", "category": "string", "title": "string", "body": "string" },
+      "optional": { "source": "string", "data": "object" },
+      "categories_from_ca": ["ACCESS", "VISITOR"]
+    }
+  },
+  "interactions": [
+    {
+      "id": "N1",
+      "description": "solicitud válida",
+      "request": { "secret": true, "body": { "category": "ACCESS", "title": "Acceso autorizado", "body": "Se autorizó el ingreso de Juan a A-102" } },
+      "response": { "status": 202, "body": { "success": true, "data": { "event_id": "<event_id>" } } },
+      "provider_state": "el aviso queda una vez en la bandeja de cada destinatario",
+      "consumer_attempts": 1
+    },
+    {
+      "id": "N2",
+      "description": "mismo event_id repetido (reintento)",
+      "request": { "secret": true, "repeat_of": "N1" },
+      "response": { "status": 202, "body": { "success": true, "data": { "event_id": "<event_id>" } } },
+      "provider_state": "no se duplica la bandeja",
+      "consumer_attempts": 1
+    },
+    {
+      "id": "N3",
+      "description": "categoría desconocida",
+      "request": { "secret": true, "body": { "category": "NO_EXISTE" } },
+      "response": { "status": 422, "body": { "success": false, "error": { "code": "VAL_001" } } },
+      "provider_state": "nada en la bandeja",
+      "consumer_attempts": 1
+    },
+    {
+      "id": "N4",
+      "description": "sin X-Internal-Secret",
+      "request": { "secret": false },
+      "response": { "status": 401, "body": { "success": false, "error": { "code": "AUTH_001" } } },
+      "provider_state": "nada en la bandeja",
+      "consumer_attempts": 1
+    },
+    {
+      "id": "N5",
+      "description": "error interno del proveedor",
+      "request": { "secret": true },
+      "response": { "status": 500, "body": { "success": false, "error": { "code": "SYS_001" } } },
+      "provider_state": "solo lado consumidor: el proveedor real lo produce sin su BD (S4-08)",
+      "consumer_attempts": 3,
+      "consumer_same_event_id": true
+    }
+  ]
+}
