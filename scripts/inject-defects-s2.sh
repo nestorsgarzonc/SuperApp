@@ -58,7 +58,7 @@ for d in "${DEFECTS[@]}"; do
 	apply "$d" || exit 1
 	log="$WORK/$d.log"
 	bash "$ROOT/scripts/test-integration-gateway.sh" >"$log" 2>&1
-	failed=$(grep -E -- '^\s+--- FAIL: Test[^/]+/' "$log" | sed -E 's/.*--- FAIL: Test[^/]+\/([^_ ]+).*/\1/' | sort -u | tr '\n' ' ')
+	failed=$(grep -E -- '^[[:space:]]+--- FAIL: Test[^/]+/' "$log" | sed -E 's/.*--- FAIL: Test[^/]+\/([^_ ]+).*/\1/' | sort -u | tr '\n' ' ')
 	restore_all
 	if [ -n "$failed" ]; then
 		echo "   DETECTADO por: $failed"

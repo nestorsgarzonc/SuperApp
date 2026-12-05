@@ -36,8 +36,8 @@ set -e
 
 echo
 echo "Veredicto por prueba"
-grep -E -- '^\s+--- (PASS|FAIL|SKIP): Test[^/]+/S4-[^/ ]+ ' "$LOG" | sed -E 's/^\s+--- (PASS|FAIL|SKIP): Test[^/]+\/([^ ]+) \(([0-9.]+s)\)/\1  \2  (\3)/' | sed -E 's/_/ /g'
+grep -E -- '^[[:space:]]+--- (PASS|FAIL|SKIP): Test[^/]+/S4-[^/ ]+ ' "$LOG" | sed -E 's/^[[:space:]]+--- (PASS|FAIL|SKIP): Test[^/]+\/([^ ]+) \(([0-9.]+s)\)/\1  \2  (\3)/' | sed -E 's/_/ /g'
 echo
-echo "PASS: $(grep -cE -- '^\s+--- PASS: Test[^/]+/S4-[^/ ]+ ' "$LOG")"
-echo "FAIL: $(grep -cE -- '^\s+--- FAIL: Test[^/]+/S4-[^/ ]+ ' "$LOG")"
+echo "PASS: $(grep -cE -- '^[[:space:]]+--- PASS: Test[^/]+/S4-[^/ ]+ ' "$LOG")"
+echo "FAIL: $(grep -cE -- '^[[:space:]]+--- FAIL: Test[^/]+/S4-[^/ ]+ ' "$LOG")"
 exit "$status"

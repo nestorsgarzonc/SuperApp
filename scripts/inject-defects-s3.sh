@@ -44,7 +44,7 @@ for d in "${DEFECTS[@]}"; do
 	apply "$d" || exit 1
 	log="$WORK/$d.log"
 	(cd "$FRONT" && npm run test:integration >"$log" 2>&1)
-	failed=$(grep -E '^\s+(×|✗)' "$log" | sed -E 's/^\s+(×|✗) //; s/ [0-9]+ms$//' | sed -E 's/.* > //' | awk '{print $1}' | sort -u | tr '\n' ' ')
+	failed=$(grep -E '^[[:space:]]+(×|✗)' "$log" | sed -E 's/^[[:space:]]+(×|✗) //; s/ [0-9]+ms$//' | sed -E 's/.* > //' | awk '{print $1}' | sort -u | tr '\n' ' ')
 	restore_all
 	if [ -n "$failed" ]; then
 		echo "   DETECTADO por: $failed"
