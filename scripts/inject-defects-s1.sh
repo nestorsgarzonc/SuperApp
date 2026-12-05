@@ -9,19 +9,25 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 USERS="$ROOT/back/auth/ms/internal/infrastructure/repository/postgres/user_repository.go"
 
-declare -A FILE DESC EXPR
-FILE[DF-S1-1]=$USERS; DESC[DF-S1-1]='búsqueda no normalizada: UserByEmail consulta la columna email en vez de email_normalized'
-EXPR[DF-S1-1]='s/FROM auth_users WHERE email_normalized=\$1/FROM auth_users WHERE email=$1/'
+# Compatible con el bash 3.2 de macOS (sin arreglos asociativos).
+defect() { # defect <id> <campo>
+	case "$1:$2" in
+	DF-S1-1:file) echo "$USERS" ;;
+	DF-S1-1:desc) echo 'búsqueda no normalizada: UserByEmail consulta la columna email en vez de email_normalized' ;;
+	DF-S1-1:expr) echo 's/FROM auth_users WHERE email_normalized=\$1/FROM auth_users WHERE email=$1/' ;;
+	*) echo "defecto desconocido: $1" >&2; return 1 ;;
+	esac
+}
 
 ids=("$@"); [ ${#ids[@]} -eq 0 ] && ids=(DF-S1-1)
 summary=()
 for id in "${ids[@]}"; do
-	f=${FILE[$id]}
+	f=$(defect "$id" file)
 	cp "$f" "$f.orig"
 	trap 'mv -f "'"$f"'.orig" "'"$f"'"' EXIT
-	sed -i.bak -E "${EXPR[$id]}" "$f" && rm -f "$f.bak"
+	sed -i.bak -E "$(defect "$id" expr)" "$f" && rm -f "$f.bak"
 	if cmp -s "$f" "$f.orig"; then echo "[$id] el defecto no se aplicó" >&2; mv -f "$f.orig" "$f"; trap - EXIT; exit 1; fi
-	echo "════ $id: ${DESC[$id]}"
+	echo "════ $id: $(defect "$id" desc)"
 	out=$(bash "$ROOT/scripts/test-integration-auth-db.sh" 2>&1 || true)
 	mv -f "$f.orig" "$f"; trap - EXIT
 	detected=$(echo "$out" | grep -E '^FAIL  S1-' | awk '{print $2}' | sort -u | paste -sd' ' -)
