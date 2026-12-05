@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# S3 (gateway ↔ auth) y S4 (gateway ↔ control-de-accesos): un solo comando.
+# S2 (gateway ↔ control-de-accesos) y K6/K7 (gateway ↔ auth, fuera de las 4 sub-estructuras): un solo comando.
 # Construye las imágenes de auth y control-de-accesos, crea el entorno efímero
 # (Testcontainers), corre las pruebas, imprime el veredicto de cada una con su
 # ID y destruye el entorno.
 #
 #   bash scripts/test-integration-gateway.sh              # toda la suite
-#   bash scripts/test-integration-gateway.sh -run 'TestS4' # filtro de go test
+#   bash scripts/test-integration-gateway.sh -run 'TestS2'  # filtro de go test
 #
 # Requisitos: Docker y Go 1.24+.
 set -euo pipefail
@@ -28,7 +28,7 @@ if ! grep -q 'testcontainers/testcontainers-go ' go.sum 2>/dev/null; then
 	go mod tidy
 fi
 
-echo "[integration] corriendo S3 y S4"
+echo "[integration] corriendo S2 y K6/K7"
 set +e
 go test -tags=integration -count=1 -p 1 -timeout 20m -v "$@" ./integration/ 2>&1 | tee "$LOG"
 status=${PIPESTATUS[0]}

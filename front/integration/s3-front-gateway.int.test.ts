@@ -1,9 +1,9 @@
 /**
- * S6 · Front ↔ API Gateway (conector C6: HTTP /api/v1, JSON).
+ * S3 · Front ↔ API Gateway (conector K3: HTTP /api/v1, JSON).
  *
  * Componentes reales: el código del front que habla con el backend (authApi.login,
  * lib/http, shared/api/client, accessApi) y el gateway real. Detrás del gateway
- * corren auth, control-de-accesos, Postgres y Redis reales (fuera de S6, pero no
+ * corren auth, control-de-accesos, Postgres y Redis reales (fuera de S3, pero no
  * se sustituyen). Cada prueba lleva su ID de caso al inicio del nombre.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -28,8 +28,8 @@ async function createVisit(visitorName: string, startMin = -1, endMin = 120, ext
   });
 }
 
-describe('S6 · conectividad', () => {
-  it('S6-01 el front alcanza el gateway: /healthz responde y una ruta desconocida la contesta el propio gateway (404 RES_001)', async () => {
+describe('S3 · conectividad', () => {
+  it('S3-01 el front alcanza el gateway: /healthz responde y una ruta desconocida la contesta el propio gateway (404 RES_001)', async () => {
     const health = await fetch(`${inject('gatewayUrl')}/healthz`);
     expect(health.status).toBe(200);
 
@@ -41,8 +41,8 @@ describe('S6 · conectividad', () => {
   });
 });
 
-describe('S6 · autenticación a través del gateway (contrato del consumidor)', () => {
-  it('S6-02 login(): el gateway devuelve { user, tokens } y luego las membresías; el front arma la identidad', async () => {
+describe('S3 · autenticación a través del gateway (contrato del consumidor)', () => {
+  it('S3-02 login(): el gateway devuelve { user, tokens } y luego las membresías; el front arma la identidad', async () => {
     const wire = tap();
     const identity = await login('  ANA.Garcia@demo.test ', DEMO_PASSWORD, false);
 
@@ -58,7 +58,7 @@ describe('S6 · autenticación a través del gateway (contrato del consumidor)',
     expect(identity.complexes).toEqual([expect.objectContaining({ id: LOS_PINOS, role: 'RESIDENT', unitName: 'A-101' })]);
   });
 
-  it('S6-03 credenciales inválidas: 401 del gateway → HttpError 401 y ningún token guardado', async () => {
+  it('S3-03 credenciales inválidas: 401 del gateway → HttpError 401 y ningún token guardado', async () => {
     const wire = tap();
     const err = await login(ANA, 'clave-incorrecta-123', false).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HttpError);
@@ -68,7 +68,7 @@ describe('S6 · autenticación a través del gateway (contrato del consumidor)',
     expect(getAccessToken()).toBeNull();
   });
 
-  it('S6-04 ruta protegida sin token: 401 AUTH_001 en el sobre de error y el front emite session-expired', async () => {
+  it('S3-04 ruta protegida sin token: 401 AUTH_001 en el sobre de error y el front emite session-expired', async () => {
     const expired = vi.fn();
     window.addEventListener('superapp:session-expired', expired);
     const wire = tap();
@@ -79,7 +79,7 @@ describe('S6 · autenticación a través del gateway (contrato del consumidor)',
     ErrorEnvelope.parse(wire.last('/access/qr-system')!.responseBody);
   });
 
-  it('S6-05 sesión cerrada: después de logout el gateway rechaza el token viejo (401) y el front limpia la sesión', async () => {
+  it('S3-05 sesión cerrada: después de logout el gateway rechaza el token viejo (401) y el front limpia la sesión', async () => {
     const s = await signInAs(ANA);
     await api('/access/qr-system');
     await logout(false);
@@ -96,8 +96,8 @@ describe('S6 · autenticación a través del gateway (contrato del consumidor)',
   });
 });
 
-describe('S6 · cabeceras de tenant (X-Complex-ID)', () => {
-  it('S6-06 con sesión, cada petición cruza con Bearer y X-Complex-ID, y la respuesta cumple el contrato', async () => {
+describe('S3 · cabeceras de tenant (X-Complex-ID)', () => {
+  it('S3-06 con sesión, cada petición cruza con Bearer y X-Complex-ID, y la respuesta cumple el contrato', async () => {
     const s = await signInAs(ANA);
     const wire = tap();
     const status = await api('/access/qr-system');
@@ -109,8 +109,8 @@ describe('S6 · cabeceras de tenant (X-Complex-ID)', () => {
   });
 
   it.each([
-    ['S6-07a conjunto ajeno → 403 PERM_003 y la sesión se conserva', ALTO_DEL_BOSQUE, 403, 'PERM_003'],
-    ['S6-07b X-Complex-ID mal formado → 422 VAL_004', 'no-es-un-uuid', 422, 'VAL_004'],
+    ['S3-07a conjunto ajeno → 403 PERM_003 y la sesión se conserva', ALTO_DEL_BOSQUE, 403, 'PERM_003'],
+    ['S3-07b X-Complex-ID mal formado → 422 VAL_004', 'no-es-un-uuid', 422, 'VAL_004'],
   ])('%s', async (_id, complexId, status, code) => {
     const s = await signInAs(ANA);
     setApiSession({ ...s, complexId });
@@ -122,10 +122,10 @@ describe('S6 · cabeceras de tenant (X-Complex-ID)', () => {
   });
 });
 
-describe('S6 · datos y límites a través del conector (crear pase)', () => {
-  it('S6-08 crear pase: 201 con AccessGrant válido; las fechas cruzan sin cambiar de instante y el front lo ve "active"', async () => {
+describe('S3 · datos y límites a través del conector (crear pase)', () => {
+  it('S3-08 crear pase: 201 con AccessGrant válido; las fechas cruzan sin cambiar de instante y el front lo ve "active"', async () => {
     await signInAs(ANA);
-    const name = unique('Visita S6-08');
+    const name = unique('Visita S3-08');
     const wire = tap();
     const grant = await createVisit(name);
 
@@ -142,12 +142,12 @@ describe('S6 · datos y límites a través del conector (crear pase)', () => {
     expect(stored).toMatchObject({ id: grant.id, visitor_name: name, status: 'ACTIVE', method: 'QR' });
   });
 
-  it('S6-09 zona horaria: una hora local de Bogotá (UTC−5) llega como el mismo instante UTC', async () => {
+  it('S3-09 zona horaria: una hora local de Bogotá (UTC−5) llega como el mismo instante UTC', async () => {
     await signInAs(ANA);
     const tomorrow = new Date(Date.now() + 24 * 3600e3);
     const day = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
     const grant = await accessApi.createGrant({
-      unit_id: getSession()!.unitId, method: 'QR', visitor_type: 'GUEST', visitor_name: unique('Visita S6-09'),
+      unit_id: getSession()!.unitId, method: 'QR', visitor_type: 'GUEST', visitor_name: unique('Visita S3-09'),
       valid_from: toApiDateTime(day, '08:00'), valid_until: toApiDateTime(day, '10:30'),
     });
     expect(new Date(grant.valid_from!).toISOString()).toBe(new Date(`${day}T13:00:00Z`).toISOString());
@@ -156,8 +156,8 @@ describe('S6 · datos y límites a través del conector (crear pase)', () => {
   });
 
   it.each([
-    ['S6-10a visitor_name de 200 caracteres (límite) → 201', 200, 201],
-    ['S6-10b visitor_name de 201 caracteres → 422 con el detalle del campo', 201, 422],
+    ['S3-10a visitor_name de 200 caracteres (límite) → 201', 200, 201],
+    ['S3-10b visitor_name de 201 caracteres → 422 con el detalle del campo', 201, 422],
   ])('%s', async (_id, length, status) => {
     await signInAs(ANA);
     const wire = tap();
@@ -172,28 +172,28 @@ describe('S6 · datos y límites a través del conector (crear pase)', () => {
     }
   });
 
-  // Defecto conocido (hallazgo H-S6-1): el input del front permite 200 CARACTERES (maxLength=200),
+  // Defecto conocido (hallazgo H-S3-1): el input del front permite 200 CARACTERES (maxLength=200),
   // pero control-de-accesos cuenta 200 BYTES. 101 "ñ" = 101 caracteres = 202 bytes en UTF-8.
   // it.fails: la prueba afirma el contrato del front y hoy falla; pasará a rojo cuando se corrija.
-  it.fails('S6-10c [defecto conocido] 101 "ñ" (101 caracteres, 202 bytes) caben en el front y deberían aceptarse', async () => {
+  it.fails('S3-10c [defecto conocido] 101 "ñ" (101 caracteres, 202 bytes) caben en el front y deberían aceptarse', async () => {
     await signInAs(ANA);
     await createVisit('ñ'.repeat(101));
   });
 
   it.each([
-    ['S6-11a valid_until en el pasado → 422 valid_until', -10, -2],
-    ['S6-11b valid_from igual a valid_until (límite) → 422 valid_until', 30, 30],
+    ['S3-11a valid_until en el pasado → 422 valid_until', -10, -2],
+    ['S3-11b valid_from igual a valid_until (límite) → 422 valid_until', 30, 30],
   ])('%s', async (_id, start, end) => {
     await signInAs(ANA);
-    const err = await apiError(createVisit(unique('Visita S6-11'), start, end));
+    const err = await apiError(createVisit(unique('Visita S3-11'), start, end));
     expect(err).toMatchObject({ status: 422, code: 'VAL_001' });
     expect(err.details).toHaveProperty('field_errors.valid_until');
   });
 
-  it('S6-12 cuerpo mayor a 1 MiB: el gateway lo corta con 413 SYS_003 antes de llegar a control-de-accesos', async () => {
+  it('S3-12 cuerpo mayor a 1 MiB: el gateway lo corta con 413 SYS_003 antes de llegar a control-de-accesos', async () => {
     await signInAs(ANA);
     const wire = tap();
-    const err = await apiError(createVisit(unique('Visita S6-12'), -1, 60, { details: 'x'.repeat(1_100_000) }));
+    const err = await apiError(createVisit(unique('Visita S3-12'), -1, 60, { details: 'x'.repeat(1_100_000) }));
     expect(err).toMatchObject({ status: 413, code: 'SYS_003' });
     ErrorEnvelope.parse(wire.last('/access-grants')!.responseBody);
   });

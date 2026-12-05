@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# S3 y S4 · inyección de defectos en las interacciones.
+# S2 y K6/K7 · inyección de defectos en las interacciones.
 #
 # Para cada defecto: cambia un lado del conector, corre la suite de
 # integración (entorno efímero nuevo, imágenes reconstruidas) y lista qué
 # pruebas lo detectaron; luego restaura el archivo, pase lo que pase.
 #
-#   bash scripts/inject-defects-s3s4.sh            # todos
-#   bash scripts/inject-defects-s3s4.sh DF-S4-1    # uno
+#   bash scripts/inject-defects-s2.sh            # todos
+#   bash scripts/inject-defects-s2.sh DF-S2-1    # uno
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=$(mktemp -d)
@@ -30,13 +30,13 @@ PY
 
 apply() {
 	case "$1" in
-	DF-S3-1) # formato: el gateway firma el contexto del conjunto con los campos en otro orden
+	DF-K67-1) # formato: el gateway firma el contexto del conjunto con los campos en otro orden
 		f="$ROOT/back/api-gateway/internal/gateway/gateway.go"; backup "$f"
 		replace "$f" 'mac.Write([]byte(userID + "\n" + tenantID + "\n" + timestamp))' 'mac.Write([]byte(tenantID + "\n" + userID + "\n" + timestamp))' ;;
-	DF-S3-2) # formato: el gateway busca la revocación con otra clave de Redis
+	DF-K67-2) # formato: el gateway busca la revocación con otra clave de Redis
 		f="$ROOT/back/api-gateway/internal/revocation/revocation.go"; backup "$f"
 		replace "$f" 'const KeyPrefix = "auth:revoked:sid:"' 'const KeyPrefix = "auth:revoked:session:"' ;;
-	DF-S4-1) # campo renombrado: control-de-accesos responde "rol" en vez de "role"
+	DF-S2-1) # campo renombrado: control-de-accesos responde "rol" en vez de "role"
 		f="$ROOT/back/control-de-accesos/ms/internal/membership/membership.go"; backup "$f"
 		replace "$f" 'map[string]string{"role": role}' 'map[string]string{"rol": role}' ;;
 	*) echo "defecto desconocido: $1" >&2; return 1 ;;
@@ -45,13 +45,13 @@ apply() {
 
 describe() {
 	case "$1" in
-	DF-S3-1) echo "gateway: X-Gateway-Signature = HMAC(tenantId\\nuserId\\nts) en vez de HMAC(userId\\ntenantId\\nts)" ;;
-	DF-S3-2) echo "gateway: busca auth:revoked:session:<sid> en vez de auth:revoked:sid:<sid>" ;;
-	DF-S4-1) echo "control-de-accesos: la consulta del rol responde {data: {rol}} en vez de {data: {role}}" ;;
+	DF-K67-1) echo "gateway: X-Gateway-Signature = HMAC(tenantId\\nuserId\\nts) en vez de HMAC(userId\\ntenantId\\nts)" ;;
+	DF-K67-2) echo "gateway: busca auth:revoked:session:<sid> en vez de auth:revoked:sid:<sid>" ;;
+	DF-S2-1) echo "control-de-accesos: la consulta del rol responde {data: {rol}} en vez de {data: {role}}" ;;
 	esac
 }
 
-if [ $# -eq 0 ]; then DEFECTS=(DF-S3-1 DF-S3-2 DF-S4-1); else DEFECTS=("$@"); fi
+if [ $# -eq 0 ]; then DEFECTS=(DF-K67-1 DF-K67-2 DF-S2-1); else DEFECTS=("$@"); fi
 summary=""
 for d in "${DEFECTS[@]}"; do
 	echo "== $d: $(describe "$d")"

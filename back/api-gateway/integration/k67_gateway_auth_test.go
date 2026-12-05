@@ -19,10 +19,10 @@ import (
 	"superapp/api-gateway/internal/gateway"
 )
 
-// S3: api-gateway + auth (+ Redis de revocación) por el conector C3.
+// K67: api-gateway + auth (+ Redis de revocación) por el conectores K6 y K7.
 // control-de-accesos queda fuera de la sub-estructura: lo sustituye env.stubCA.
-func TestS3(t *testing.T) {
-	t.Run("S3-01 el gateway carga el JWKS real de auth", func(t *testing.T) {
+func TestK67(t *testing.T) {
+	t.Run("K67-01 el gateway carga el JWKS real de auth", func(t *testing.T) {
 		env.tapAuth.Reset()
 		g := newGateway(t, s3Options())
 		require.True(t, g.verifier.Ready(), "el gateway no quedó con llaves cargadas")
@@ -47,12 +47,12 @@ func TestS3(t *testing.T) {
 		require.True(t, kids[tok.Header["kid"].(string)], "el kid del token no está en el JWKS")
 	})
 
-	t.Run("S3-02 login a través del gateway crea la sesión en auth", func(t *testing.T) {
+	t.Run("K67-02 login a través del gateway crea la sesión en auth", func(t *testing.T) {
 		g := newGateway(t, s3Options())
 		before := countSessions(t, anaID)
 
 		r := call(t, http.MethodPost, g.URL+"/api/v1/auth/login",
-			map[string]any{"email": anaEmail, "password": demoPass, "device_name": "S3-02"}, nil)
+			map[string]any{"email": anaEmail, "password": demoPass, "device_name": "K67-02"}, nil)
 
 		require.Equal(t, http.StatusOK, r.Status, r.Raw)
 		require.NotNil(t, field(r.Body, "user"), "falta user en la respuesta")
@@ -61,12 +61,12 @@ func TestS3(t *testing.T) {
 		require.Equal(t, before+1, countSessions(t, anaID), "auth_sessions no tiene la sesión nueva")
 	})
 
-	t.Run("S3-03 una ruta pública llega a auth sin cabeceras de identidad", func(t *testing.T) {
+	t.Run("K67-03 una ruta pública llega a auth sin cabeceras de identidad", func(t *testing.T) {
 		g := newGateway(t, s3Options())
 		env.tapAuth.Reset()
 
 		r := call(t, http.MethodPost, g.URL+"/api/v1/auth/login",
-			map[string]any{"email": anaEmail, "password": demoPass, "device_name": "S3-03"},
+			map[string]any{"email": anaEmail, "password": demoPass, "device_name": "K67-03"},
 			map[string]string{
 				"X-User-ID": luisID, "X-Tenant-ID": losPinos, "X-Gateway-Secret": "spoofed",
 				"X-Gateway-Signature": "deadbeef", "X-Gateway-Timestamp": strconv.FormatInt(time.Now().Unix(), 10),
@@ -80,7 +80,7 @@ func TestS3(t *testing.T) {
 		}
 	})
 
-	t.Run("S3-04 un token emitido por auth cruza con la identidad del token", func(t *testing.T) {
+	t.Run("K67-04 un token emitido por auth cruza con la identidad del token", func(t *testing.T) {
 		g := newGateway(t, s3Options())
 		access, _ := login(t, g.URL)
 		env.tapAuth.Reset()
@@ -94,7 +94,7 @@ func TestS3(t *testing.T) {
 		require.Equal(t, "Bearer "+access, recs[0].Header.Get("Authorization"))
 	})
 
-	t.Run("S3-05 un token firmado con otra llave no llega a auth", func(t *testing.T) {
+	t.Run("K67-05 un token firmado con otra llave no llega a auth", func(t *testing.T) {
 		g := newGateway(t, s3Options())
 		key, err := rsa.GenerateKey(rand.Reader, 2048)
 		require.NoError(t, err)
@@ -115,7 +115,7 @@ func TestS3(t *testing.T) {
 		require.Empty(t, env.tapAuth.Find(http.MethodGet, "/api/v1/users/me"), "auth no debía recibir la petición")
 	})
 
-	t.Run("S3-06 el contexto del conjunto llega firmado y auth lo acepta", func(t *testing.T) {
+	t.Run("K67-06 el contexto del conjunto llega firmado y auth lo acepta", func(t *testing.T) {
 		g := newGateway(t, s3Options())
 		access, _ := login(t, g.URL)
 		env.tapAuth.Reset()
@@ -132,15 +132,15 @@ func TestS3(t *testing.T) {
 		require.Len(t, env.stubCA.Find(http.MethodGet, "/internal/users/"+anaID+"/complexes/"+losPinos+"/role"), 1)
 	})
 
-	// S3-07: la firma que produce el gateway (gateway.SignTenant) contra la
+	// K67-07: la firma que produce el gateway (gateway.SignTenant) contra la
 	// ventana de ±60 s de auth. El driver hace de gateway con la hora corrida.
 	for _, c := range []struct {
 		id     string
 		age    time.Duration
 		status int
 	}{
-		{"S3-07a firma de hace 59 s: auth la acepta", 59 * time.Second, http.StatusOK},
-		{"S3-07b firma de hace 61 s: auth la rechaza", 61 * time.Second, http.StatusForbidden},
+		{"K67-07a firma de hace 59 s: auth la acepta", 59 * time.Second, http.StatusOK},
+		{"K67-07b firma de hace 61 s: auth la rechaza", 61 * time.Second, http.StatusForbidden},
 	} {
 		t.Run(c.id, func(t *testing.T) {
 			g := newGateway(t, s3Options())
@@ -155,7 +155,7 @@ func TestS3(t *testing.T) {
 		})
 	}
 
-	t.Run("S3-08 tras el logout auth marca la sesión en Redis y el gateway rechaza el token", func(t *testing.T) {
+	t.Run("K67-08 tras el logout auth marca la sesión en Redis y el gateway rechaza el token", func(t *testing.T) {
 		g := newGateway(t, s3Options())
 		access, refresh := login(t, g.URL)
 		_, claims := unverified(t, access)
@@ -177,7 +177,7 @@ func TestS3(t *testing.T) {
 		require.Empty(t, env.tapAuth.Find(http.MethodGet, "/api/v1/users/me"), "auth no debía recibir la petición")
 	})
 
-	t.Run("S3-09 con Redis inalcanzable el gateway acepta el token revocado (falla abierta)", func(t *testing.T) {
+	t.Run("K67-09 con Redis inalcanzable el gateway acepta el token revocado (falla abierta)", func(t *testing.T) {
 		g := newGateway(t, s3Options())
 		access, refresh := login(t, g.URL)
 		r := call(t, http.MethodPost, g.URL+"/api/v1/auth/logout", map[string]any{"refresh_token": refresh}, nil)
@@ -192,7 +192,7 @@ func TestS3(t *testing.T) {
 		require.Contains(t, g.logs.String(), "revocation check unavailable")
 	})
 
-	t.Run("S3-10 con auth caído el gateway sigue verificando con las llaves en caché", func(t *testing.T) {
+	t.Run("K67-10 con auth caído el gateway sigue verificando con las llaves en caché", func(t *testing.T) {
 		g := newGateway(t, s3Options())
 		access, _ := login(t, g.URL)
 
@@ -201,7 +201,7 @@ func TestS3(t *testing.T) {
 		require.Equal(t, http.StatusOK, r.Status, "con llaves en caché el token debía aceptarse: %s", r.Raw)
 
 		r = call(t, http.MethodPost, g.URL+"/api/v1/auth/login",
-			map[string]any{"email": anaEmail, "password": demoPass, "device_name": "S3-10"}, nil)
+			map[string]any{"email": anaEmail, "password": demoPass, "device_name": "K67-10"}, nil)
 		require.Equal(t, http.StatusServiceUnavailable, r.Status, r.Raw)
 		require.Equal(t, "SYS_005", errorCode(r))
 	})

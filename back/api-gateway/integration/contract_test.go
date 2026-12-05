@@ -20,7 +20,7 @@ import (
 	"superapp/api-gateway/internal/membership"
 )
 
-// Contrato C4 (consulta del rol) verificado por ambos lados, cada uno sin el otro:
+// Contrato K2 (consulta del rol) verificado por ambos lados, cada uno sin el otro:
 //
 //	consumidor (api-gateway): su resolver de membresías contra un stub leído
 //	del contrato, así el stub no puede alejarse de lo que verifica el proveedor;
@@ -61,10 +61,10 @@ func loadContract(t *testing.T) contract {
 	return c
 }
 
-func TestS4_07(t *testing.T) {
+func TestS2_07(t *testing.T) {
 	c := loadContract(t)
 
-	t.Run("S4-07c consumidor: el resolver del gateway contra el stub del contrato", func(t *testing.T) {
+	t.Run("S2-07c consumidor: el resolver del gateway contra el stub del contrato", func(t *testing.T) {
 		stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			for _, it := range c.Interactions {
 				want := it.Request.Headers["X-Internal-Secret"]
@@ -108,7 +108,7 @@ func TestS4_07(t *testing.T) {
 		}
 	})
 
-	t.Run("S4-07p proveedor: control-de-accesos real cumple cada interacción", func(t *testing.T) {
+	t.Run("S2-07p proveedor: control-de-accesos real cumple cada interacción", func(t *testing.T) {
 		for _, it := range c.Interactions {
 			req, err := http.NewRequest(it.Request.Method, env.caDirect+it.Request.Path, nil)
 			require.NoError(t, err)

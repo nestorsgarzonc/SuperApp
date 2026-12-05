@@ -1,5 +1,5 @@
 /**
- * Contrato del conector C6 (front → gateway) visto desde el CONSUMIDOR.
+ * Contrato del conector K3 (front → gateway) visto desde el CONSUMIDOR.
  *
  * Cada esquema es lo que el código del front necesita para funcionar; se deriva
  * de sus tipos (src/modules/control-de-accesos/types.ts, src/features/auth/api/authApi.ts,

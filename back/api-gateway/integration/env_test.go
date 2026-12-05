@@ -2,8 +2,8 @@
 
 // Package integration verifica a nivel de integración las sub-estructuras
 //
-//	S3: api-gateway + auth (+ Redis de revocación), conector C3
-//	S4: api-gateway + control-de-accesos, conector C4
+//	K67: api-gateway + auth (+ Redis de revocación), conectores K6 y K7 (fuera de las 4 sub-estructuras evaluadas)
+//	S2: api-gateway + control-de-accesos, conector K2
 //
 // Las dependencias reales (Postgres, Redis, auth, control-de-accesos y
 // Toxiproxy) las crea TestMain con Testcontainers en una red propia y en
@@ -103,8 +103,8 @@ type environment struct {
 	redisViaToxi string // host:puerto de Redis a través de Toxiproxy (lo usa el gateway)
 
 	tapAuth *tap // gateway → auth
-	tapCA   *tap // gateway → control-de-accesos (S4)
-	stubCA  *tap // control-de-accesos sustituido (S3: está fuera de la sub-estructura)
+	tapCA   *tap // gateway → control-de-accesos (S2)
+	stubCA  *tap // control-de-accesos sustituido (K67: está fuera de la sub-estructura)
 }
 
 var env environment
@@ -393,7 +393,7 @@ func writeSigningKey() (string, error) {
 // ─── Gateway real en el proceso de la prueba ─────────────────────────────
 
 type gwOptions struct {
-	ca              string // URL base de control-de-accesos (tap en S4, stub en S3)
+	ca              string // URL base de control-de-accesos (tap en S2, stub en K67)
 	internalSecret  string
 	caSecret        string
 	upstreamTimeout time.Duration

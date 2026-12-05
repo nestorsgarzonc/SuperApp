@@ -1,5 +1,5 @@
 /**
- * Entorno efímero para S6 y los flujos: el gateway, auth, control-de-accesos,
+ * Entorno efímero para S3 y los flujos: el gateway, auth, control-de-accesos,
  * notificaciones, Postgres y Redis reales, construidos desde docker-compose.yml
  * del repositorio. Testcontainers usa un nombre de proyecto aleatorio (volúmenes
  * propios, base de datos nueva en cada corrida) y los puertos publicados se
@@ -27,7 +27,7 @@ export async function setup(project: TestProject) {
       POSTGRES_PORT: '0',
       FRONT_PORT: '0',
       WITH_DEMO_DATA: '1',
-      // Varias pruebas inician sesión seguidas: el límite público por IP no es el objeto de S6.
+      // Varias pruebas inician sesión seguidas: el límite público por IP no es el objeto de S3.
       RATE_LIMIT_PUBLIC_PER_MIN: '1000',
     })
     .withWaitStrategy('api-gateway-1', Wait.forHealthCheck())

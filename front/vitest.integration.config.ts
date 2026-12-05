@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
 
 /**
- * Pruebas de integración S6 (front ↔ gateway) y flujos de negocio.
+ * Pruebas de integración S3 (front ↔ gateway) y flujos de negocio.
  *   npm run test:integration
  * El globalSetup crea un entorno efímero con Testcontainers (docker-compose.yml
  * del repo, puertos aleatorios) y lo destruye al terminar.
