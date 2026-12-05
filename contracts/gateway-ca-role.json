@@ -1,0 +1,41 @@
+{
+  "consumer": "api-gateway",
+  "provider": "control-de-accesos",
+  "description": "Consulta del rol de un usuario en un conjunto (docs/internal-apis.md). La comparación es por tipo: el proveedor puede enviar más campos, nunca menos ni de otro tipo. ${INTERNAL_SECRET} se reemplaza por el secreto compartido del entorno.",
+  "interactions": [
+    {
+      "id": "R1",
+      "description": "un miembro del conjunto consulta su rol",
+      "state": "Ana es residente de Los Pinos",
+      "request": {
+        "method": "GET",
+        "path": "/internal/users/10000000-0000-0000-0000-000000000001/complexes/00000000-0000-0000-0000-000000000001/role",
+        "headers": { "X-Internal-Secret": "${INTERNAL_SECRET}" }
+      },
+      "response": { "status": 200, "body": { "success": true, "data": { "role": "RESIDENT" } } },
+      "rules": { "role": "ADMIN|RESIDENT|GUARD" }
+    },
+    {
+      "id": "R2",
+      "description": "un usuario que no es miembro del conjunto",
+      "state": "Ana no pertenece a Alto del Bosque",
+      "request": {
+        "method": "GET",
+        "path": "/internal/users/10000000-0000-0000-0000-000000000001/complexes/00000000-0000-0000-0000-000000000002/role",
+        "headers": { "X-Internal-Secret": "${INTERNAL_SECRET}" }
+      },
+      "response": { "status": 404, "body": { "success": false } }
+    },
+    {
+      "id": "R3",
+      "description": "una llamada sin el secreto interno",
+      "state": "cualquiera",
+      "request": {
+        "method": "GET",
+        "path": "/internal/users/10000000-0000-0000-0000-000000000001/complexes/00000000-0000-0000-0000-000000000001/role",
+        "headers": {}
+      },
+      "response": { "status": 401, "body": { "success": false } }
+    }
+  ]
+}
