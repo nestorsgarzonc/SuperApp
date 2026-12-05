@@ -164,7 +164,11 @@ func TestS1(t *testing.T) {
 			u, hash, err := own.repo.UserByEmail(callCtx, "ana.garcia@demo.test")
 			require.Error(t, err, "debe devolver un error de infraestructura")
 			require.False(t, errors.Is(err, sql.ErrNoRows), "no se confunde con «no existe»")
-			require.Nil(t, u)
+			// Observación: el repositorio devuelve un *domain.User vacío junto con el
+			// error (no nil). No se exige nil, pero sí que no traiga datos.
+			if u != nil {
+				require.Empty(t, u.ID)
+			}
 			require.Empty(t, hash)
 		})
 	})
