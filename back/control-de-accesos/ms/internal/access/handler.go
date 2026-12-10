@@ -336,6 +336,10 @@ func (h *Handler) CancelAccessGrant(w http.ResponseWriter, r *http.Request) {
 		// like one that doesn't exist, so ids can't be probed to learn what exists.
 		case stderrors.Is(err, ErrUnitAccessDenied), stderrors.Is(err, ErrAccessGrantNotFound):
 			errors.RespondError(w, nil, errors.NewNotFoundError("AccessGrant", idStr))
+		case stderrors.As(err, new(*ErrGrantNotCancellable)):
+			var nc *ErrGrantNotCancellable
+			stderrors.As(err, &nc)
+			errors.RespondError(w, nil, errors.NewConflictError("access grant is "+nc.Status))
 		default:
 			errors.RespondError(w, nil, errors.NewInternalError(err))
 		}

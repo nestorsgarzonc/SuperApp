@@ -25,8 +25,7 @@ export function Loading() {
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div className="alert red">
-      <b>No se pudo completar la operación</b>
-      {message}
+      <b>No se pudo completar la operación</b> {message}
       {onRetry && (
         <div className="btn-row">
           <button className="btn danger-soft" onClick={onRetry}>

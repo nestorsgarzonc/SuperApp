@@ -54,6 +54,9 @@ type memRepo struct {
 	errOn       map[string]error
 	calls       map[string]int
 	loseTryMark bool // TryMarkGrantUsed devuelve (false, nil) sin tocar el estado
+	// revokeOnTryMark simula que el residente revoca el pase justo entre la lectura
+	// de la validación y su consumo: lo deja CANCELLED y TryMarkGrantUsed pierde.
+	revokeOnTryMark bool
 
 	createReqs []CreateAccessGrantRequest
 	txReqs     [][]CreateAccessGrantRequest
@@ -218,6 +221,25 @@ func (r *memRepo) GetActiveAccessGrantsByVisitorID(_ context.Context, complexID 
 	return out, nil
 }
 
+func (r *memRepo) GetLatestAccessGrantByVisitorID(_ context.Context, complexID uuid.UUID, idNumber string) (*AccessGrant, error) {
+	if err := r.begin("GetLatestAccessGrantByVisitorID"); err != nil {
+		r.mu.Unlock()
+		return nil, err
+	}
+	defer r.mu.Unlock()
+	var latest *AccessGrant
+	for _, g := range r.grants {
+		if g.ComplexID == complexID && g.VisitorIDNumber != nil && *g.VisitorIDNumber == idNumber && (latest == nil || g.CreatedAt.After(latest.CreatedAt)) {
+			cp := *g
+			latest = &cp
+		}
+	}
+	if latest == nil {
+		return nil, ErrAccessGrantNotFound
+	}
+	return latest, nil
+}
+
 func (r *memRepo) CancelAccessGrant(_ context.Context, id uuid.UUID) error {
 	if err := r.begin("CancelAccessGrant"); err != nil {
 		r.mu.Unlock()
@@ -240,6 +262,12 @@ func (r *memRepo) TryMarkGrantUsed(_ context.Context, id, usedBy uuid.UUID) (boo
 	defer r.mu.Unlock()
 	r.usedByArgs = append(r.usedByArgs, usedBy)
 	if r.loseTryMark {
+		return false, nil
+	}
+	if r.revokeOnTryMark {
+		if g, ok := r.grants[id]; ok {
+			g.Status = StatusCancelled
+		}
 		return false, nil
 	}
 	g, ok := r.grants[id]
@@ -305,6 +333,10 @@ func (r noCallsRepo) GrantSummary(context.Context, uuid.UUID) (*GrantSummary, er
 }
 func (r noCallsRepo) GetActiveAccessGrantsByVisitorID(context.Context, uuid.UUID, string) ([]*AccessGrant, error) {
 	r.fail("GetActiveAccessGrantsByVisitorID")
+	return nil, nil
+}
+func (r noCallsRepo) GetLatestAccessGrantByVisitorID(context.Context, uuid.UUID, string) (*AccessGrant, error) {
+	r.fail("GetLatestAccessGrantByVisitorID")
 	return nil, nil
 }
 func (r noCallsRepo) CancelAccessGrant(context.Context, uuid.UUID) error {

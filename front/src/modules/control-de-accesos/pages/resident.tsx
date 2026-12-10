@@ -275,6 +275,12 @@ export function NewAuthorizationPage() {
   );
 }
 
+const NOT_REVOCABLE: Record<string, string> = {
+  USED: 'Este pase ya fue usado en portería: no se puede revocar.',
+  CANCELLED: 'Este pase ya estaba revocado.',
+  EXPIRED: 'Este pase ya venció: no se puede revocar.',
+};
+
 export function AccessPassPage() {
   const { session } = useAuth();
   const { id } = useParams();
@@ -294,7 +300,14 @@ export function AccessPassPage() {
       setConfirming(false);
       reload();
     } catch (e) {
-      setActionError((e as Error).message);
+      // 409: el pase dejó de estar activo (p. ej. portería lo acaba de usar): decirlo y mostrar su estado real.
+      if (e instanceof ApiError && e.status === 409) {
+        setConfirming(false);
+        setActionError(NOT_REVOCABLE[e.message.split(' ').pop() ?? ''] ?? 'Este pase ya no está activo: no se puede revocar.');
+        reload();
+      } else {
+        setActionError((e as Error).message);
+      }
     } finally {
       setBusy(false);
     }

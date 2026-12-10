@@ -60,6 +60,14 @@ const (
 
 var ErrAccessGrantNotFound = errors.New("access grant not found or expired")
 
+// ErrGrantNotCancellable: the grant exists and belongs to the caller, but it is no longer
+// ACTIVE (already used, revoked or expired), so it cannot be revoked.
+type ErrGrantNotCancellable struct{ Status string }
+
+func (e *ErrGrantNotCancellable) Error() string {
+	return "access grant cannot be cancelled: it is " + e.Status
+}
+
 // ErrUnitAccessDenied is returned when the caller is not associated with the
 // grant's target unit. Complex scope alone is not enough: any complex member
 // could otherwise read, mint or revoke a neighbor's grant.
