@@ -25,6 +25,10 @@ type Repository interface {
 	// GrantSummary counts a complex's grants without exposing any of them.
 	GrantSummary(ctx context.Context, complexID uuid.UUID) (*GrantSummary, error)
 	GetActiveAccessGrantsByVisitorID(ctx context.Context, complexID uuid.UUID, visitorIDNumber string) ([]*AccessGrant, error)
+	// GetLatestAccessGrantByVisitorID returns the newest grant for that ID number in any
+	// status (ErrAccessGrantNotFound if there is none): with no ACTIVE grant left, it tells
+	// the gate WHY (already used, revoked) instead of "no authorization".
+	GetLatestAccessGrantByVisitorID(ctx context.Context, complexID uuid.UUID, visitorIDNumber string) (*AccessGrant, error)
 	CancelAccessGrant(ctx context.Context, id uuid.UUID) error
 	// TryMarkGrantUsed atomically transitions an ACTIVE grant to USED.
 	// Returns false if another caller already consumed it first.
@@ -249,6 +253,22 @@ func (r *PostgresRepository) queryAccessGrants(ctx context.Context, query string
 	}
 
 	return grants, nil
+}
+
+func (r *PostgresRepository) GetLatestAccessGrantByVisitorID(ctx context.Context, complexID uuid.UUID, visitorIDNumber string) (*AccessGrant, error) {
+	query := `SELECT ` + accessGrantColumns + `
+		FROM access_grants
+		WHERE complex_id = $1 AND visitor_id_number = $2
+		ORDER BY created_at DESC
+		LIMIT 1`
+	grants, err := r.queryAccessGrants(ctx, query, complexID, visitorIDNumber)
+	if err != nil {
+		return nil, err
+	}
+	if len(grants) == 0 {
+		return nil, ErrAccessGrantNotFound
+	}
+	return grants[0], nil
 }
 
 func (r *PostgresRepository) CancelAccessGrant(ctx context.Context, id uuid.UUID) error {

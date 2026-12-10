@@ -13,9 +13,12 @@ export const DEMO_PASSWORD = 'Demo-Pass-2026!';
 export const USERS = {
   pedro: 'pedro.gomez@demo.test', // residente B-201, Alto del Bosque
   marta: 'marta.ruiz@demo.test', // guardia, Alto del Bosque
-  andres: 'andres.vega@demo.test', // residente en Los Pinos y guardia en Alto del Bosque
+  andres: 'andres.vega@demo.test', // residente en Los Pinos (A-102) y guardia en Alto del Bosque
+  sofia: 'sofia.diaz@demo.test', // residente en Los Pinos (A-102) y en Alto del Bosque
+  luis: 'luis.mora@demo.test', // guardia, Los Pinos
 } as const;
 export const ALTO_DEL_BOSQUE = 'Alto del Bosque';
+export const LOS_PINOS = 'Los Pinos';
 
 type Fixtures = {
   available: void;

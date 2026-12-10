@@ -55,6 +55,16 @@ export class ResidentPages {
     return { revoked: false, message: ((await error.first().textContent()) ?? '').trim() };
   }
 
+  /** Abre un pase de la unidad desde la lista y devuelve lo que muestra: código y estado. */
+  async openPass(visitorName: string, tab: 'Activas' | 'Usadas' = 'Activas'): Promise<{ code: string; status: string }> {
+    await this.listTab(tab);
+    await this.page.getByText(visitorName, { exact: true }).click();
+    const code = await this.passCode();
+    const badge = this.page.getByText(/^(✓ Activa|Usada|✕ Revocada|Vencida|▲ Pendiente)$/).first();
+    await expect(badge).toBeVisible();
+    return { code, status: ((await badge.textContent()) ?? '').trim() };
+  }
+
   /** Abre la lista de autorizaciones en una pestaña ("Activas", "Usadas"…) y devuelve sus nombres visibles. */
   async listTab(tab: 'Activas' | 'Usadas' | 'Vencidas'): Promise<Locator> {
     await this.page.getByRole('link', { name: 'Accesos' }).first().click();

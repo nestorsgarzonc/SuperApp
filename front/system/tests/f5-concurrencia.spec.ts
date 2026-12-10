@@ -9,7 +9,7 @@
  * El orden en que llegan las validaciones no se controla (es lo que se
  * prueba): los oráculos valen para cualquier orden ("exactamente una").
  */
-import { ALTO_DEL_BOSQUE, USERS, expect, test, uniqueDocument, uniqueName } from '../support/fixtures';
+import { ALTO_DEL_BOSQUE, LOS_PINOS, USERS, expect, test, uniqueDocument, uniqueName } from '../support/fixtures';
 import { GatePage, submitTogether, type GateOutcome } from '../pages/GatePage';
 import { ResidentPages } from '../pages/ResidentPages';
 
@@ -145,5 +145,22 @@ test.describe('F5 · Validar el mismo pase al mismo tiempo', () => {
     test.info().annotations.push({ type: 'resultado', description: JSON.stringify(revoke) });
     expect(revoke.revoked).toBe(false);
     expect(revoke.message, 'hallazgo H-F5-2').toMatch(/ya fue (usado|utilizado)/i);
+  });
+
+  test('F5-11 dos residentes de la misma unidad abren el mismo QR a la vez: ven el mismo código y leerlo no lo consume', { tag: ['@FR-5.8'] }, async ({ actor }) => {
+    // Sofía y Andrés viven en A-102 (Los Pinos); Luis es el guardia de Los Pinos.
+    const sofia = new ResidentPages(await actor(USERS.sofia, LOS_PINOS));
+    const andresResident = new ResidentPages(await actor(USERS.andres, LOS_PINOS));
+    const luis = new GatePage(await actor(USERS.luis));
+    const name = uniqueName('Visita F5-11');
+    const code = await sofia.createQrPass(name);
+
+    const [seenBySofia, seenByAndres] = await Promise.all([sofia.openPass(name), andresResident.openPass(name)]);
+    expect(seenBySofia).toEqual({ code, status: '✓ Activa' });
+    expect(seenByAndres).toEqual({ code, status: '✓ Activa' });
+
+    await luis.prepareQr(code);
+    expect(await luis.submit()).toEqual({ valid: true, reason: '' });
+    expect((await andresResident.openPass(name, 'Usadas')).status).toBe('Usada');
   });
 });

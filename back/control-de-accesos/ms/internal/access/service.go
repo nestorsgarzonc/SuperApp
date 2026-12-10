@@ -466,6 +466,14 @@ func (s *service) CancelAccessGrant(ctx context.Context, complexID uuid.UUID, us
 		return err
 	}
 	if err := s.repo.CancelAccessGrant(ctx, id); err != nil {
+		// Ownership is already checked, so "no row updated" means it is no longer ACTIVE
+		// (possibly consumed at the gate a moment ago): say so instead of "not found".
+		if errors.Is(err, ErrAccessGrantNotFound) {
+			if current, gerr := s.repo.GetAccessGrant(ctx, id); gerr == nil && current.Status != StatusActive {
+				s.audit(ctx, &userID, &complexID, "access_grant", &id, ActionCancelGrant, audit.ResultDenied, "status "+current.Status)
+				return &ErrGrantNotCancellable{Status: current.Status}
+			}
+		}
 		return err
 	}
 	s.audit(ctx, &userID, &complexID, "access_grant", &id, ActionCancelGrant, audit.ResultAllowed, "")
@@ -534,12 +542,21 @@ func (s *service) ValidateAccess(ctx context.Context, req ValidateAccessRequest)
 			return nil, err
 		}
 		if len(grants) == 0 {
-			deny("no active authorization for visitor ID")
-			return &ValidateAccessResponse{
-				Valid:   false,
-				Message: "No active authorization found for this visitor",
-				Reason:  ReasonNoAuthorization,
-			}, nil
+			// Already used or revoked is not the same as never authorized: report the newest
+			// grant's state (single-use rule, same answer as a second scan of a QR).
+			latest, err := s.repo.GetLatestAccessGrantByVisitorID(ctx, req.ComplexID, *req.VisitorIDNumber)
+			if err != nil && !errors.Is(err, ErrAccessGrantNotFound) {
+				return nil, err
+			}
+			if latest == nil || (latest.Status != StatusUsed && latest.Status != StatusCancelled) {
+				deny("no active authorization for visitor ID")
+				return &ValidateAccessResponse{
+					Valid:   false,
+					Message: "No active authorization found for this visitor",
+					Reason:  ReasonNoAuthorization,
+				}, nil
+			}
+			grants = []*AccessGrant{latest}
 		}
 		// Prefer a grant whose window is open right now; if none is, report on the
 		// newest one so the guard learns why (not started yet / expired).
@@ -599,6 +616,12 @@ func (s *service) ValidateAccess(ctx context.Context, req ValidateAccessRequest)
 			return nil, fmt.Errorf("failed to mark grant as used: %w", err)
 		}
 		if !won {
+			// Someone changed it between our read and the update: a concurrent revocation is
+			// not "already used". Re-read to tell the gate what actually happened.
+			if current, err := s.repo.GetAccessGrant(ctx, grant.ID); err == nil && current.Status == StatusCancelled {
+				s.audit(ctx, actorID, &complexID, "access_grant", &grant.ID, ActionValidateGrant, audit.ResultDenied, "status CANCELLED")
+				return &ValidateAccessResponse{Valid: false, Message: "Access grant is CANCELLED", Reason: ReasonCancelled}, nil
+			}
 			s.audit(ctx, actorID, &complexID, "access_grant", &grant.ID, ActionValidateGrant, audit.ResultDenied, "already used")
 			return &ValidateAccessResponse{Valid: false, Message: "Access grant has already been used", Reason: ReasonAlreadyUsed}, nil
 		}
