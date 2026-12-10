@@ -25,6 +25,6 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: { port: 5173, proxy: apiProxy },
     // Las pruebas de integración (integration/) tienen su propia config y levantan Docker.
-    test: { environment: 'jsdom', setupFiles: './src/test/setup.ts', restoreMocks: true, exclude: [...configDefaults.exclude, 'integration/**'] },
+    test: { environment: 'jsdom', setupFiles: './src/test/setup.ts', restoreMocks: true, exclude: [...configDefaults.exclude, 'integration/**', 'system/**'] },
   };
 });
