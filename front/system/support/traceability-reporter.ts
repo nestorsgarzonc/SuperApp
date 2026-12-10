@@ -1,14 +1,14 @@
 /**
  * Reporte de trazabilidad: requisito → casos de prueba → veredictos.
  * Cada prueba declara sus requisitos con etiquetas (`tag: ['@FR-5.1']`) y su
- * ID al inicio del título. Veredictos: PASA, FALLA o INCONCLUSIVO (sistema no
+ * ID al inicio del título. Veredictos: PASA, NO PASA o INCONCLUSIVO (sistema no
  * disponible). Se imprime al final y se guarda en system/report/trazabilidad.md.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
 
-type Verdict = 'PASA' | 'FALLA' | 'INCONCLUSIVO' | 'OMITIDA';
+type Verdict = 'PASA' | 'NO PASA' | 'INCONCLUSIVO' | 'OMITIDA';
 
 export default class TraceabilityReporter implements Reporter {
   private rows: { id: string; title: string; reqs: string[]; verdict: Verdict }[] = [];
@@ -17,7 +17,7 @@ export default class TraceabilityReporter implements Reporter {
     const inconclusive = test.annotations.some((a) => a.type === 'verdict' && a.description === 'INCONCLUSIVO');
     const verdict: Verdict = inconclusive ? 'INCONCLUSIVO'
       : result.status === 'passed' ? 'PASA'
-      : result.status === 'skipped' ? 'OMITIDA' : 'FALLA';
+      : result.status === 'skipped' ? 'OMITIDA' : 'NO PASA';
     const id = test.title.split(' ')[0];
     const reqs = test.tags.filter((t) => t.startsWith('@FR-')).map((t) => t.slice(1));
     this.rows.push({ id, title: test.title, reqs, verdict });
@@ -29,7 +29,7 @@ export default class TraceabilityReporter implements Reporter {
     const reqs = [...byReq.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     const summary = (list: { verdict: Verdict }[]) => {
       const n = (v: Verdict) => list.filter((x) => x.verdict === v).length;
-      return [['PASA', n('PASA')], ['FALLA', n('FALLA')], ['INCONCLUSIVO', n('INCONCLUSIVO')]]
+      return [['PASA', n('PASA')], ['NO PASA', n('NO PASA')], ['INCONCLUSIVO', n('INCONCLUSIVO')]]
         .filter(([, c]) => c).map(([v, c]) => `${c} ${v}`).join(', ');
     };
 
