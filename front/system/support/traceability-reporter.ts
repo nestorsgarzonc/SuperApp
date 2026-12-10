@@ -2,16 +2,46 @@
  * Reporte de trazabilidad: requisito → casos de prueba → veredictos.
  * Cada prueba declara sus requisitos con etiquetas (`tag: ['@FR-5.1']`) y su
  * ID al inicio del título. Veredictos: PASA, NO PASA o NO CONCLUYENTE (sistema no
- * disponible). Se imprime al final y se guarda en system/report/trazabilidad.md.
+ * disponible). Se imprime al final y se guarda en system/report/trazabilidad.md,
+ * con la versión bajo prueba y el entorno de la corrida.
  */
+import { execSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
+import type { FullConfig, FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
+
+/** Commit del checkout desde el que se corre (y se desplegó). SUT_COMMIT lo reemplaza. */
+function versionUnderTest(): string {
+  if (process.env.SUT_COMMIT) return process.env.SUT_COMMIT;
+  try {
+    const git = (cmd: string) => execSync(`git ${cmd}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    const dirty = git('status --porcelain --untracked-files=no') ? ' (con cambios sin commit)' : '';
+    return `${git('rev-parse --abbrev-ref HEAD')} ${git('rev-parse --short HEAD')}${dirty}`;
+  } catch {
+    return 'desconocida (sin git; usar SUT_COMMIT)';
+  }
+}
 
 type Verdict = 'PASA' | 'NO PASA' | 'NO CONCLUYENTE' | 'OMITIDA';
 
 export default class TraceabilityReporter implements Reporter {
   private rows: { id: string; title: string; reqs: string[]; verdict: Verdict }[] = [];
+  private config?: FullConfig;
+
+  onBegin(config: FullConfig) {
+    this.config = config;
+  }
+
+  /** Versión y entorno de la corrida. Se arma al final: el criterio de entrada ya corrió. */
+  private environment(): string[] {
+    const use = this.config?.projects[0]?.use ?? {};
+    return [
+      `Versión bajo prueba: ${versionUnderTest()}`,
+      `Sistema: ${use.baseURL ?? '?'} · criterio de entrada: ${process.env.SYSTEM_AVAILABLE === '1' ? 'cumplido' : `NO cumplido (${process.env.SYSTEM_UNAVAILABLE_REASON})`}`,
+      `Navegador: ${use.channel ?? use.browserName ?? 'chromium'} · zona horaria ${use.timezoneId ?? 'la del sistema'} · idioma ${use.locale ?? '?'}`,
+      `Playwright ${this.config?.version ?? '?'} · Node ${process.version} · ${process.platform}`,
+    ];
+  }
 
   onTestEnd(test: TestCase, result: TestResult) {
     const inconclusive = test.annotations.some((a) => a.type === 'verdict' && a.description === 'NO CONCLUYENTE');
@@ -44,8 +74,11 @@ export default class TraceabilityReporter implements Reporter {
     const total = summary(this.rows);
     const out = path.resolve(process.cwd(), 'system/report/trazabilidad.md');
     mkdirSync(path.dirname(out), { recursive: true });
-    writeFileSync(out, `# Matriz de trazabilidad\n\nCorrida: ${new Date().toISOString()} · estado: ${result.status}\n\n${lines.join('\n')}\n\nTotal: ${total}\n`);
+    const header = [`Corrida: ${new Date().toISOString()} · estado: ${result.status}`, ...this.environment()];
+    writeFileSync(out, `# Matriz de trazabilidad\n\n${header.map((h) => `- ${h}`).join('\n')}\n\n${lines.join('\n')}\n\nTotal: ${total}\n`);
 
+    console.log('\nEntorno de la corrida');
+    for (const h of header) console.log(`  ${h}`);
     console.log('\nMatriz de trazabilidad (requisito → casos → veredictos)');
     for (const l of lines) console.log(l);
     console.log(`Total: ${total}  ·  guardada en ${path.relative(process.cwd(), out)}`);
