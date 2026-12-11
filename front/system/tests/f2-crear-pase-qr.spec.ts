@@ -15,7 +15,7 @@
  */
 import { LOS_PINOS, USERS, expect, test, uniqueName } from '../support/fixtures';
 import { InboxPage } from '../pages/PorteriaPages';
-import { QrPassPage, bogotaDay, hmBogota } from '../pages/QrPassPage';
+import { QrPassPage, bogotaDay, hmBogota, setQrSystem } from '../pages/QrPassPage';
 
 const ANA = 'ana.garcia@demo.test'; // residente A-101, Los Pinos
 const UNIT = 'A-102';
@@ -40,9 +40,9 @@ test.describe('F2 · Crear un pase QR para un visitante', () => {
     expect(pass).toMatchObject({ created: true, name: visitor, status: '✓ Activa' });
     if (!pass.created) return;
     expect(pass.info).toContain('Visita');
-    expect(pass.info).toContain(UNIT);
     expect(pass.window).toMatch(/\d{1,2}:\d{2}.*–.*\d{1,2}:\d{2}/);
     expect(pass.code).not.toBe('');
+    expect(pass.info).toContain(UNIT); // H-F2-3: el pase no muestra la unidad
   });
 
   test('F2-02 con tipo "Domicilio" el pase muestra ese tipo', { tag: ['@FR-2.1'] }, async () => {
@@ -124,17 +124,17 @@ test.describe('F2 · Crear un pase QR para un visitante', () => {
     expect(await new QrPassPage(await actor(ANA)).tabOf(visitor)).toBeNull();
   });
 
-  test('F2-13 operativo → caído → operativo: con el sistema QR caído no se emite el pase y el formulario pasa a "Por documento"', { tag: ['@FR-2.9'] }, async () => {
+  test('F2-13 operativo → caído → operativo: con el sistema QR caído no se emite el pase y el formulario pasa a "Por documento"', { tag: ['@FR-2.9'] }, async ({ request }) => {
     const visitor = uniqueName('Visita F2-13');
     try {
-      await sofia.setQrSystem('CAÍDO');
+      await setQrSystem(request, 'DOWN');
       await sofia.open();
       await sofia.nameInput.fill(visitor);
       expect(await sofia.submit()).toMatchObject({ created: false, errors: [expect.stringMatching(QR_DOWN)] });
       await expect(sofia.page.getByRole('radio', { name: 'Por documento' })).toHaveAttribute('aria-checked', 'true');
       expect(await sofia.tabOf(visitor)).toBeNull();
     } finally {
-      await sofia.setQrSystem('operativo');
+      await setQrSystem(request, 'UP');
     }
     const again = uniqueName('Visita F2-13b');
     await sofia.fill({ visitorName: again });
