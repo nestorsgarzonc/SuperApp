@@ -144,6 +144,46 @@ export class ResidentWindowPage {
     }).toPass({ timeout: 150_000 });
   }
 
+  /** Campo del formulario "Nueva autorización" por su etiqueta. */
+  private input(label: string): Locator {
+    return this.page.locator('.field').filter({ has: this.page.locator('label', { hasText: new RegExp(`^${label}$`) }) }).locator('input');
+  }
+
+  /**
+   * F3: llena una preautorización "Por documento" sin enviarla. `day` es AAAA-MM-DD
+   * (hoy si no se da); `from` y `until` son instantes (se escriben en hora de Bogotá)
+   * o HH:MM. Lo que no se da queda con el valor por defecto del formulario.
+   */
+  async fillPreAuthWithWindow(f: { visitorName: string; document: string; day?: string; from?: Date | string; until?: Date | string }) {
+    await this.page.getByRole('link', { name: 'Accesos' }).first().click();
+    await this.page.getByRole('link', { name: /Nueva autorización/ }).click();
+    await expect(this.page.getByRole('heading', { name: 'Nueva autorización' })).toBeVisible();
+    await this.page.getByRole('radio', { name: 'Por documento' }).click();
+    await this.page.getByPlaceholder('Juan Pérez').fill(f.visitorName);
+    await this.page.getByPlaceholder('1.020.345.678').fill(f.document);
+    const time = (t: Date | string) => (typeof t === 'string' ? t : hm(t));
+    if (f.day) await this.input('Fecha').fill(f.day);
+    if (f.from) await this.input('Hora inicio').fill(time(f.from));
+    if (f.until) await this.input('Hora fin').fill(time(f.until));
+  }
+
+  /**
+   * F3: pulsa "Autorizar visitante" y espera lo que se vea primero: la página del
+   * pase (devuelve el documento y la ventana que muestra) o los mensajes de error.
+   */
+  async submitPreAuth(): Promise<{ created: true; document: string; window: string } | { created: false; errors: string[] }> {
+    await this.page.getByRole('button', { name: 'Autorizar visitante' }).click();
+    const pass = this.page.getByRole('heading', { name: 'Pase de acceso' });
+    const errors = this.page.locator('.field .err, .alert.red');
+    await expect(pass.or(errors.first())).toBeVisible();
+    if (await pass.isVisible()) {
+      const code = (await this.page.locator('.code').first().textContent()) ?? '';
+      const window = (await this.page.locator('.kv b').filter({ hasText: '–' }).first().textContent()) ?? '';
+      return { created: true, document: code.replace(/^Documento:\s*/, '').trim(), window: window.trim() };
+    }
+    return { created: false, errors: (await errors.allTextContents()).map((e) => e.trim()) };
+  }
+
   /** Pestaña de la lista "Accesos" en la que aparece el pase. */
   async tabOf(visitorName: string): Promise<string | null> {
     for (const tab of ['Activas', 'Próximas', 'Usadas', 'Vencidas'] as const) {

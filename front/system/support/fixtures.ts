@@ -1,7 +1,7 @@
 /**
  * Fixtures comunes de las pruebas de sistema.
  * - `available` (automático): si el criterio de entrada falló, la prueba se
- *   salta con la anotación INCONCLUSIVO en vez de fallar.
+ *   salta con la anotación NO CONCLUYENTE en vez de fallar.
  * - `actor(email, conjunto?)`: abre un navegador aparte (otra persona u otro
  *   dispositivo), inicia sesión por la UI y devuelve su página.
  */
@@ -28,8 +28,8 @@ type Fixtures = {
 export const test = base.extend<Fixtures>({
   available: [async ({}, use, testInfo) => {
     if (process.env.SYSTEM_AVAILABLE !== '1') {
-      testInfo.annotations.push({ type: 'verdict', description: 'INCONCLUSIVO' });
-      test.skip(true, `INCONCLUSIVO: el sistema no está disponible (${process.env.SYSTEM_UNAVAILABLE_REASON})`);
+      testInfo.annotations.push({ type: 'verdict', description: 'NO CONCLUYENTE' });
+      test.skip(true, `NO CONCLUYENTE: el sistema no está disponible (${process.env.SYSTEM_UNAVAILABLE_REASON})`);
     }
     await use();
   }, { auto: true }],

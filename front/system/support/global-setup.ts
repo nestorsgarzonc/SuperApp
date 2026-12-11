@@ -1,7 +1,7 @@
 /**
  * Criterio de entrada: antes de correr se comprueba que el sistema desplegado
  * responda en su borde (la página y el login a través del gateway). Si no,
- * todas las pruebas se reportan INCONCLUSIVAS: no se puede decir que pasan ni
+ * todas las pruebas se reportan NO CONCLUYENTES: no se puede decir que pasan ni
  * que fallan. El resultado viaja a los workers por variables de entorno.
  */
 import type { FullConfig } from '@playwright/test';
@@ -25,5 +25,5 @@ export default async function globalSetup(config: FullConfig) {
   }
   process.env.SYSTEM_AVAILABLE = reason ? '0' : '1';
   process.env.SYSTEM_UNAVAILABLE_REASON = reason;
-  console.log(reason ? `[sistema] NO DISPONIBLE: ${reason} → pruebas INCONCLUSIVAS` : `[sistema] disponible en ${base}`);
+  console.log(reason ? `[sistema] NO DISPONIBLE: ${reason} → pruebas NO CONCLUYENTES` : `[sistema] disponible en ${base}`);
 }
