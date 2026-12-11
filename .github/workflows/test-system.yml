@@ -1,0 +1,83 @@
+name: Pruebas de sistema (Playwright)
+
+# Despliega el sistema completo con docker compose y corre las pruebas de
+# front/system/tests por la UI, como caja negra. Se lanza a mano desde la
+# pestaña Actions ("Run workflow"); en "grep" se elige qué pruebas correr
+# (F2, F1, F5… o vacío para todas).
+on:
+  workflow_dispatch:
+    inputs:
+      grep:
+        description: "Pruebas a correr (F1, F2, F3, F4, F5 o vacío para todas)"
+        default: "F2"
+        required: false
+
+jobs:
+  sistema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RATE_LIMIT_PUBLIC_PER_MIN: "1000"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Desplegar el sistema (docker compose)
+        run: docker compose up -d --build
+
+      - name: Esperar a que el sistema y los datos demo estén listos
+        run: |
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3000/api/v1/auth/login \
+              -H 'Content-Type: application/json' \
+              -d '{"email":"sofia.diaz@demo.test","password":"Demo-Pass-2026!"}' || true)
+            echo "intento $i: login de Sofía → $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 5
+          done
+          echo "El sistema no quedó listo"; docker compose ps; exit 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: front/package-lock.json
+
+      - name: Instalar dependencias del front
+        working-directory: front
+        run: npm ci
+
+      - name: Correr las pruebas de sistema
+        working-directory: front
+        env:
+          SUT_COMMIT: ${{ github.ref_name }} ${{ github.sha }}
+        run: |
+          if [ -n "${{ inputs.grep }}" ]; then
+            npm run test:system -- --grep "${{ inputs.grep }}"
+          else
+            npm run test:system
+          fi
+
+      - name: Matriz de trazabilidad en el resumen
+        if: always()
+        run: |
+          if [ -f front/system/report/trazabilidad.md ]; then
+            cat front/system/report/trazabilidad.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Guardar reporte, capturas y trazas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-pruebas-sistema
+          path: |
+            front/system/report/
+            front/test-results/
+          if-no-files-found: ignore
+
+      - name: Logs de los servicios si algo falló
+        if: failure()
+        run: docker compose logs --tail=200
+
+      - name: Apagar el sistema
+        if: always()
+        run: docker compose down -v
