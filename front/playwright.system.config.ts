@@ -7,7 +7,7 @@ import { defineConfig } from '@playwright/test';
  *   npm run test:system                 # contra http://localhost:3000
  *   APP_URL=https://... npm run test:system
  *
- * Si el sistema no responde, cada prueba sale INCONCLUSIVA (no FALLA).
+ * Si el sistema no responde, cada prueba sale NO CONCLUYENTE (no FALLA).
  * Al final se imprime y se guarda la matriz de trazabilidad
  * (system/report/trazabilidad.md).
  */
