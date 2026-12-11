@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 /** HH:MM en la zona del navegador de las pruebas (America/Bogota). */
 export const hmBogota = (d: Date) =>
@@ -92,21 +92,24 @@ export class QrPassPage {
     }
     return null;
   }
+}
 
-  /** Panel 🛠 (solo en desarrollo): simula la caída del sistema QR o lo restablece. */
-  async setQrSystem(mode: 'CAÍDO' | 'operativo') {
-    const panel = this.page.getByTestId('dev-panel');
-    await expect(panel).toBeVisible();
-    if ((await panel.getByTestId('dev-qr-mode').textContent())?.trim() === mode) return;
-    const head = panel.locator('.devpanel-head');
-    if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
-    if (mode === 'CAÍDO') {
-      await panel.getByRole('button', { name: 'Simular caída del sistema QR' }).click();
-    } else {
-      await panel.getByRole('button', { name: 'Restablecer sistema QR' }).click();
-      const close = panel.getByRole('button', { name: 'Cerrar circuito ya' });
-      if (await close.isVisible()) await close.click();
-    }
-    await expect(panel.getByTestId('dev-qr-mode')).toHaveText(mode);
+/**
+ * F2-13: simula la caída del sistema QR o lo restablece. Es la misma herramienta
+ * de desarrollo del panel 🛠 (PUT /api/v1/dev/qr-system), llamada por el gateway con
+ * el token de Ana, porque el panel solo aparece con el inicio de sesión de
+ * desarrollo. Solo prepara el entorno: el veredicto se sigue leyendo en la pantalla.
+ */
+export async function setQrSystem(request: APIRequestContext, mode: 'DOWN' | 'UP') {
+  const login = await request.post('/api/v1/auth/login', { data: { email: 'ana.garcia@demo.test', password: 'Demo-Pass-2026!' } });
+  expect(login.status()).toBe(200);
+  const auth = { Authorization: `Bearer ${(await login.json()).tokens.access_token as string}` };
+  const me = await request.get('/api/v1/me/memberships', { headers: auth });
+  const headers = { ...auth, 'X-Complex-ID': (await me.json()).data.memberships[0].complex_id as string };
+  const put = await request.put('/api/v1/dev/qr-system', { headers, data: { mode } });
+  expect(put.status(), 'la ruta de desarrollo del sistema QR debe existir (ENV=development)').toBe(200);
+  if (mode === 'UP') {
+    const reset = await request.post('/api/v1/dev/qr-system/reset', { headers });
+    expect(reset.status()).toBe(200);
   }
 }
