@@ -1,24 +1,17 @@
 /**
  * Fixtures comunes de las pruebas de sistema.
- * - `available` (automático): si el criterio de entrada falló, la prueba se
- *   salta con la anotación NO CONCLUYENTE en vez de fallar.
+ * - `available` (automático): si el criterio de entrada falló (sistema no
+ *   disponible o sin datos demo), la prueba se salta con la anotación
+ *   NO CONCLUYENTE en vez de fallar.
  * - `actor(email, conjunto?)`: abre un navegador aparte (otra persona u otro
  *   dispositivo), inicia sesión por la UI y devuelve su página.
  */
 /* eslint-disable no-empty-pattern, react-hooks/rules-of-hooks -- sintaxis de fixtures de Playwright: `({}, use)` no es un hook de React */
 import { test as base, expect, type Page } from '@playwright/test';
 import { LoginPage } from '../pages/LoginPage';
+import { DEMO_PASSWORD } from './demo-data';
 
-export const DEMO_PASSWORD = 'Demo-Pass-2026!';
-export const USERS = {
-  pedro: 'pedro.gomez@demo.test', // residente B-201, Alto del Bosque
-  marta: 'marta.ruiz@demo.test', // guardia, Alto del Bosque
-  andres: 'andres.vega@demo.test', // residente en Los Pinos (A-102) y guardia en Alto del Bosque
-  sofia: 'sofia.diaz@demo.test', // residente en Los Pinos (A-102) y en Alto del Bosque
-  luis: 'luis.mora@demo.test', // guardia, Los Pinos
-} as const;
-export const ALTO_DEL_BOSQUE = 'Alto del Bosque';
-export const LOS_PINOS = 'Los Pinos';
+export { ALTO_DEL_BOSQUE, DEMO_PASSWORD, LOS_PINOS, USERS } from './demo-data';
 
 type Fixtures = {
   available: void;
@@ -29,7 +22,7 @@ export const test = base.extend<Fixtures>({
   available: [async ({}, use, testInfo) => {
     if (process.env.SYSTEM_AVAILABLE !== '1') {
       testInfo.annotations.push({ type: 'verdict', description: 'NO CONCLUYENTE' });
-      test.skip(true, `NO CONCLUYENTE: el sistema no está disponible (${process.env.SYSTEM_UNAVAILABLE_REASON})`);
+      test.skip(true, `NO CONCLUYENTE: no se cumple el criterio de entrada (${process.env.SYSTEM_UNAVAILABLE_REASON})`);
     }
     await use();
   }, { auto: true }],
