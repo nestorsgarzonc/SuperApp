@@ -89,6 +89,15 @@ func BuildRoutes(cfg config.Config) []Route {
 		ca("/api/v1/units"),
 		ca("/api/v1/me"),
 	}
+	// Services declared in GATEWAY_ROUTES_FILE (config.Load already checked
+	// that they do not overlap the routes above).
+	for _, x := range cfg.ExtraRoutes {
+		r := Route{Name: x.Name, Prefix: x.Prefix, Upstream: x.Upstream}
+		if x.Strip {
+			r.Strip = x.Prefix
+		}
+		routes = append(routes, r)
+	}
 	if cfg.ExposeDevRoutes {
 		dev := ca("/api/v1/dev")
 		// /dev/users and /dev/token are how the dev login obtains a token;

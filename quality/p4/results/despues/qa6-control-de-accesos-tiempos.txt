@@ -1,0 +1,3 @@
+repetición 1: despliegue de control-de-accesos en 8.4 s
+repetición 2: despliegue de control-de-accesos en 6.6 s
+repetición 3: despliegue de control-de-accesos en 6.4 s

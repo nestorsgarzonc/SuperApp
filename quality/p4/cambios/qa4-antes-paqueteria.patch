@@ -1,0 +1,76 @@
+diff --git a/back/api-gateway/internal/config/config.go b/back/api-gateway/internal/config/config.go
+index 9608c2f..5d34951 100644
+--- a/back/api-gateway/internal/config/config.go
++++ b/back/api-gateway/internal/config/config.go
+@@ -27,6 +27,7 @@ type Config struct {
+ 	Auth             Upstream
+ 	ControlDeAccesos Upstream
+ 	Notificaciones   Upstream
++	Paqueteria       Upstream
+ 
+ 	// JWKS of the auth service and the claims its RS256 tokens must carry.
+ 	AuthJWKSURL  string
+@@ -95,6 +96,9 @@ func Load() (Config, error) {
+ 	if c.Notificaciones, err = upstream("NOTIFICACIONES_URL", "NOTIFICACIONES_SECRET"); err != nil {
+ 		errs = append(errs, err)
+ 	}
++	if c.Paqueteria, err = upstream("PAQUETERIA_URL", "PAQUETERIA_SECRET"); err != nil {
++		errs = append(errs, err)
++	}
+ 	if c.AuthJWKSURL == "" && c.Auth.URL != nil {
+ 		c.AuthJWKSURL = c.Auth.URL.JoinPath("/.well-known/jwks.json").String()
+ 	}
+diff --git a/back/api-gateway/internal/config/config_test.go b/back/api-gateway/internal/config/config_test.go
+index bafb4dc..526e074 100644
+--- a/back/api-gateway/internal/config/config_test.go
++++ b/back/api-gateway/internal/config/config_test.go
+@@ -145,6 +145,8 @@ func setRequiredEnv(t *testing.T) {
+ 	t.Setenv("CONTROL_ACCESOS_SECRET", "a")
+ 	t.Setenv("NOTIFICACIONES_URL", "http://notif:8083")
+ 	t.Setenv("NOTIFICACIONES_SECRET", "b")
++	t.Setenv("PAQUETERIA_URL", "http://paq:8084")
++	t.Setenv("PAQUETERIA_SECRET", "c")
+ 	t.Setenv("AUTH_JWT_ISSUER", "http://auth:8081")
+ 	t.Setenv("INTERNAL_SECRET", "c")
+ }
+diff --git a/back/api-gateway/internal/gateway/routes.go b/back/api-gateway/internal/gateway/routes.go
+index 28fbf6e..3381af2 100644
+--- a/back/api-gateway/internal/gateway/routes.go
++++ b/back/api-gateway/internal/gateway/routes.go
+@@ -88,6 +88,11 @@ func BuildRoutes(cfg config.Config) []Route {
+ 		ca("/api/v1/resident-movements"),
+ 		ca("/api/v1/units"),
+ 		ca("/api/v1/me"),
++		// paqueteria sirve en la raíz, como notificaciones.
++		{
++			Name: "paqueteria", Prefix: "/api/v1/parcels",
++			Upstream: cfg.Paqueteria, Strip: "/api/v1/parcels",
++		},
+ 	}
+ 	if cfg.ExposeDevRoutes {
+ 		dev := ca("/api/v1/dev")
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 318ece0..1066b2e 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -172,6 +172,11 @@ services:
+     depends_on:
+       notificaciones-migrate: { condition: service_completed_successfully }
+ 
++  paqueteria:
++    image: traefik/whoami:v1.10
++    restart: unless-stopped
++    command: ["--port", "8084"]
++
+   # ─── Edge ────────────────────────────────────────────────────────────────
+   api-gateway:
+     build: ./back/api-gateway
+@@ -187,6 +192,8 @@ services:
+       CONTROL_ACCESOS_SECRET: *ca-gateway-secret
+       NOTIFICACIONES_URL: http://notificaciones:8083
+       NOTIFICACIONES_SECRET: *notif-gateway-secret
++      PAQUETERIA_URL: http://paqueteria:8084
++      PAQUETERIA_SECRET: ${PAQUETERIA_GATEWAY_SECRET:-local-paq-gateway-secret-change-me}
+       INTERNAL_SECRET: *internal-secret
+       REDIS_URL: redis://redis:6379/0
+       CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:5173

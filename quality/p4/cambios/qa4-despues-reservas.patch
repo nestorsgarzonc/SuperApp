@@ -1,0 +1,41 @@
+diff --git a/back/api-gateway/routes.json b/back/api-gateway/routes.json
+index 3821608..31a10f2 100644
+--- a/back/api-gateway/routes.json
++++ b/back/api-gateway/routes.json
+@@ -1,3 +1,11 @@
+ {
+-  "services": []
++  "services": [
++    {
++      "name": "reservas",
++      "prefix": "/api/v1/bookings",
++      "url": "http://reservas:8085",
++      "secret_env": "RESERVAS_SECRET",
++      "strip": true
++    }
++  ]
+ }
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 0ce5087..bac43f8 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -172,6 +172,11 @@ services:
+     depends_on:
+       notificaciones-migrate: { condition: service_completed_successfully }
+ 
++  reservas:
++    image: traefik/whoami:v1.10
++    restart: unless-stopped
++    command: ["--port", "8085"]
++
+   # ─── Edge ────────────────────────────────────────────────────────────────
+   api-gateway:
+     build: ./back/api-gateway
+@@ -203,6 +208,7 @@ services:
+       LOGIN_LOCKOUT_MINUTES: ${LOGIN_LOCKOUT_MINUTES:-15}
+       # Services declared without a gateway release (see back/api-gateway/README.md).
+       GATEWAY_ROUTES_FILE: /etc/gateway/routes.json
++      RESERVAS_SECRET: ${RESERVAS_GATEWAY_SECRET:-local-res-gateway-secret-change-me}
+       # While a service container is replaced, retry requests that could not
+       # connect (they never reached it) for up to 5 s instead of answering 503.
+       UPSTREAM_CONNECT_RETRY_MS: ${UPSTREAM_CONNECT_RETRY_MS:-5000}

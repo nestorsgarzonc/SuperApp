@@ -1,0 +1,24 @@
+cambio: qa4-antes-paqueteria (sobre 70f45dd)
+--- elementos modificados
+ back/api-gateway/internal/config/config.go      | 4 ++++
+ back/api-gateway/internal/config/config_test.go | 2 ++
+ back/api-gateway/internal/gateway/routes.go     | 5 +++++
+ docker-compose.yml                              | 7 +++++++
+ 4 files changed, 18 insertions(+)
+archivos: 4
+archivos Go del gateway: 3 (2 de código, 1 de pruebas)
+--- componentes que se reconstruyen
+api-gateway (imagen)
+docker-compose.yml (configuración)
+--- pruebas de los componentes tocados
+ok  	superapp/api-gateway/internal/apierr	0.277s
+ok  	superapp/api-gateway/internal/authn	0.407s
+ok  	superapp/api-gateway/internal/config	0.260s
+ok  	superapp/api-gateway/internal/gateway	3.081s
+ok  	superapp/api-gateway/internal/membership	0.323s
+ok  	superapp/api-gateway/internal/ratelimit	0.371s
+ok  	superapp/api-gateway/internal/revocation	0.347s
+despliegue del cambio: 7.1 s (servicios: api-gateway paqueteria; --build)
+Hostname: e568006843c9
+GET /hola HTTP/1.1
+HTTP 200

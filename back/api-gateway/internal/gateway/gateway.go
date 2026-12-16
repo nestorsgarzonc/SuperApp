@@ -5,11 +5,14 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -24,6 +27,7 @@ import (
 	"superapp/api-gateway/internal/apierr"
 	"superapp/api-gateway/internal/authn"
 	"superapp/api-gateway/internal/config"
+	"superapp/api-gateway/internal/loginguard"
 	"superapp/api-gateway/internal/ratelimit"
 )
 
@@ -72,6 +76,8 @@ type Gateway struct {
 	roles    RoleResolver
 	revoked  RevocationChecker // nil = revocation not checked
 	limiter  ratelimit.Limiter
+	logins   loginguard.Store // nil = no per-account login lockout
+	trust    *proxyTrust
 	log      *slog.Logger
 	proxies  map[string]*httputil.ReverseProxy
 	cors     corsPolicy
@@ -82,6 +88,7 @@ func New(cfg config.Config, verifier Verifier, roles RoleResolver, revoked Revoc
 	g := &Gateway{
 		cfg: cfg, routes: BuildRoutes(cfg), verifier: verifier, roles: roles, revoked: revoked, limiter: limiter, log: log,
 		proxies: map[string]*httputil.ReverseProxy{}, cors: newCORS(cfg.CORSAllowedOrigins), now: time.Now,
+		logins: loginguard.NewMemory(), trust: newProxyTrust(cfg.TrustedProxies),
 	}
 	transport := &http.Transport{
 		Proxy:                 nil, // upstreams live on the private network
@@ -91,11 +98,19 @@ func New(cfg config.Config, verifier Verifier, roles RoleResolver, revoked Revoc
 		IdleConnTimeout:       90 * time.Second,
 		ResponseHeaderTimeout: cfg.UpstreamTimeout,
 	}
+	rt := newConnectRetry(transport, cfg.UpstreamConnectRetry)
 	for _, r := range g.routes {
 		if _, ok := g.proxies[r.Name]; !ok {
-			g.proxies[r.Name] = g.newProxy(r.Upstream, transport)
+			g.proxies[r.Name] = g.newProxy(r.Upstream, rt)
 		}
 	}
+	return g
+}
+
+// WithLoginGuard replaces the per-process login failure store (Redis shares
+// it between replicas).
+func (g *Gateway) WithLoginGuard(s loginguard.Store) *Gateway {
+	g.logins = s
 	return g
 }
 
@@ -189,7 +204,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, reqID string) (r
 	}
 
 	// Who is calling, read before X-Forwarded-* is discarded as spoofable.
-	caller := client{ip: clientIP(r, g.cfg.TrustForwardedFor), proto: forwardedProto(r, g.cfg.TrustForwardedFor)}
+	// X-Forwarded-For counts only when our own proxy sent the request.
+	trustForwarded := g.cfg.TrustForwardedFor && g.trust.trusted(r.RemoteAddr)
+	caller := client{ip: clientIP(r, trustForwarded), proto: forwardedProto(r, trustForwarded)}
 
 	// 1. Strip every identity/trust header the client sent, before anything
 	// else. X-Complex-ID is the client's choice and is validated below.
@@ -236,6 +253,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, reqID string) (r
 	if route.Public != nil && route.Public(r.Method, r.URL.Path) {
 		r.Header.Del(HeaderComplexID)
 		if !g.allow(w, r, "ip:"+caller.ip, g.cfg.PublicRatePerMin) {
+			return route.Name, ""
+		}
+		if isLogin(route, r) && g.logins != nil && g.cfg.LoginMaxFailures > 0 {
+			g.guardedLogin(w, r.WithContext(ctx), route)
 			return route.Name, ""
 		}
 		g.proxies[route.Name].ServeHTTP(w, r.WithContext(ctx))
@@ -315,6 +336,124 @@ func SignTenant(secret, userID, tenantID, timestamp string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(userID + "\n" + tenantID + "\n" + timestamp))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// loginBody is the login request auth accepts (LoginRequestDTO).
+type loginBody struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Device   string `json:"device_name,omitempty"`
+}
+
+func parseLogin(body []byte) (loginBody, bool) {
+	var creds loginBody
+	// Duplicate keys: encoding/json keeps the last one and so might auth; a
+	// generic decode first makes them an error.
+	dec := json.NewDecoder(bytes.NewReader(body))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return creds, false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		key, err := dec.Token()
+		k, isString := key.(string)
+		if err != nil || !isString || seen[strings.ToLower(k)] {
+			return creds, false
+		}
+		seen[strings.ToLower(k)] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return creds, false
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return creds, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return creds, false // trailing data
+	}
+	strict := json.NewDecoder(bytes.NewReader(body))
+	strict.DisallowUnknownFields()
+	if err := strict.Decode(&creds); err != nil || strings.TrimSpace(creds.Email) == "" {
+		return creds, false
+	}
+	return creds, true
+}
+
+func isLogin(route Route, r *http.Request) bool {
+	return route.Name == "auth" && r.Method == http.MethodPost && strings.TrimRight(r.URL.Path, "/") == "/api/v1/auth/login"
+}
+
+// statusOnly remembers the status the upstream answered.
+type statusOnly struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusOnly) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+// guardedLogin forwards a login unless its account already has
+// LoginMaxFailures failures in the current window, and counts the outcome:
+// 401 adds a failure, 2xx clears them. If the store fails the login goes
+// through (availability over strictness), like the rate limiter.
+func (g *Gateway) guardedLogin(w http.ResponseWriter, r *http.Request, route Route) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			apierr.Write(w, apierr.PayloadTooLarge)
+			return
+		}
+		apierr.Write(w, apierr.Unavailable)
+		return
+	}
+	// The gateway counts failures per e-mail, so auth must check exactly the
+	// e-mail the gateway saw: the body is decoded strictly (one JSON object,
+	// no duplicate or unknown keys, nothing after it) and the canonical
+	// re-encoding is what gets forwarded. Anything else is refused here
+	// instead of reaching auth unguarded.
+	creds, ok := parseLogin(body)
+	if !ok {
+		apierr.Write(w, apierr.BadLogin)
+		return
+	}
+	body, _ = json.Marshal(creds)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	r.Header.Set("Content-Type", "application/json")
+	key := loginguard.Key(creds.Email)
+	bg := context.WithoutCancel(r.Context())
+	n, retry, err := g.logins.Reserve(r.Context(), key, g.cfg.LoginLockout)
+	if err != nil {
+		// Fail open: an unavailable Redis must not lock every resident out.
+		// The per-IP limit still applies.
+		g.log.Warn("login guard unavailable, allowing login", "error", err)
+		g.proxies[route.Name].ServeHTTP(w, r)
+		return
+	}
+	if n > g.cfg.LoginMaxFailures {
+		_ = g.logins.Release(bg, key) // not evaluated: does not extend the count
+		g.log.Warn("login blocked: too many failures for the account", "attempts", n-1, "request_id", r.Header.Get(HeaderRequestID))
+		apierr.WriteRetryAfter(w, retry)
+		return
+	}
+	rec := &statusOnly{ResponseWriter: w, status: http.StatusOK}
+	g.proxies[route.Name].ServeHTTP(rec, r)
+	switch {
+	case rec.status == http.StatusUnauthorized:
+		err = nil // the reserved attempt stays counted as a failure
+	case rec.status >= 200 && rec.status < 300:
+		err = g.logins.Reset(bg, key)
+	default:
+		err = g.logins.Release(bg, key) // auth did not evaluate the password
+	}
+	if err != nil {
+		g.log.Warn("login guard could not record the attempt", "error", err)
+	}
 }
 
 // allow applies a per-minute limit. If the limiter backend fails the request

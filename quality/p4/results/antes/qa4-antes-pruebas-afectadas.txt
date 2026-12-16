@@ -1,0 +1,9 @@
+--- FAIL: TestLoad_ServiceURLs_CF04 (0.00s)
+--- FAIL: TestLoad_TenantSecret_CF05 (0.00s)
+--- FAIL: TestLoad_NumericValues_CF06 (0.00s)
+--- FAIL: TestLoad_DefaultsAndExplicitValues_CF07 (0.00s)
+--- FAIL: TestLoad_Defaults (0.00s)
+--- FAIL: TestLoad_DevSwitches (0.00s)
+FAIL
+FAIL	superapp/api-gateway/internal/config	0.312s
+FAIL

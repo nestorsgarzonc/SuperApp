@@ -1,0 +1,24 @@
+corrida               operación   p95 (ms)  p99 (ms)    error   429  veredicto
+qa2-pause-r1 [antes]  crear           13.9      19.2   0.00%        PASA
+qa2-pause-r1 [antes]  validar          6.9       9.0   0.00%        PASA
+qa2-pause-r1 [durante]crear           13.6      15.5   0.00%        PASA
+qa2-pause-r1 [durante]validar          6.8       7.9   0.00%        PASA
+qa2-pause-r1 [despues]crear           18.3      19.7   0.00%        PASA
+qa2-pause-r1 [despues]validar          7.1       9.0   0.00%        PASA
+                      flujos=195  respuestas 429=0
+qa2-pause-r2 [antes]  crear           11.8      13.5   0.00%        PASA
+qa2-pause-r2 [antes]  validar          7.3       7.7   0.00%        PASA
+qa2-pause-r2 [durante]crear           11.6      12.6   0.00%        PASA
+qa2-pause-r2 [durante]validar          7.7       8.3   0.00%        PASA
+qa2-pause-r2 [despues]crear           11.3      13.5   0.00%        PASA
+qa2-pause-r2 [despues]validar          7.0       7.6   0.00%        PASA
+                      flujos=197  respuestas 429=0
+qa2-pause-r3 [antes]  crear           14.8      15.8   0.00%        PASA
+qa2-pause-r3 [antes]  validar          6.6       7.3   0.00%        PASA
+qa2-pause-r3 [durante]crear           14.9      15.6   0.00%        PASA
+qa2-pause-r3 [durante]validar          6.9       7.1   0.00%        PASA
+qa2-pause-r3 [despues]crear           15.5      16.6   0.00%        PASA
+qa2-pause-r3 [despues]validar          6.6       7.4   0.00%        PASA
+                      flujos=195  respuestas 429=0
+
+Veredicto global: PASA

@@ -1,0 +1,6 @@
+corrida    despliegue (s)  sin servicio (s)  fallas otros  veredicto
+r1                    8.0              0.25             0  NO PASA
+r2                    6.5              0.00             0  PASA
+r3                    6.7              0.25             0  NO PASA
+
+Veredicto global: NO PASA

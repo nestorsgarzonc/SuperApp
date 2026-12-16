@@ -1,0 +1,29 @@
+{
+  "victim": "pedro.gomez@demo.test",
+  "out": [
+    {
+      "ataque": "A · un origen, por nginx",
+      "intentos": 625,
+      "evaluados_401": 10,
+      "bloqueados_429": 615,
+      "otros": {},
+      "primer_bloqueo_en": 11,
+      "sesion_obtenida_en": null,
+      "segundos": 125,
+      "veredicto": "PASA"
+    },
+    {
+      "ataque": "B · directo al gateway, X-Forwarded-For distinto",
+      "intentos": 625,
+      "evaluados_401": 10,
+      "bloqueados_429": 615,
+      "otros": {},
+      "primer_bloqueo_en": 11,
+      "sesion_obtenida_en": null,
+      "segundos": 125,
+      "veredicto": "PASA"
+    }
+  ],
+  "legit": 429,
+  "legitOther": 429
+}

@@ -1,0 +1,24 @@
+cambio: qa5-mensajero (sobre 70f45dd + árbol de trabajo)
+--- elementos modificados
+ .../db/migrations/008_visitor_type_messenger.sql                  | 4 ++++
+ back/control-de-accesos/ms/internal/access/models.go              | 8 +++++---
+ front/src/modules/control-de-accesos/types.ts                     | 3 ++-
+ 3 files changed, 11 insertions(+), 4 deletions(-)
+archivos: 3
+archivos Go del gateway: 0 (0 de código, 0 de pruebas)
+--- componentes que se reconstruyen
+control-de-accesos (imagen)
+control-de-accesos-migrate (migración)
+front (imagen)
+--- pruebas de los componentes tocados
+ok  	controldeaccesos/internal/access	1.061s
+ok  	controldeaccesos/internal/accesslog	0.315s
+ok  	controldeaccesos/internal/config	0.307s
+ok  	controldeaccesos/internal/membership	0.323s
+ok  	controldeaccesos/internal/notifier	1.827s
+ok  	controldeaccesos/internal/platform/cors	0.307s
+ok  	controldeaccesos/internal/platform/errors	0.316s
+ok  	controldeaccesos/internal/platform/middleware	0.502s
+ok  	controldeaccesos/internal/qrsystem	0.518s
+ Test Files  17 passed (17)
+      Tests  134 passed (134)
