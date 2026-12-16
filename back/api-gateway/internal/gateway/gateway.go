@@ -385,15 +385,25 @@ func isLogin(route Route, r *http.Request) bool {
 	return route.Name == "auth" && r.Method == http.MethodPost && strings.TrimRight(r.URL.Path, "/") == "/api/v1/auth/login"
 }
 
-// statusOnly remembers the status the upstream answered.
+// statusOnly remembers the status the upstream answered; 0 means nothing was
+// written (for example, the client went away before auth answered).
 type statusOnly struct {
 	http.ResponseWriter
 	status int
 }
 
 func (s *statusOnly) WriteHeader(code int) {
-	s.status = code
+	if s.status == 0 {
+		s.status = code
+	}
 	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusOnly) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
 }
 
 // guardedLogin forwards a login unless its account already has
@@ -441,11 +451,14 @@ func (g *Gateway) guardedLogin(w http.ResponseWriter, r *http.Request, route Rou
 		apierr.WriteRetryAfter(w, retry)
 		return
 	}
-	rec := &statusOnly{ResponseWriter: w, status: http.StatusOK}
+	rec := &statusOnly{ResponseWriter: w}
 	g.proxies[route.Name].ServeHTTP(rec, r)
 	switch {
-	case rec.status == http.StatusUnauthorized:
-		err = nil // the reserved attempt stays counted as a failure
+	case rec.status == http.StatusUnauthorized, rec.status == 0, r.Context().Err() != nil:
+		// A failure, or an outcome we cannot see (client gone, no response):
+		// auth may have checked the password, so the attempt stays counted.
+		// Only a 2xx that really reached us may clear the failures.
+		err = nil
 	case rec.status >= 200 && rec.status < 300:
 		err = g.logins.Reset(bg, key)
 	default:
