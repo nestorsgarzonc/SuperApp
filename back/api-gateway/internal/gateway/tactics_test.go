@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -378,4 +379,53 @@ func TestProxyTrust_ProxyRestartedWithNewAddress_T1(t *testing.T) {
 
 	assert.True(t, p.trusted("172.18.0.12:1"), "trusted again within seconds, not after the 30 s cache")
 	assert.False(t, p.trusted("172.18.0.9:1"))
+}
+
+// T1 · cancelar la petición no borra los fallos: sin respuesta 2xx visible,
+// el intento queda contado (antes, el estado por defecto 200 llamaba Reset).
+func TestLoginGuard_CancelledLoginDoesNotClearFailures_T1(t *testing.T) {
+	var mu sync.Mutex
+	evaluated := 0
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		evaluated++
+		mu.Unlock()
+		if r.Header.Get("X-Test") == "slow" {
+			// auth answers 200 after the client already gave up
+			time.Sleep(300 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(auth.Close)
+	p := newPipe(t, func(c *config.Config) {
+		c.Auth = config.Upstream{URL: testutil.MustParseURL(auth.URL)}
+		c.LoginMaxFailures = 3
+		c.LoginLockout = 15 * time.Minute
+		c.MaxBodyBytes = 1 << 10
+	})
+	send := func(hang bool) int {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, "POST", p.srv.URL+"/api/v1/auth/login", strings.NewReader(login("pedro@demo.test", "mala")))
+		if hang {
+			req.Header.Set("X-Test", "slow")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for i := 0; i < 5; i++ {
+		send(i%2 == 1) // wrong password, then a cancelled one, alternating
+	}
+	time.Sleep(400 * time.Millisecond)
+
+	assert.Equal(t, 429, send(false), "3 failures counted: the slow 200s never reached the client")
+	mu.Lock()
+	defer mu.Unlock()
+	assert.LessOrEqual(t, evaluated, 3, "cancelled requests never reset the counter")
 }
