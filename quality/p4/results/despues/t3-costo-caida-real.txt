@@ -1,0 +1,8 @@
+control-de-accesos detenido (caída real), con la táctica T3:
+GET /me/memberships → 503 en 4.894361 s
+GET /me/memberships → 503 en 4.891008 s
+GET /me/memberships → 503 en 4.907301 s
+misma caída, sin la táctica (UPSTREAM_CONNECT_RETRY_MS=0):
+GET /me/memberships → 503 en 0.006790 s
+GET /me/memberships → 503 en 0.004894 s
+GET /me/memberships → 503 en 0.003887 s

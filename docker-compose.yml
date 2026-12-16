@@ -194,9 +194,22 @@ services:
       DEV_HS256_SECRET: *dev-jwt-secret
       EXPOSE_DEV_ROUTES: "true"
       # nginx (front) sets X-Forwarded-For; see TRUST_FORWARDED_FOR in back/api-gateway/README.md.
+      # Only the front container may set it: a client that reaches :8080
+      # directly cannot pick its own IP for the rate limit.
       TRUST_FORWARDED_FOR: "true"
+      TRUSTED_PROXIES: front
+      # Per-account login lockout (OWASP ASVS V2.2.1).
+      LOGIN_MAX_FAILURES: ${LOGIN_MAX_FAILURES:-10}
+      LOGIN_LOCKOUT_MINUTES: ${LOGIN_LOCKOUT_MINUTES:-15}
+      # Services declared without a gateway release (see back/api-gateway/README.md).
+      GATEWAY_ROUTES_FILE: /etc/gateway/routes.json
+      # While a service container is replaced, retry requests that could not
+      # connect (they never reached it) for up to 5 s instead of answering 503.
+      UPSTREAM_CONNECT_RETRY_MS: ${UPSTREAM_CONNECT_RETRY_MS:-5000}
       RATE_LIMIT_PUBLIC_PER_MIN: ${RATE_LIMIT_PUBLIC_PER_MIN:-60}
       RATE_LIMIT_USER_PER_MIN: ${RATE_LIMIT_USER_PER_MIN:-300}
+    volumes:
+      - ./back/api-gateway/routes.json:/etc/gateway/routes.json:ro
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
     depends_on:

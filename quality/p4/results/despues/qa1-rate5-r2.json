@@ -1,0 +1,196 @@
+{
+    "metrics": {
+        "http_req_connecting": {
+            "avg": 0.015013509578544054,
+            "med": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 0.52543637,
+            "max": 4.139417
+        },
+        "data_received": {
+            "count": 34674475,
+            "rate": 229220.98035487146
+        },
+        "http_req_blocked": {
+            "p(99)": 0.7374609199999997,
+            "max": 4.245917,
+            "avg": 0.028800896551724076,
+            "med": 0.005334,
+            "p(90)": 0.020262600000000002,
+            "p(95)": 0.02874824999999999
+        },
+        "http_req_duration{scenario:medicion,op:validar}": {
+            "avg": 3.9979238086522457,
+            "med": 3.800875,
+            "p(90)": 5.493458,
+            "p(95)": 6.018958,
+            "p(99)": 6.86525,
+            "max": 8.221792,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "http_req_duration{scenario:medicion,op:crear}": {
+            "avg": 7.856508545757072,
+            "med": 7.729167,
+            "p(90)": 11.479375,
+            "p(95)": 12.185042,
+            "p(99)": 13.686292,
+            "max": 16.06775,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "http_req_duration{scenario:medicion,op:listar}": {
+            "max": 4.480292,
+            "avg": 2.712036555740433,
+            "med": 2.731459,
+            "p(90)": 3.340458,
+            "p(95)": 3.556417,
+            "p(99)": 4.161208,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "http_req_duration{expected_response:true}": {
+            "max": 213.061,
+            "avg": 5.529708420977014,
+            "med": 3.8552085,
+            "p(90)": 9.9203293,
+            "p(95)": 11.414596149999998,
+            "p(99)": 13.20140921
+        },
+        "iteration_duration": {
+            "p(90)": 21.785467,
+            "p(95)": 22.8533372,
+            "p(99)": 24.90652441,
+            "max": 27.251166,
+            "avg": 15.865966669075132,
+            "med": 15.796146
+        },
+        "http_req_waiting": {
+            "avg": 5.3825160076628356,
+            "med": 3.7629580000000002,
+            "p(90)": 9.685928700000002,
+            "p(95)": 11.130352199999999,
+            "p(99)": 12.840972959999998,
+            "max": 212.939416
+        },
+        "vus": {
+            "max": 0,
+            "value": 0,
+            "min": 0
+        },
+        "checks": {
+            "passes": 692,
+            "fails": 0,
+            "value": 1
+        },
+        "data_sent": {
+            "count": 2569230,
+            "rate": 16984.292317537507
+        },
+        "flujo_errores{scenario:medicion}": {
+            "passes": 0,
+            "fails": 1803,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 2088,
+            "value": 0
+        },
+        "flujo_errores": {
+            "passes": 0,
+            "fails": 2076,
+            "value": 0
+        },
+        "iterations": {
+            "count": 692,
+            "rate": 4.574573036955024
+        },
+        "http_req_receiving": {
+            "max": 0.516417,
+            "avg": 0.10451734003831417,
+            "med": 0.0925,
+            "p(90)": 0.18315380000000003,
+            "p(95)": 0.21429209999999993,
+            "p(99)": 0.31091108
+        },
+        "http_req_tls_handshaking": {
+            "max": 0,
+            "avg": 0,
+            "med": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 0
+        },
+        "http_reqs": {
+            "count": 2088,
+            "rate": 13.80304696699724
+        },
+        "vus_max": {
+            "value": 60,
+            "min": 60,
+            "max": 60
+        },
+        "http_req_duration": {
+            "avg": 5.529708420977014,
+            "med": 3.8552085,
+            "p(90)": 9.9203293,
+            "p(95)": 11.414596149999998,
+            "p(99)": 13.20140921,
+            "max": 213.061
+        },
+        "http_req_sending": {
+            "p(99)": 0.19243874999999994,
+            "max": 0.711875,
+            "avg": 0.04267507327586212,
+            "med": 0.029625,
+            "p(90)": 0.0886499,
+            "p(95)": 0.10838695
+        }
+    },
+    "setup_data": {
+        "pairs": [
+            {
+                "complexId": "00000000-0000-0000-0000-000000000002",
+                "guard": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiJiNGQ4YzgwMC0yYTE3LTQ1ZmQtODNiMC0zOTI4Y2Q4MDIxY2MiLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDA0IiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDgyNzYsIm5iZiI6MTc5NzQ0NzM3NiwiaWF0IjoxNzk3NDQ3Mzc2LCJqdGkiOiJiNGQ4YzgwMC0yYTE3LTQ1ZmQtODNiMC0zOTI4Y2Q4MDIxY2MifQ.OewThojl0husRLdM2OV2PHk3qWL5p9SNO35JDnNnPMP7b-FGgjieWfWCeyKK3RCyywnJ8DUCwL4DZxsBuo3T8w1hMaDYz_irMy1A6Lii0ePy806G0K6JH2pqA8_QxFatHku4B_12yN96JVBG6NPrjR7nnE66H7OheLkX_V-EDBbQYaln1ArhCzcO_H2FoQTDtj25qGz40Mzjsr5e_Rz_mRuxDDyANrxTbYVLVv6ruLGA55dKUqk2XsjrtJxO1_vcLDraKdsy5ALXc-Z-rTEbh3fhwE50Z_gA-XeNoQUVs5MiuWz75jA4qQqsxRsgseRkBfu475upyNaFI2-C_7rxUyO9eb-iPyLChEY1BuVu49Fr43Cxl7G1cOakmN_T9TqYvLea8-scneQmSTEsjTYyrRQxMfIHk-Ymz8nLQQfcL7qjBZQSCyAUCbyHuhtUjIgyFf6aMHuBEtL9ONx0khm4nGfuDaaE9JBnA3YFZHV-GGYqD3_mmvnQdkLo5bC-rdhy",
+                "resident": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiI1MDFiZDBhOC03ZGRjLTRmY2YtOTA1ZC1lMTUyODlhODdlZDEiLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAyIiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDgyNzYsIm5iZiI6MTc5NzQ0NzM3NiwiaWF0IjoxNzk3NDQ3Mzc2LCJqdGkiOiI1MDFiZDBhOC03ZGRjLTRmY2YtOTA1ZC1lMTUyODlhODdlZDEifQ.jzhOHdME91fJQmubrr_jX-mYKKBdM5ZRpnQnL6IvyyHKeqxDtVcVb0r2aF3n0zgBIG546oeGqwdwEkzO3UDv_RNAEwqCfLO8htutvDLtLm1bU_JAeTXFsyeNZqkhx1fBhRHmZbzHjgDlSQ9fs-1Fq43_7C8a1wg7RF8rkZRGqzHYlJK-kxmaaaXUBeJXrVPakn5pb71ksE8YPRNj5yUfpc5UwSJedCF8RqNkIFNT4Vl6O9VrnHKuz3wxtmhp2yAlHwxb03YUUAXvq3uAbDIufolfUZOkne8PrI-rU_Pe9CLVxf2BYiKn8jTVw35QaIlF-uAjy1Anf1HgSxfr3sWW1e5575lrqjQGyD3b5lh5G7kTb7LKA3pCD7Oiidsz_tE2K9NZi1eek_QsuCgaD6fP4IplNqWXh6wETUtdoiklM3upny-hqd9tbZ6gaBFLYb7qvy21S9YGnXjy1xSIaiWOsFn5pWO21YmsQICfpO-nuE4UmI7S9ZiLUImMu2WUGXFz",
+                "unitId": "10000000-0000-0000-0000-000000000201"
+            },
+            {
+                "complexId": "00000000-0000-0000-0000-000000000002",
+                "guard": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiI2YTI0YWViYy0wNWIxLTQ4ODctYTQ3Mi1mOTBjZWMxMTFmYTQiLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDA3IiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDgyNzcsIm5iZiI6MTc5NzQ0NzM3NywiaWF0IjoxNzk3NDQ3Mzc3LCJqdGkiOiI2YTI0YWViYy0wNWIxLTQ4ODctYTQ3Mi1mOTBjZWMxMTFmYTQifQ.DNChQw5aCZnbrT74QCeNnl3TkKUjIOYrKvTltDZPviRK5u9p0cm8KeEYAfA_XC8Aop8O885zAXZYwwPB_nEM7QtVKOyhXRx56TuGqAAVok1g16HOawFo7PXC0MrUAoes_97ty9OK7SBf4KrBfYYeKj877_UCTSiGXyd66-3auGdmiIt4fCX877YZP-I3IX8A7Uhs3e7fE6teZvQ7Czf8rhoWMlqQAyWIcJJIKc1XOxJvfrim0FWeCcMaj1RhYsPsT8SiV15lpmzUpGIfNUKyxDK-bHJc931lLTBvTOC1NLQxC08y3B6Lnv-NeleDtq0rYrET5TUcJfnxDxakFRvXdXiwnPxDCMYn_An0nt5oHfTChrBP99c02pAk0qE9woAHmATzbs1PVsY4FaKK5UTBqPPK8EDHWfHyBS28qEouWZ-DckviSQi8bZP-CaanN7prFDj7eQhSvTpqJ7F3hM_MiA1PP2AAv2SZ3PJqbS4Vo7LdhD-xBHUgJI4fTVDyQQkN",
+                "resident": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiJmMTQ3OGFlYi00ZGM2LTQwNjMtYWE2OS1iMjViZmJhNWVhYTciLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDA2IiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDgyNzcsIm5iZiI6MTc5NzQ0NzM3NywiaWF0IjoxNzk3NDQ3Mzc3LCJqdGkiOiJmMTQ3OGFlYi00ZGM2LTQwNjMtYWE2OS1iMjViZmJhNWVhYTcifQ.mTFbyJlTU0Sk08a2zo-G-vktWzTp0btRwLxkWPvdhEg_N8xdwmmKJc3kAQ_3u8sbBNvyVy4wo1RACx0CEiFf57g3GGmxBoAsToOhoHe8ZLkPDr8_WcJ_x3y8gInMzm-gNbsMo0Dub60QN5XLlvhXgVnXWNJkgrZ30GwE7qR2WGh5vczrbTnxy_ACjDynZQVxbdDGNPBOSMSm5GJ2lwMbdz_W4UwxUVhEcOnbAAO9QiqtZAZ6ZyOcxShSu1hd5SRg9ujLTDM7xholEgR0uoRJF1oFhkADojljhqTHh_5mN9RY18RPQ-_q1cJ6qFTvWoLE-5QXn_Eo7wXMUyiH3IRd3UMAHnHJko_SM096bunH3itG5mCtRw3RwAjJfSXvpcXvoPhMnjwUj4Jj3HXeTo2ZijwJSZYOHDUSQ8D99ZnrwtbTC-CtwXZwh0c6kOfgf8drm8eZ11FuBrJdM3p1EXEFqMlzxPHgX3iN8VWnGuQuerPAfuk-tHcNmQ3HKObooumM",
+                "unitId": "10000000-0000-0000-0000-000000000202"
+            },
+            {
+                "complexId": "00000000-0000-0000-0000-000000000001",
+                "guard": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiI3NWNkZTA2MC0zNzUzLTQ2YWMtOWIzOC1lN2NkOTIyZDg2YWQiLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAzIiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDgyNzcsIm5iZiI6MTc5NzQ0NzM3NywiaWF0IjoxNzk3NDQ3Mzc3LCJqdGkiOiI3NWNkZTA2MC0zNzUzLTQ2YWMtOWIzOC1lN2NkOTIyZDg2YWQifQ.CN1P9xbtlxh8SjkW8Um0I1qPfCRHzJ3PJcDiXLq6ofbN2aLZNEjx9FFC0cSsa6ZjK0CSiGXu-j7XFxz9XeQzldbUPklyOwN9_i2nMlgnK_sdQ6LVuWiT3WGwKroHpy1Rb4T5DRvW4OUyscrQUeGUbsfra6C6kCF-Wvm7B4W9SHemTFniBdSOOlta23BgvsCHflpg7zPBY0luXMmF1cB6ng84BeGf_oBZv_lk_Q0eHEO7yhm54iY61pGMIKn_1U0b5DSldn5Fa3e0CQy26Kuzq96KVQW1N264kQ7gj-h3R442SVKxHq29pEJ0bzzugoTN_L2yVjFCQIGAuT2jY4obagDvFOvQwcXuOVHnp-JWBW2JTtF343Ky7bNvOkdu6FTx8Aw_jehyT_JsTnIj2HFk0jxiV3EfO3NJYgY6_9MSKXYov3k0rNL99B6D7jrxecFQpLjDSd6SsbXzaVqfYq1Y8N43kzXxGuINnzZfwU8fBz3E31f-tqFSx2ZXOafDG95P",
+                "resident": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiJlNmQ2NWU5YS04YWQ3LTRiZWItYjZjMi1mNGI0NjdmMzc4ZjAiLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDgyNzcsIm5iZiI6MTc5NzQ0NzM3NywiaWF0IjoxNzk3NDQ3Mzc3LCJqdGkiOiJlNmQ2NWU5YS04YWQ3LTRiZWItYjZjMi1mNGI0NjdmMzc4ZjAifQ.EnTNDMxI4uFuXLyD2Ncwi8JtCb6j1MvLqMEOhLs0CSUqXIpl1THr-mGi7LlzMhBwPxS3F536_uUfvLxhofqMFWn0r3FG9QvuP4LZGrWsgON0dKEWwkS2VkmmY0dc8uExFKMRbplrn9UpdqNaYgbzMFb3GqB_wanqD3l0SZu1ooABRYdq_SnprddutIJrNTepAL8jzeYATaAHMpbuZvQIWO9plqjRY7MfxnpgbR3TDIfTn5awPs00oarhPTIutjl-l6WoyGavjHw0ZsloZ2Jf12RIx7RmJKoL_IVCjLKW-I2YtHT91searpFBbFKxmHSTJN46660WJkcbwKneSYdE43O9RTwQgAdTwD8GjHFV9ZT3XSvW6QOhfdmqpO3Y7q8p0vqt3k09q7dgkCqSk7eLHYiRDiXj2euMLLOHHKNd9ixFJyCAweGxSeKhGihcvw4Z_aB-CJAFsJHZUaE3p9Ax72qGfhPcilnRz9T2IFKLeq7OOokV2zBL81IFXjqtxc_8",
+                "unitId": "10000000-0000-0000-0000-000000000101"
+            }
+        ],
+        "start": 1797447407806
+    },
+    "root_group": {
+        "checks": {
+            "portería: pase válido": {
+                "name": "portería: pase válido",
+                "path": "::portería: pase válido",
+                "id": "d7c5a9b4ecb99340b7a70a5305ce684f",
+                "passes": 692,
+                "fails": 0
+            }
+        },
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {}
+    }
+}

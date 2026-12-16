@@ -1,0 +1,75 @@
+diff --git a/back/control-de-accesos/db/migrations/008_visitor_type_messenger.sql b/back/control-de-accesos/db/migrations/008_visitor_type_messenger.sql
+new file mode 100644
+index 0000000..beb5dca
+--- /dev/null
++++ b/back/control-de-accesos/db/migrations/008_visitor_type_messenger.sql
+@@ -0,0 +1,4 @@
++-- Nuevo tipo de visitante: MESSENGER (mensajero).
++ALTER TABLE access_grants DROP CONSTRAINT IF EXISTS access_grants_visitor_type_check;
++ALTER TABLE access_grants ADD CONSTRAINT access_grants_visitor_type_check
++    CHECK (visitor_type IN ('DELIVERY', 'VISITOR', 'SERVICE', 'CONTRACTOR', 'GUEST', 'MESSENGER'));
+diff --git a/back/control-de-accesos/ms/internal/access/models.go b/back/control-de-accesos/ms/internal/access/models.go
+index 9887c35..2ce65b6 100644
+--- a/back/control-de-accesos/ms/internal/access/models.go
++++ b/back/control-de-accesos/ms/internal/access/models.go
+@@ -95,6 +95,7 @@ const (
+ 	VisitorTypeService    = "SERVICE"
+ 	VisitorTypeContractor = "CONTRACTOR"
+ 	VisitorTypeGuest      = "GUEST"
++	VisitorTypeMessenger  = "MESSENGER"
+ )
+ 
+ var validVisitorTypes = map[string]bool{
+@@ -103,6 +104,7 @@ var validVisitorTypes = map[string]bool{
+ 	VisitorTypeService:    true,
+ 	VisitorTypeContractor: true,
+ 	VisitorTypeGuest:      true,
++	VisitorTypeMessenger:  true,
+ }
+ 
+ type AccessGrant struct {
+@@ -128,7 +130,7 @@ type AccessGrant struct {
+ type CreateAccessGrantRequest struct {
+ 	UnitID          uuid.UUID  `json:"unit_id" validate:"required"`
+ 	Method          string     `json:"method" validate:"required,oneof=QR PRE_AUTH"`
+-	VisitorType     string     `json:"visitor_type" validate:"required,oneof=DELIVERY VISITOR SERVICE CONTRACTOR GUEST"`
++	VisitorType     string     `json:"visitor_type" validate:"required,oneof=DELIVERY VISITOR SERVICE CONTRACTOR GUEST MESSENGER"`
+ 	VisitorName     string     `json:"visitor_name" validate:"required"`
+ 	VisitorIDNumber *string    `json:"visitor_id_number,omitempty"`
+ 	Details         *string    `json:"details,omitempty"`
+@@ -148,7 +150,7 @@ func (r CreateAccessGrantRequest) validate() map[string][]string {
+ 		errs["method"] = []string{"must be QR or PRE_AUTH"}
+ 	}
+ 	if !validVisitorTypes[r.VisitorType] {
+-		errs["visitor_type"] = []string{"must be one of DELIVERY, VISITOR, SERVICE, CONTRACTOR, GUEST"}
++		errs["visitor_type"] = []string{"must be one of DELIVERY, VISITOR, SERVICE, CONTRACTOR, GUEST, MESSENGER"}
+ 	}
+ 	if r.VisitorName == "" {
+ 		errs["visitor_name"] = []string{"required"}
+@@ -246,7 +248,7 @@ func (r CreatePreAuthRequest) validate() map[string][]string {
+ 		checkMaxLen(errs, "details", *r.Details, maxDetailsLength)
+ 	}
+ 	if !validVisitorTypes[r.VisitorType] {
+-		errs["visitor_type"] = []string{"must be one of DELIVERY, VISITOR, SERVICE, CONTRACTOR, GUEST"}
++		errs["visitor_type"] = []string{"must be one of DELIVERY, VISITOR, SERVICE, CONTRACTOR, GUEST, MESSENGER"}
+ 	}
+ 	if r.ValidFrom.IsZero() {
+ 		errs["valid_from"] = []string{"required"}
+diff --git a/front/src/modules/control-de-accesos/types.ts b/front/src/modules/control-de-accesos/types.ts
+index 985bfae..3369e3b 100644
+--- a/front/src/modules/control-de-accesos/types.ts
++++ b/front/src/modules/control-de-accesos/types.ts
+@@ -1,4 +1,4 @@
+-export type VisitorType = 'VISITOR' | 'DELIVERY' | 'SERVICE' | 'CONTRACTOR' | 'GUEST';
++export type VisitorType = 'VISITOR' | 'DELIVERY' | 'SERVICE' | 'CONTRACTOR' | 'GUEST' | 'MESSENGER';
+ export type GrantStatus = 'ACTIVE' | 'USED' | 'EXPIRED' | 'CANCELLED';
+ 
+ export interface AccessGrant {
+@@ -61,6 +61,7 @@ export const VISITOR_TYPE_LABEL: Record<VisitorType, string> = {
+   SERVICE: 'Personal técnico',
+   CONTRACTOR: 'Contratista',
+   GUEST: 'Invitado',
++  MESSENGER: 'Mensajero',
+ };
+ 
+ export const VISITOR_TYPES = Object.keys(VISITOR_TYPE_LABEL) as VisitorType[];

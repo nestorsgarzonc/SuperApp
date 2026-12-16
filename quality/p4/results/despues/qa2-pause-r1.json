@@ -1,0 +1,310 @@
+{
+    "metrics": {
+        "http_req_blocked": {
+            "med": 0.005166,
+            "p(90)": 0.025492000000000004,
+            "p(95)": 0.5267411999999992,
+            "p(99)": 0.8195860399999998,
+            "max": 0.942292,
+            "avg": 0.055124519262981536
+        },
+        "http_req_duration{scenario:medicion,op:validar}": {
+            "avg": 4.549233572222222,
+            "med": 4.218104,
+            "p(90)": 6.651875,
+            "p(95)": 7.011456249999999,
+            "p(99)": 7.93754693,
+            "max": 8.772958,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "http_req_tls_handshaking": {
+            "med": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 0,
+            "max": 0,
+            "avg": 0
+        },
+        "data_sent": {
+            "count": 729182,
+            "rate": 6862.450479033436
+        },
+        "flujo_errores{scenario:medicion,op:crear,phase:antes}": {
+            "passes": 0,
+            "fails": 60,
+            "thresholds": {
+                "rate==0": false
+            },
+            "value": 0
+        },
+        "flujo_errores{scenario:medicion,op:validar,phase:antes}": {
+            "passes": 0,
+            "fails": 60,
+            "thresholds": {
+                "rate==0": false
+            },
+            "value": 0
+        },
+        "iterations": {
+            "rate": 1.8351767369621304,
+            "count": 195
+        },
+        "http_req_duration{scenario:medicion,op:listar}": {
+            "max": 4.138,
+            "avg": 2.2637482055555553,
+            "med": 2.2423545000000003,
+            "p(90)": 3.0386494,
+            "p(95)": 3.276816349999999,
+            "p(99)": 3.61761879,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "flujo_errores{scenario:medicion,op:crear,phase:despues}": {
+            "passes": 0,
+            "fails": 60,
+            "thresholds": {
+                "rate==0": false
+            },
+            "value": 0
+        },
+        "http_req_duration{scenario:medicion,op:validar,phase:durante}": {
+            "p(95)": 6.87136635,
+            "p(99)": 7.97231353,
+            "max": 8.074875,
+            "avg": 4.707746583333334,
+            "med": 4.367167,
+            "p(90)": 6.658379099999999,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "http_req_duration{scenario:medicion,op:validar,phase:antes}": {
+            "med": 4.0258125,
+            "p(90)": 6.3595078,
+            "p(95)": 6.724029499999999,
+            "p(99)": 7.58529581,
+            "max": 7.60125,
+            "avg": 4.380022216666665,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "http_req_sending": {
+            "avg": 0.04155993969849248,
+            "med": 0.029666,
+            "p(90)": 0.09373320000000002,
+            "p(95)": 0.11286639999999998,
+            "p(99)": 0.16163999999999998,
+            "max": 0.276708
+        },
+        "http_req_duration{scenario:medicion,op:crear,phase:despues}": {
+            "avg": 7.7792388500000005,
+            "med": 7.819583,
+            "p(90)": 11.949070200000001,
+            "p(95)": 12.409834,
+            "p(99)": 12.62057928,
+            "max": 12.739292,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "flujo_errores{scenario:medicion}": {
+            "passes": 0,
+            "fails": 540,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0
+        },
+        "http_req_duration{scenario:medicion,op:crear,phase:antes}": {
+            "med": 6.834479,
+            "p(90)": 10.4781336,
+            "p(95)": 11.395202399999997,
+            "p(99)": 12.42513806,
+            "max": 12.470666,
+            "avg": 7.154693699999998,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "http_req_waiting": {
+            "p(95)": 11.086300399999997,
+            "p(99)": 21.427938039998995,
+            "max": 215.428334,
+            "avg": 6.608803259631495,
+            "med": 3.849083,
+            "p(90)": 9.0618088
+        },
+        "data_received": {
+            "count": 4492850,
+            "rate": 42282.94257774516
+        },
+        "http_req_duration{scenario:medicion,op:crear,phase:durante}": {
+            "avg": 7.8888486,
+            "med": 7.4804375,
+            "p(90)": 11.5247169,
+            "p(95)": 12.142485099999998,
+            "p(99)": 14.02164075,
+            "max": 14.207417,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "http_req_duration{scenario:medicion,op:crear}": {
+            "p(90)": 11.714396500000001,
+            "p(95)": 12.32022295,
+            "p(99)": 12.9814745,
+            "max": 14.207417,
+            "avg": 7.607593716666662,
+            "med": 7.396853999999999,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "http_req_duration{expected_response:true}": {
+            "p(95)": 11.415683399999999,
+            "p(99)": 21.770313639999,
+            "max": 215.552751,
+            "avg": 6.748938386934667,
+            "med": 3.925167,
+            "p(90)": 9.2998162
+        },
+        "vus_max": {
+            "min": 60,
+            "max": 60,
+            "value": 60
+        },
+        "checks": {
+            "fails": 0,
+            "passes": 195,
+            "value": 1
+        },
+        "flujo_errores{scenario:medicion,op:validar,phase:durante}": {
+            "passes": 0,
+            "fails": 60,
+            "thresholds": {
+                "rate==0": false
+            },
+            "value": 0
+        },
+        "http_req_connecting": {
+            "med": 0,
+            "p(90)": 0,
+            "p(95)": 0.3464335999999998,
+            "p(99)": 0.5973456399999999,
+            "max": 0.671042,
+            "avg": 0.03328426465661642
+        },
+        "http_req_duration{scenario:medicion,op:validar,phase:despues}": {
+            "p(99)": 8.025551309999999,
+            "max": 8.772958,
+            "avg": 4.559931916666667,
+            "med": 4.289083,
+            "p(90)": 6.551758,
+            "p(95)": 7.3086952,
+            "thresholds": {
+                "p(95)<500": false
+            }
+        },
+        "flujo_errores{scenario:medicion,op:validar,phase:despues}": {
+            "passes": 0,
+            "fails": 60,
+            "thresholds": {
+                "rate==0": false
+            },
+            "value": 0
+        },
+        "http_req_duration": {
+            "max": 215.552751,
+            "avg": 6.748938386934667,
+            "med": 3.925167,
+            "p(90)": 9.2998162,
+            "p(95)": 11.415683399999999,
+            "p(99)": 21.770313639999
+        },
+        "flujo_errores{scenario:medicion,op:crear,phase:durante}": {
+            "passes": 0,
+            "fails": 60,
+            "thresholds": {
+                "rate==0": false
+            },
+            "value": 0
+        },
+        "http_req_failed": {
+            "fails": 597,
+            "passes": 0,
+            "value": 0
+        },
+        "iteration_duration": {
+            "avg": 15.33088631282052,
+            "med": 15.101708,
+            "p(90)": 22.2266998,
+            "p(95)": 22.88,
+            "p(99)": 24.53669304,
+            "max": 26.017375
+        },
+        "flujo_errores": {
+            "passes": 0,
+            "fails": 585,
+            "value": 0
+        },
+        "http_reqs": {
+            "count": 597,
+            "rate": 5.618464163930214
+        },
+        "vus": {
+            "max": 0,
+            "value": 0,
+            "min": 0
+        },
+        "http_req_receiving": {
+            "avg": 0.09857518760469011,
+            "med": 0.086042,
+            "p(90)": 0.16603320000000002,
+            "p(95)": 0.2009163999999999,
+            "p(99)": 0.3441036799999998,
+            "max": 0.590333
+        }
+    },
+    "setup_data": {
+        "pairs": [
+            {
+                "complexId": "00000000-0000-0000-0000-000000000002",
+                "guard": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiIzYzE3MDE5Zi0zNzQyLTRkNWItODU1ZS1mN2NmZjRjNmJhMDkiLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDA0IiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDg1ODIsIm5iZiI6MTc5NzQ0NzY4MiwiaWF0IjoxNzk3NDQ3NjgyLCJqdGkiOiIzYzE3MDE5Zi0zNzQyLTRkNWItODU1ZS1mN2NmZjRjNmJhMDkifQ.nQPZ_gxBvEXJxErY48DiCx1Kpaa-Md4Pyxi9ft6HJBQs4G44pLLSqkHRCfT2kSDhs3f7EESCJEhBzYM8rTBO1ipU3vyW0yXhYqQAQfMp3a7uieyit3_xHtd2e_j3BN9F7m2Ws4uZjUcYOeEC1tGpIS3rxlhX6OpaF49Pdq4aRS7fe5Ford6K8nqB7Ql1QBSmTuUUq4r50YDBvE5QWXiopYjVdxyLd_CKxQGzjHzcG58Aj3hRyVUDUlwG47s4i3AyxGr7eMJ9x4RWbUxe-iDRbW9GrUI8-p22rH32Uya5C086tJbKTSDi9SJvSTUs5Sh7-G045sM0TQiIiaDz8X3gjx6A9c87sN5263XopW-7V2PNm0LoigOW0CVUbernfa-ls30AcF5NHX5Ey5A9usJCFhZP3Tyz5emr4Nr5fPIi8rnvfi_LwyrfVKD1Qz3mOVsBvEKMswXAwV5Cs1BkyQVP8UvogYbN2euctNI9z8nHDLllyY4qzzY9Bm8BeRjN5_56",
+                "resident": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiIwODRlYjE0MC04YzJhLTRkNzYtYmU0Ni1lOTM3NTcxMzVmYTgiLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAyIiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDg1ODEsIm5iZiI6MTc5NzQ0NzY4MSwiaWF0IjoxNzk3NDQ3NjgxLCJqdGkiOiIwODRlYjE0MC04YzJhLTRkNzYtYmU0Ni1lOTM3NTcxMzVmYTgifQ.byrsku1trXGsbxXAyTsj0t06p64mFcXGrIc23twaoHDb5QP9rBoO5v8hPlpQbSQ9e6OYYox9IooAhAmFKNCjTnpqLodHYWAS-LxsfTg0XeUo3JfLG5a1U1uvDqiDSTCItf4-uNfxvGoW9so7Scq37-1cG6cbguL7FeoICZaw01dvCNP1pr4vS5hysnUnvC04u3YMuIcqZNdc7LZLzymFIZ2noHyh2zNMy3qXyiT8sxqEFjT2L8gn7OjwEqK7QC0mEGBUbQTSmuU8X6XDJE_2-uPEqJNNZR9PohIfmDrmeKYTdRNKMAdFm5kjs0qc-TEzsx7s7zJpmbfLE9uqh8aj1r1FIP-coM4yKQkye2fez65kHEGeKaCpnLeCqQhT-5RCcEArWHzFdrL_Jd1F_gIk3GymIDqS4mUrmgKK8N3bnTTmzw6oy4P_xyWWMUyqCX3ca5UHAyFr4bZ_vOl7a7ajF5z-TgDdNvmQKD6zzlmKQOS8VzcgP1lsgmMsJ03udmoq",
+                "unitId": "10000000-0000-0000-0000-000000000201"
+            },
+            {
+                "complexId": "00000000-0000-0000-0000-000000000002",
+                "guard": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiJlYWM0ZjAyYi1kZTQxLTQ5ODYtYTMxNC0yMTEwZWJmYjE4NDMiLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDA3IiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDg1ODIsIm5iZiI6MTc5NzQ0NzY4MiwiaWF0IjoxNzk3NDQ3NjgyLCJqdGkiOiJlYWM0ZjAyYi1kZTQxLTQ5ODYtYTMxNC0yMTEwZWJmYjE4NDMifQ.fWDx3svJgd02r7uR9EYId0Zh2jF_vEAkhILhT_NVjMNWmnUQ13jkeiXl7mHlGHF46maxD8l5IcD5zReHz9x3UL66wZ-Z-0S74ysCXkli6LQllqSROf_FYCibSfGu2qQd2CG8ArKbqlWM3LbtvecKKnCuU5irh0s-231zXanHgY1RfmD6gK2a8lAD4PiCeOfasDp29eKFZPGnXLzfliJsi10PGBBvCaS-4JVKOemO8W9LbLl8d4_I0IP7iVNrY6KpqydnsUH92TNRHwap937zUUbQjpAH00HvksCSSyrVhLVWR5O84oEqe3IWYoej9UfR8itBwlahnzkC6esdxykOLLUL05RRdxYoxkuM1Jck2ch2tM-c9HRNvXBExfHTh9voRcztBavwK1atX2-XBgqxB1RlWRmoOwA1YA8uFbZLWZY5uFUF3CAXy6xcXDBIzfGG2xzqdjA0xbi7XWhyvwY1cCQ07EsRTPJ58-HxUgkjQyD8yDB0Wfi5g3Xln_hFOV4T",
+                "resident": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiJjMGU2MTg2OC1mMjMwLTRkYjktYjRkYS03YjUzZjM2NjgyMDEiLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDA2IiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDg1ODIsIm5iZiI6MTc5NzQ0NzY4MiwiaWF0IjoxNzk3NDQ3NjgyLCJqdGkiOiJjMGU2MTg2OC1mMjMwLTRkYjktYjRkYS03YjUzZjM2NjgyMDEifQ.YA8nyL8MNx58CuTR9mEzDY6NVT1fqI1qXh8fquW6Vq5Q7jZ4dC37nBkakD7mR3Nzu0xNG9YEK5z6Qtyi454xs-Hkgvx-xjcAslae2lzhFfiLLicZ8708W9UsNYVWO4aTe6v8MQh5iz4Ya7fXNp13YNG6kWLKKlvIKLHjVwH23M77VDrl_uNXoyc297gKVSeZSKi-S02gUG-u9GCmnWEiniWMgbmCItxE6oGPcZ4YO9nrg4JSPtXPE04IFM2cQSTRQ827W0-uVN0kZLOnk6D9r38O2fxRV3zu6gcszGUK4xH6qcbispWBSqsT0rwmNEHHnea19O_tY6UGSFiMjCqKPfiW3Z4SbfUGQE50BWzjJUDVBu7AF_0cbsAzKWXs1lzzFmG8beR3jRQtrr6vLYm-oICBQK2Mo2yctoPGRk6ueZovB1xftLGRigl1dqcJDiWKBf5dF-RlVJ7YQyQOpqTUj6CB0KoQilJ-BFdHa7l4tKLyasuXPGQjsKpQzh9JDUc-",
+                "unitId": "10000000-0000-0000-0000-000000000202"
+            },
+            {
+                "guard": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiIxZjdlNjhhNy1mOWVmLTRiZTYtYThmZS03N2I4MGRiM2MxNDkiLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAzIiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDg1ODIsIm5iZiI6MTc5NzQ0NzY4MiwiaWF0IjoxNzk3NDQ3NjgyLCJqdGkiOiIxZjdlNjhhNy1mOWVmLTRiZTYtYThmZS03N2I4MGRiM2MxNDkifQ.VOkmsDY5IBTYAjz7t-dXaMmNHRABGxikRCrYEyF2NoVojzjRWrubMHJCO54Le3NPOw24JpZVk_EI-3w4l3GhGzeceQIjzYbvDzBuVFq_KGAczoNb6tJ8PRngWH1H49psVWmg7T1yxGwjxhvzKVxg5Vne6EsXHtgKHxKEFcFXGcVve9huuycNltEviWs5qjxK1nsZpFW_FlWeB3mgz6aeFVh69A72O_2Ow1vgl3XUWi6yhhjVqUt4wis9eB8KtBb3pfs_s94Huxe7Az90-jxd9csHV-83HPR0KZonW-M_My1NXYYYW91hazI5BHG4KDa9B2wZa_ZLmqYtMaQr3Xk0rrNIT_zxAW4wtDksEV7M4mUSzbezb-xnkqza3fSaWsl-jVVOzKI7FZFjQvaW7AqJtDGPnpfbmiA7c_eMptP6cYRXDJYzc_49PzxZFM8Np747HEon4YLolBuTLUd6fb1bxeAvv0OlEu4rBmAgnnU1t6A03UAaZRzwUSFG4XNYsxfN",
+                "resident": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ikk3UlhLeVdrWjNtLVhZM0ciLCJ0eXAiOiJKV1QifQ.eyJzaWQiOiJiNTU2ZmJjNy0zY2IyLTQ3N2UtYTg2OC1mMTYzMmE5YWMzNDYiLCJpc3MiOiJodHRwOi8vYXV0aDo4MDgxIiwic3ViIjoiMTAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAxIiwiYXVkIjpbInN1cGVyYXBwLWFwaSJdLCJleHAiOjE3OTc0NDg1ODIsIm5iZiI6MTc5NzQ0NzY4MiwiaWF0IjoxNzk3NDQ3NjgyLCJqdGkiOiJiNTU2ZmJjNy0zY2IyLTQ3N2UtYTg2OC1mMTYzMmE5YWMzNDYifQ.G93iuuJCSsj1IBdoE0s50b2jJkiwj0w7ot3_iY38saWOXVw0dGtB3pfMpaf19KTb9ucxi2yLlslGikXpKDIQzaFdnrrZhgdufPB5KwlZfVBda77NtM7tHIfxhL_nns_V39PNgi_oY5EUOiJumC0bCCTHF9fgGvYwxeZI651gYfaWD-fHJZG4N_nHwXHc-mvepsN7ss6lDPDggWvOQDB3Nv5LtPc_6nwSXk9w6Lft78s2e6F9LZ78Yz4EbWcA172s8H6p7aQTOmkaJy22cDT7Sxtgfw9GNftMs2gOo4ID1rP2myT5uk81IwbsMLiBjPBKwRUSBeOQJ2OoLMNi4w7PshIYl28VZifoW4iEyOWCL3FB9YnlVY5n1CmNUT3rlqL-sO8UmoBiYxbzHa3iJSe1uL6wq3E1RKQkJZlvEXOBff1OZTMxAz86uptnLWyDY-TK3gkBZbTaQxna-X9V3eyd4ZW3AY_B1PjOPIPe3IBpgfQh0IyZpBaQAc7Xn7U2dqAv",
+                "unitId": "10000000-0000-0000-0000-000000000101",
+                "complexId": "00000000-0000-0000-0000-000000000001"
+            }
+        ],
+        "start": 1797447697918
+    },
+    "root_group": {
+        "groups": {},
+        "checks": {
+            "portería: pase válido": {
+                "id": "d7c5a9b4ecb99340b7a70a5305ce684f",
+                "passes": 195,
+                "fails": 0,
+                "name": "portería: pase válido",
+                "path": "::portería: pase válido"
+            }
+        },
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e"
+    }
+}

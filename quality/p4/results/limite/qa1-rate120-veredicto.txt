@@ -1,0 +1,7 @@
+corrida               operación   p95 (ms)  p99 (ms)    error   429  veredicto
+qa1-rate120-r1        crear            2.4       3.8   0.00%        PASA
+qa1-rate120-r1        validar          1.6       2.0   0.00%        PASA
+qa1-rate120-r1        listar           1.8       2.1   0.00%        PASA
+                      flujos=4201  respuestas 429=0
+
+Veredicto global: PASA

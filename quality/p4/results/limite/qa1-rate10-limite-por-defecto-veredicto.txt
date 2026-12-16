@@ -1,0 +1,7 @@
+corrida               operación   p95 (ms)  p99 (ms)    error   429  veredicto
+qa1-rate10-limite-por-defecto-r1crear            9.2      11.3   0.00%        PASA
+qa1-rate10-limite-por-defecto-r1validar          4.9       5.8   0.00%        PASA
+qa1-rate10-limite-por-defecto-r1listar           3.2       3.6   0.00%        PASA
+                      flujos=350  respuestas 429=0
+
+Veredicto global: PASA

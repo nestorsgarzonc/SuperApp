@@ -21,6 +21,7 @@ var (
 	NotFound        = Error{http.StatusNotFound, "RES_001", "Route not found"}
 	PayloadTooLarge = Error{http.StatusRequestEntityTooLarge, "SYS_003", "Request body too large"}
 	BadComplexID    = Error{http.StatusUnprocessableEntity, "VAL_004", "X-Complex-ID must be a UUID"}
+	BadLogin        = Error{http.StatusUnprocessableEntity, "VAL_001", "Login body must be a JSON object with email and password"}
 	RateLimited     = Error{http.StatusTooManyRequests, "SYS_004", "Too many requests"}
 	Unavailable     = Error{http.StatusServiceUnavailable, "SYS_005", "Service temporarily unavailable"}
 	UpstreamTimeout = Error{http.StatusGatewayTimeout, "SYS_005", "Service did not answer in time"}

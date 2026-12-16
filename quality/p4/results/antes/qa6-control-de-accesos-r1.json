@@ -1,0 +1,33 @@
+{
+  "auth": {
+    "peticiones": 71,
+    "fallas": 0,
+    "primera_falla": null,
+    "ultima_falla": null,
+    "codigos": {
+      "200": 71
+    },
+    "ventana_sin_servicio_s": 0
+  },
+  "control-de-accesos": {
+    "peticiones": 71,
+    "fallas": 1,
+    "primera_falla": 1797446741271,
+    "ultima_falla": 1797446741271,
+    "codigos": {
+      "200": 70,
+      "503": 1
+    },
+    "ventana_sin_servicio_s": 0.25
+  },
+  "notificaciones": {
+    "peticiones": 71,
+    "fallas": 0,
+    "primera_falla": null,
+    "ultima_falla": null,
+    "codigos": {
+      "200": 71
+    },
+    "ventana_sin_servicio_s": 0
+  }
+}

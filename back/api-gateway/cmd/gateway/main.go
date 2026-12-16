@@ -17,6 +17,7 @@ import (
 	"superapp/api-gateway/internal/authn"
 	"superapp/api-gateway/internal/config"
 	"superapp/api-gateway/internal/gateway"
+	"superapp/api-gateway/internal/loginguard"
 	"superapp/api-gateway/internal/membership"
 	"superapp/api-gateway/internal/ratelimit"
 	"superapp/api-gateway/internal/revocation"
@@ -52,6 +53,7 @@ func run(logger *slog.Logger) error {
 
 	var limiter ratelimit.Limiter = ratelimit.NewMemory()
 	var revoked gateway.RevocationChecker
+	var logins loginguard.Store = loginguard.NewMemory()
 	if cfg.RedisURL != "" {
 		opts, err := redis.ParseURL(cfg.RedisURL)
 		if err != nil {
@@ -61,12 +63,19 @@ func run(logger *slog.Logger) error {
 		defer rdb.Close()
 		limiter = ratelimit.NewRedis(rdb)
 		revoked = revocation.NewRedis(rdb)
+		logins = loginguard.NewRedis(rdb)
 	} else {
 		logger.Warn("REDIS_URL not set: rate limits are per instance and revoked tokens stay valid until they expire")
 	}
 
 	roles := membership.NewResolver(cfg.ControlDeAccesos.URL, cfg.InternalSecret, cfg.RoleCacheTTL, nil)
-	gw := gateway.New(cfg, verifier, roles, revoked, limiter, logger)
+	gw := gateway.New(cfg, verifier, roles, revoked, limiter, logger).WithLoginGuard(logins)
+	if cfg.TrustForwardedFor && len(cfg.TrustedProxies) == 0 {
+		logger.Warn("TRUST_FORWARDED_FOR without TRUSTED_PROXIES: any client can choose its own IP for the rate limit")
+	}
+	for _, r := range cfg.ExtraRoutes {
+		logger.Info("route from GATEWAY_ROUTES_FILE", "name", r.Name, "prefix", r.Prefix, "upstream", r.Upstream.URL.Host)
+	}
 
 	if cfg.IsDevelopment() {
 		logger.Warn("ENV=development", "dev_hs256_tokens", cfg.DevHS256Secret != "", "dev_routes", cfg.ExposeDevRoutes)

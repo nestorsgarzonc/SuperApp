@@ -1,0 +1,17 @@
+cambio: qa4-despues-reservas (sobre 70f45dd + árbol de trabajo)
+--- elementos modificados
+ back/api-gateway/routes.json | 10 +++++++++-
+ docker-compose.yml           |  6 ++++++
+ 2 files changed, 15 insertions(+), 1 deletion(-)
+archivos: 2
+archivos Go del gateway: 0 (0 de código, 0 de pruebas)
+--- componentes que se reconstruyen
+docker-compose.yml (configuración)
+tabla de rutas (configuración, montada en el gateway)
+--- pruebas de los componentes tocados
+ninguna suite: no cambió código; el gateway valida routes.json al arrancar y quedó healthy
+despliegue del cambio: 4.9 s (servicios: api-gateway reservas; sin compilar)
+Hostname: c572c5626ec0
+GET /hola HTTP/1.1
+HTTP 200
+sin token: HTTP 401

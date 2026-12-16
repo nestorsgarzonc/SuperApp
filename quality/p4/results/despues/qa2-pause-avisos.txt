@@ -1,0 +1,3 @@
+[qa2-pause] P4-qa2-pause-r1: avisos esperados=195 entregados=156 perdidos=39
+[qa2-pause] P4-qa2-pause-r2: avisos esperados=196 entregados=156 perdidos=40
+[qa2-pause] P4-qa2-pause-r3: avisos esperados=196 entregados=157 perdidos=39

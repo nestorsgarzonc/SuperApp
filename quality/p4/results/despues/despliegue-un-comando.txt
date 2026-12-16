@@ -1,0 +1,8 @@
+docker compose up -d --build (con las tácticas; datos existentes, imágenes en caché salvo el gateway): 11.9 s hasta /healthz y la UI
+api-gateway	Up 5 seconds (healthy)
+auth	Up 35 minutes (healthy)
+control-de-accesos	Up 7 minutes (healthy)
+front	Up 35 minutes (healthy)
+notificaciones	Up 35 minutes
+postgres	Up 9 seconds (healthy)
+redis	Up 35 minutes (healthy)
