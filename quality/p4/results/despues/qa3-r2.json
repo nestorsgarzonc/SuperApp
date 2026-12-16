@@ -15,10 +15,10 @@
     {
       "ataque": "B · directo al gateway, X-Forwarded-For distinto",
       "intentos": 625,
-      "evaluados_401": 0,
-      "bloqueados_429": 625,
+      "evaluados_401": 10,
+      "bloqueados_429": 615,
       "otros": {},
-      "primer_bloqueo_en": 1,
+      "primer_bloqueo_en": 11,
       "sesion_obtenida_en": null,
       "segundos": 125,
       "veredicto": "PASA"

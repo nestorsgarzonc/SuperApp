@@ -2,7 +2,7 @@
 │ (index) │ ataque                                             │ intentos │ evaluados_401 │ bloqueados_429 │ primer_bloqueo_en │ sesion_obtenida_en │ segundos │ veredicto │
 ├─────────┼────────────────────────────────────────────────────┼──────────┼───────────────┼────────────────┼───────────────────┼────────────────────┼──────────┼───────────┤
 │ 0       │ 'A · un origen, por nginx'                         │ 625      │ 10            │ 615            │ 11                │ null               │ 125      │ 'PASA'    │
-│ 1       │ 'B · directo al gateway, X-Forwarded-For distinto' │ 625      │ 0             │ 625            │ 1                 │ null               │ 125      │ 'PASA'    │
+│ 1       │ 'B · directo al gateway, X-Forwarded-For distinto' │ 626      │ 10            │ 616            │ 11                │ null               │ 125.2    │ 'PASA'    │
 └─────────┴────────────────────────────────────────────────────┴──────────┴───────────────┴────────────────┴───────────────────┴────────────────────┴──────────┴───────────┘
 después del ataque, la víctima inicia sesión: por nginx → 429, desde otra IP → 429
 

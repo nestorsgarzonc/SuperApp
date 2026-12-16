@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -105,16 +106,18 @@ func TestLoginGuard_MemoryWindowExpires_T1(t *testing.T) {
 	setNow(s, func() time.Time { return now })
 	key := loginguard.Key("Pedro@demo.test")
 	require.Equal(t, key, loginguard.Key(" pedro@DEMO.test"))
-	for i := 0; i < 3; i++ {
-		require.NoError(t, s.Fail(t.Context(), key, 15*time.Minute))
+	for i := 0; i < 2; i++ {
+		_, _, err := s.Reserve(t.Context(), key, 15*time.Minute)
+		require.NoError(t, err)
 	}
-	n, ttl, _ := s.Failures(t.Context(), key)
+	n, ttl, _ := s.Reserve(t.Context(), key, 15*time.Minute)
 	assert.Equal(t, 3, n)
 	assert.Equal(t, 15*time.Minute, ttl)
+	require.NoError(t, s.Release(t.Context(), key))
 
 	now = now.Add(15 * time.Minute)
-	n, _, _ = s.Failures(t.Context(), key)
-	assert.Equal(t, 0, n)
+	n, _, _ = s.Reserve(t.Context(), key, 15*time.Minute)
+	assert.Equal(t, 1, n, "a new window starts after the old one expires")
 }
 
 // T1 · X-Forwarded-For solo cuenta si lo envía un proxy de confianza.
@@ -285,4 +288,94 @@ func TestConnectRetry_T3(t *testing.T) {
 			assert.Equal(t, tc.expectedCalls, base.calls)
 		})
 	}
+}
+
+// T1 · ráfaga concurrente: el límite se respeta aunque las peticiones lleguen a la vez.
+func TestLoginGuard_ConcurrentBurstRespectsLimit_T1(t *testing.T) {
+	var mu sync.Mutex
+	evaluated := 0
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		evaluated++
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond) // every request is in flight at once
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(auth.Close)
+	p := newPipe(t, func(c *config.Config) {
+		c.Auth = config.Upstream{URL: testutil.MustParseURL(auth.URL)}
+		c.LoginMaxFailures = 3
+		c.LoginLockout = 15 * time.Minute
+		c.MaxBodyBytes = 1 << 10
+	})
+
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req, _ := http.NewRequest("POST", p.srv.URL+"/api/v1/auth/login", strings.NewReader(login("pedro@demo.test", "mala")))
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				resp.Body.Close()
+			}
+		}()
+	}
+	wg.Wait()
+
+	assert.Equal(t, 3, evaluated, "only LoginMaxFailures passwords reach auth")
+}
+
+func TestLoginGuard_UpstreamErrorDoesNotCount_T1(t *testing.T) {
+	calls := 0
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(auth.Close)
+	p := newPipe(t, func(c *config.Config) {
+		c.Auth = config.Upstream{URL: testutil.MustParseURL(auth.URL)}
+		c.LoginMaxFailures = 2
+		c.LoginLockout = 15 * time.Minute
+		c.MaxBodyBytes = 1 << 10
+	})
+	for i := 0; i < 5; i++ {
+		assert.Equal(t, 503, p.do("POST", "/api/v1/auth/login", nil, login("pedro@demo.test", "x")).StatusCode)
+	}
+	assert.Equal(t, 5, calls, "auth outages are not counted as failed passwords")
+}
+
+func TestProxyTrust_DNSFailureKeepsKnownProxy_T1(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	answers := [][]string{{"172.18.0.9"}, nil}
+	call := 0
+	p := newProxyTrust([]string{"front"})
+	p.now = func() time.Time { return now }
+	p.lookup = func(string) ([]net.IP, error) {
+		a := answers[min(call, len(answers)-1)]
+		call++
+		if a == nil {
+			return nil, errors.New("dns timeout")
+		}
+		return []net.IP{net.ParseIP(a[0])}, nil
+	}
+	require.True(t, p.trusted("172.18.0.9:1"))
+
+	now = now.Add(31 * time.Second) // cache expired and the next lookup fails
+
+	assert.True(t, p.trusted("172.18.0.9:1"), "a DNS failure keeps the last known proxy")
+}
+
+func TestProxyTrust_ProxyRestartedWithNewAddress_T1(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	addr := "172.18.0.9"
+	p := newProxyTrust([]string{"front"})
+	p.now = func() time.Time { return now }
+	p.lookup = func(string) ([]net.IP, error) { return []net.IP{net.ParseIP(addr)}, nil }
+	require.True(t, p.trusted("172.18.0.9:1"))
+
+	addr = "172.18.0.12" // nginx recreated
+	now = now.Add(2 * time.Second)
+
+	assert.True(t, p.trusted("172.18.0.12:1"), "trusted again within seconds, not after the 30 s cache")
+	assert.False(t, p.trusted("172.18.0.9:1"))
 }

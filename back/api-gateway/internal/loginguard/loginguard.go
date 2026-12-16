@@ -14,13 +14,19 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// Store keeps, per account key, the failures of the current lockout window.
+// Store keeps, per account key, the attempts of the current lockout window.
+//
+// An attempt is reserved atomically BEFORE the password is checked, so
+// concurrent requests cannot all pass the check and exceed the limit (a
+// check-then-count design lets a burst of N parallel guesses through).
 type Store interface {
-	// Failures returns the failures counted for key and how long until they expire.
-	Failures(ctx context.Context, key string) (int, time.Duration, error)
-	// Fail counts one failure; the window starts at the first failure.
-	Fail(ctx context.Context, key string, window time.Duration) error
-	// Reset forgets the failures of key (after a successful login).
+	// Reserve counts one attempt and returns the new count and how long until
+	// the window ends; the window starts at the first attempt.
+	Reserve(ctx context.Context, key string, window time.Duration) (int, time.Duration, error)
+	// Release gives back a reserved attempt whose password was not evaluated
+	// (blocked, or auth failed for another reason).
+	Release(ctx context.Context, key string) error
+	// Reset forgets the attempts of key (after a successful login).
 	Reset(ctx context.Context, key string) error
 }
 
@@ -35,26 +41,26 @@ type Redis struct{ client *redis.Client }
 
 func NewRedis(client *redis.Client) *Redis { return &Redis{client: client} }
 
-func (s *Redis) Failures(ctx context.Context, key string) (int, time.Duration, error) {
-	pipe := s.client.Pipeline()
-	get := pipe.Get(ctx, "loginfail:"+key)
+func (s *Redis) Reserve(ctx context.Context, key string, window time.Duration) (int, time.Duration, error) {
+	pipe := s.client.TxPipeline()
+	incr := pipe.Incr(ctx, "loginfail:"+key)
+	pipe.ExpireNX(ctx, "loginfail:"+key, window)
 	ttl := pipe.PTTL(ctx, "loginfail:"+key)
-	if _, err := pipe.Exec(ctx); err != nil && err != redis.Nil {
+	if _, err := pipe.Exec(ctx); err != nil {
 		return 0, 0, err
 	}
-	n, err := get.Int()
-	if err == redis.Nil {
-		return 0, 0, nil
-	}
-	return n, max(ttl.Val(), 0), err
+	return int(incr.Val()), max(ttl.Val(), 0), nil
 }
 
-func (s *Redis) Fail(ctx context.Context, key string, window time.Duration) error {
-	pipe := s.client.TxPipeline()
-	pipe.Incr(ctx, "loginfail:"+key)
-	pipe.ExpireNX(ctx, "loginfail:"+key, window)
-	_, err := pipe.Exec(ctx)
-	return err
+// release decrements only a counter that still exists and is positive, so an
+// expired window is never brought back with a negative value.
+var release = redis.NewScript(`
+local n = tonumber(redis.call("GET", KEYS[1]) or "0")
+if n > 0 then return redis.call("DECR", KEYS[1]) end
+return 0`)
+
+func (s *Redis) Release(ctx context.Context, key string) error {
+	return release.Run(ctx, s.client, []string{"loginfail:" + key}).Err()
 }
 
 func (s *Redis) Reset(ctx context.Context, key string) error {
@@ -75,17 +81,7 @@ type entry struct {
 
 func NewMemory() *Memory { return &Memory{entries: map[string]entry{}, now: time.Now} }
 
-func (s *Memory) Failures(_ context.Context, key string) (int, time.Duration, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e, ok := s.entries[key]
-	if !ok || !s.now().Before(e.expires) {
-		return 0, 0, nil
-	}
-	return e.n, e.expires.Sub(s.now()), nil
-}
-
-func (s *Memory) Fail(_ context.Context, key string, window time.Duration) error {
+func (s *Memory) Reserve(_ context.Context, key string, window time.Duration) (int, time.Duration, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -95,6 +91,16 @@ func (s *Memory) Fail(_ context.Context, key string, window time.Duration) error
 	}
 	e.n++
 	s.entries[key] = e
+	return e.n, e.expires.Sub(now), nil
+}
+
+func (s *Memory) Release(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.entries[key]; ok && e.n > 0 && s.now().Before(e.expires) {
+		e.n--
+		s.entries[key] = e
+	}
 	return nil
 }
 

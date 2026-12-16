@@ -105,7 +105,7 @@ Cada ruta exige token, valida `X-Complex-ID` contra las membresías, aplica el
 límite por usuario y envía `X-Gateway-Secret` con el valor de `secret_env`.
 `strip: true` quita el prefijo antes de reenviar. El gateway no arranca si una
 entrada choca con una ruta propia u otra entrada, sale de `/api/v1/`, tiene un
-campo desconocido o su secreto no está definido. Para integrar un servicio:
+campo desconocido, o si falta `secret_env` o su variable. Para integrar un servicio:
 agregar la entrada y el servicio en `docker-compose.yml`, y
 `docker compose up -d api-gateway <servicio>` (sin recompilar el gateway).
 

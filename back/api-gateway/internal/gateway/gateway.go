@@ -426,11 +426,18 @@ func (g *Gateway) guardedLogin(w http.ResponseWriter, r *http.Request, route Rou
 	r.ContentLength = int64(len(body))
 	r.Header.Set("Content-Type", "application/json")
 	key := loginguard.Key(creds.Email)
-	n, retry, err := g.logins.Failures(r.Context(), key)
+	bg := context.WithoutCancel(r.Context())
+	n, retry, err := g.logins.Reserve(r.Context(), key, g.cfg.LoginLockout)
 	if err != nil {
+		// Fail open: an unavailable Redis must not lock every resident out.
+		// The per-IP limit still applies.
 		g.log.Warn("login guard unavailable, allowing login", "error", err)
-	} else if n >= g.cfg.LoginMaxFailures {
-		g.log.Warn("login blocked: too many failures for the account", "failures", n, "request_id", r.Header.Get(HeaderRequestID))
+		g.proxies[route.Name].ServeHTTP(w, r)
+		return
+	}
+	if n > g.cfg.LoginMaxFailures {
+		_ = g.logins.Release(bg, key) // not evaluated: does not extend the count
+		g.log.Warn("login blocked: too many failures for the account", "attempts", n-1, "request_id", r.Header.Get(HeaderRequestID))
 		apierr.WriteRetryAfter(w, retry)
 		return
 	}
@@ -438,9 +445,11 @@ func (g *Gateway) guardedLogin(w http.ResponseWriter, r *http.Request, route Rou
 	g.proxies[route.Name].ServeHTTP(rec, r)
 	switch {
 	case rec.status == http.StatusUnauthorized:
-		err = g.logins.Fail(context.WithoutCancel(r.Context()), key, g.cfg.LoginLockout)
+		err = nil // the reserved attempt stays counted as a failure
 	case rec.status >= 200 && rec.status < 300:
-		err = g.logins.Reset(context.WithoutCancel(r.Context()), key)
+		err = g.logins.Reset(bg, key)
+	default:
+		err = g.logins.Release(bg, key) // auth did not evaluate the password
 	}
 	if err != nil {
 		g.log.Warn("login guard could not record the attempt", "error", err)

@@ -23,7 +23,12 @@ type proxyTrust struct {
 	now        func() time.Time
 }
 
-const resolveEvery = 30 * time.Second
+const (
+	resolveEvery = 30 * time.Second
+	// A peer that is not in the cache may be a proxy that just restarted with
+	// a new address: resolve again, but at most once per retryMiss.
+	retryMiss = time.Second
+)
 
 func newProxyTrust(entries []string) *proxyTrust {
 	p := &proxyTrust{any: len(entries) == 0, lookup: net.LookupIP, now: time.Now}
@@ -65,15 +70,37 @@ func (p *proxyTrust) trusted(remoteAddr string) bool {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.resolvedAt.IsZero() || p.now().Sub(p.resolvedAt) > resolveEvery {
-		var ips []net.IP
-		for _, h := range p.hosts {
-			if found, err := p.lookup(h); err == nil {
-				ips = append(ips, found...)
-			}
-		}
-		p.resolved, p.resolvedAt = ips, p.now()
+	age := p.now().Sub(p.resolvedAt)
+	if p.resolvedAt.IsZero() || age > resolveEvery {
+		p.resolve()
+	} else if !p.contains(ip) && age > retryMiss {
+		p.resolve()
 	}
+	return p.contains(ip)
+}
+
+// resolve refreshes the cache. A failed lookup keeps the previous addresses:
+// a DNS hiccup must not make the real proxy untrusted, which would put every
+// user behind one rate-limit bucket.
+func (p *proxyTrust) resolve() {
+	var ips []net.IP
+	failed := false
+	for _, h := range p.hosts {
+		found, err := p.lookup(h)
+		if err != nil {
+			failed = true
+			continue
+		}
+		ips = append(ips, found...)
+	}
+	if failed && len(ips) == 0 {
+		p.resolvedAt = p.now() // keep the old addresses, retry later
+		return
+	}
+	p.resolved, p.resolvedAt = ips, p.now()
+}
+
+func (p *proxyTrust) contains(ip net.IP) bool {
 	for _, r := range p.resolved {
 		if r.Equal(ip) {
 			return true

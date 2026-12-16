@@ -254,7 +254,12 @@ func loadRoutes(path string) ([]ExtraRoute, error) {
 			continue
 		}
 		secret := ""
-		if s.SecretEnv != "" {
+		if s.SecretEnv == "" {
+			// The gateway forwards X-User-ID and X-Complex-Role: a service must
+			// be able to check they came from the gateway.
+			errs = append(errs, fmt.Errorf("%s: secret_env is required", where))
+			continue
+		} else {
 			if secret = os.Getenv(s.SecretEnv); secret == "" {
 				errs = append(errs, fmt.Errorf("%s: %s is required", where, s.SecretEnv))
 				continue

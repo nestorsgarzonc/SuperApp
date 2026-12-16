@@ -1,5 +1,5 @@
-fecha: 2026-12-16 14:07 -05
-commit: 70f45dd (test/p4-no-funcional)
+fecha: 2026-12-16 15:22 -05
+commit: aaa7da8 (test/p4-no-funcional)
 máquina: Apple M3 Pro, 18 GB RAM, 11 CPU
 docker: 29.10.1 · 11 CPU · 7.7 GB
 rate limit: público 60/min por IP · usuario 300/min

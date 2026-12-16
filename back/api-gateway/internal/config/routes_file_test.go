@@ -31,23 +31,28 @@ func TestLoadRoutes_T2(t *testing.T) {
 		},
 		{
 			name:        "should refuse a prefix that takes over a built-in route",
-			file:        `{"services":[{"name":"x","prefix":"/api/v1/access/extra","url":"http://x:1"}]}`,
+			file:        `{"services":[{"name":"x","prefix":"/api/v1/access/extra","url":"http://x:1","secret_env":"S"}]}`,
 			expectedErr: "overlaps the built-in route /api/v1/access",
 		},
 		{
 			name:        "should refuse two services with overlapping prefixes",
-			file:        `{"services":[{"name":"a","prefix":"/api/v1/parcels","url":"http://a:1"},{"name":"b","prefix":"/api/v1/parcels/x","url":"http://b:1"}]}`,
+			file:        `{"services":[{"name":"a","prefix":"/api/v1/parcels","url":"http://a:1","secret_env":"S"},{"name":"b","prefix":"/api/v1/parcels/x","url":"http://b:1","secret_env":"S"}]}`,
 			expectedErr: "overlaps a",
 		},
 		{
 			name:        "should refuse a prefix outside /api/v1",
-			file:        `{"services":[{"name":"a","prefix":"/admin","url":"http://a:1"}]}`,
+			file:        `{"services":[{"name":"a","prefix":"/admin","url":"http://a:1","secret_env":"S"}]}`,
 			expectedErr: "prefix must be a clean path under /api/v1/",
 		},
 		{
 			name:        "should refuse a missing secret instead of forwarding without it",
 			file:        `{"services":[{"name":"a","prefix":"/api/v1/parcels","url":"http://a:1","secret_env":"NOT_SET_P4"}]}`,
 			expectedErr: "NOT_SET_P4 is required",
+		},
+		{
+			name:        "should refuse a service without secret_env",
+			file:        `{"services":[{"name":"a","prefix":"/api/v1/parcels","url":"http://a:1"}]}`,
+			expectedErr: "secret_env is required",
 		},
 		{
 			name:        "should refuse unknown fields (typos)",
@@ -57,6 +62,7 @@ func TestLoadRoutes_T2(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("S", "x")
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}

@@ -15,9 +15,11 @@
 //   A · un solo origen, por nginx (http://localhost:3000)
 //   B · el mismo atacante va directo al gateway (:8080) y cambia X-Forwarded-For
 //       en cada intento, como haría una red de bots con muchas IP
+// Antes de B se vacía Redis: cada ataque empieza con los contadores en cero.
 // En los dos, el intento REAL_AT (500) usa la contraseña real: si el sistema la
 // evalúa, el atacante obtiene una sesión. Eso confirma el exploit.
 import { writeFileSync, mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -75,6 +77,9 @@ async function run(label, base, { spoof }) {
 async function main() {
   const out = [];
   out.push(await run('A · un origen, por nginx', FRONT, { spoof: false }));
+  // Ataques independientes: B empieza sin los contadores que dejó A (límite
+  // por IP y bloqueo de la cuenta), así su veredicto no depende del de A.
+  execFileSync('docker', ['compose', 'exec', '-T', 'redis', 'redis-cli', 'FLUSHDB'], { stdio: 'ignore' });
   out.push(await run('B · directo al gateway, X-Forwarded-For distinto', GATEWAY, { spoof: true }));
   console.table(out.map(({ otros, ...r }) => r));
   // Efecto colateral: ¿la víctima puede entrar con su contraseña después del ataque?
