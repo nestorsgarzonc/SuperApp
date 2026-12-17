@@ -9,7 +9,7 @@ on:
     inputs:
       grep:
         description: "Pruebas a correr (F1, F2, F3, F4, F5 o vacío para todas)"
-        default: "F2"
+        default: ""
         required: false
 
 jobs:
